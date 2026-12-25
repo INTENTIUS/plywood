@@ -43,7 +43,7 @@ A scheduled job reads each stack against the cloud and keeps one issue per stack
 
 ## With plunge
 
-Your cloud already decides who may act on a resource by the tags on it. This is [attribute-based access control (ABAC)](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html). The check happens at the moment of access. Many organizations scope their roles this way. IAM checks each call. The tool decides which calls to make. Pulumi decides that from its checkpoint. plunge reads the marker on the live object before it deletes it, and before it binds or imports an existing one.
+Your org already fences roles by tag. This is [attribute-based access control (ABAC)](https://docs.aws.amazon.com/IAM/latest/UserGuide/introduction_attribute-based-access-control.html). Pulumi remembers its targets in a checkpoint, so ownership is kept twice. plunge writes ownership onto each resource as tags, and reads them on the live object before a delete, a bind or an import.
 
 plunge is the Pulumi fork from the team behind plywood. With `engine: plunge` in `plywood.yml` the pipeline also gets:
 

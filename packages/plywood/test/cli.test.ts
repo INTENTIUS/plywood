@@ -3,6 +3,7 @@ import { CHANT_DEFAULTS } from "./chant-defaults";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { helpText, main, type Io } from "../src/cli";
+import { jsonObject } from "../src/envelope";
 import { EXIT } from "../src/exit-codes";
 import { VERBS } from "../src/words";
 import { setChantProductForTests } from "../src/chant-product";
@@ -35,8 +36,20 @@ describe("plywood CLI", () => {
     const io = capture();
     expect(await main(["apply", "--json"], io)).toBe(EXIT.failed);
     expect(io.stdout).toHaveLength(1);
-    expect(JSON.parse(io.stdout[0])).toEqual({ command: "apply", ok: false, exitCode: 1, error: "unknown command 'apply'. Run 'plywood --help' for the commands." });
+    expect(JSON.parse(io.stdout[0])).toEqual({ schema: 1, command: "apply", ok: false, exitCode: 1, status: "failed", results: null, error: "unknown command 'apply'. Run 'plywood --help' for the commands." });
     expect(io.stderr).toEqual([]);
+  });
+
+  it("holds a command's fields under results and, as before, beside the envelope", () => {
+    expect(jsonObject("config check", 0, { file: "plywood.yml" })).toEqual({ schema: 1, command: "config check", ok: true, exitCode: 0, results: { file: "plywood.yml" }, file: "plywood.yml" });
+    expect(jsonObject("cancel", 5, { error: "a run is live", refusal: "live-run" })).toEqual({ schema: 1, command: "cancel", ok: false, exitCode: 5, status: "held", results: { refusal: "live-run" }, error: "a run is live", refusal: "live-run" });
+  });
+
+  it("keeps the status and the results a command printed for itself", () => {
+    expect(jsonObject("ci", 0, { status: "written" })).toMatchObject({ status: "written", results: { status: "written" } });
+    expect(jsonObject("move", 4, { status: "failed" })).toMatchObject({ exitCode: 4, status: "failed" });
+    expect(jsonObject("control import", 0, { results: [{ entry: "a" }] })).toMatchObject({ results: [{ entry: "a" }] });
+    expect(() => jsonObject("ci", 0, { schema: "x" })).toThrow(/holds schema/);
   });
 
   it("lists resume in --help and runs chant run resume through plywood's words (plywood#26)", async () => {

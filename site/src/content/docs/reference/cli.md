@@ -3,7 +3,7 @@ title: 'CLI'
 description: 'Every plywood command and flag.'
 ---
 
-Every command takes `--json`, which prints one JSON object on stdout in place of the text. `plywood --help` prints this list, and `plywood --version` the release.
+Every command takes `--json`, which prints one JSON object on stdout in place of the text. `plywood --help` prints this list, and `plywood --version` the release. The object is described under [JSON output](#json-output).
 
 ## Setup
 
@@ -96,5 +96,19 @@ The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood 
 | `/plywood up [wave]` | updates from the pull request, with `apply.when: pull-request` |
 | `/plywood lock`, `/plywood unlock` | takes or frees the pull request's locks |
 | `/plywood agent <ask>` | hands the ask to the agent, with `agent.comment: true` on GitHub and Forgejo; on GitLab a person [starts the agent from a pipeline](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) |
+
+## JSON output
+
+| Field | Holds |
+|---|---|
+| `schema` | `1`, the version of this shape |
+| `command` | the command that ran, such as `config check` |
+| `ok` | `true` when the exit code is 0 |
+| `exitCode` | the exit code |
+| `status` | the exit code's name, such as `waiting`, when it is above 0 |
+| `results` | the command's own fields, or `null` when it could not run |
+| `error` | why the command failed, when it says so |
+
+The command's own fields are also at the top level, beside `command`. `plywood ci`, the stack operations, and `control put`, `control retire` and `control dispatch` report a `status` of their own there. `control import` lists its entries under `results`. `plywood forge check`, `audit`, `query` and the commands that run chant's print chant's own JSON.
 
 Exit codes are on [Exit codes](/plywood/reference/exit-codes/).

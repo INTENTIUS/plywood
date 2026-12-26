@@ -91,9 +91,8 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("artifact.github workflow", "artifact.forgejo workflow", "artifact.gitlab pipeline", "artifact.stage graph", "artifact.agent guard"),
   ...supported("exit.table", "exit.help", "exit.usage", "exit.no arguments", "exit.drift", "exit.guard"),
 
-  // The suite records no value for plywood's `json.status of 0` until the ruling, so it has nothing to find missing.
-  ...supported("json.command", "json.error", "json.exit code", "json.ok", "json.status of 0"),
-  ...gap(197, "json.schema", "json.status", "json.results"),
+  // `status` names each code but 0, whose word waits on the ruling (src/envelope.ts); the suite records no value for plywood until then.
+  ...supported("json.command", "json.schema", "json.status", "json.results", "json.error", "json.exit code", "json.ok", "json.status of 0"),
 
   "job.plan": { supported: true, except: { gitlab: MEMBER_JOBS } },
   "job.plan note": { supported: true, except: { gitlab: MEMBER_JOBS } },

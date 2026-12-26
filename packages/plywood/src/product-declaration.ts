@@ -23,7 +23,7 @@ import { productStatusContext, resolveProductWords, type CiProductStage } from "
 import { supported, type JobIdentity, type ProductCliResult, type ProductDeclaration, type ProductScenario, type RenderedProduct, type Support } from "@intentius/chant/product/contract";
 import { configSupport } from "@intentius/chant/product/conformance";
 import type { ForgeKind } from "./chant-product";
-import { DEFAULT_APPLY_WHEN } from "./config/apply";
+import { applyWhenOf } from "./config/apply";
 import { DEFAULT_APPROVAL, DEFAULT_GATE, quorumOf, RULES_DEFAULT_APPROVAL } from "./config/approval";
 import { DEFAULT_KEY_ENV } from "./config/agents";
 import { DEFAULT_DRIFT_RESPONSE } from "./config/drift";
@@ -129,20 +129,16 @@ async function run(argv: string[], cwd: string): Promise<ProductCliResult> {
   }
 }
 
-/** A scenario's config in plywood.yml's spelling: the stage words, release-based delivery and what its approval covers, and the template stack a review stack is made from. */
+/** A scenario's config in plywood.yml's spelling: the stage words, what a promotion's approval covers, and the template stack a review stack is made from. `promotion` alone delivers by release, as it does in plywood.yml. */
 function plywoodConfig(scenario: ProductScenario): Record<string, unknown> {
-  const { locks, ephemeral, apply, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
+  const { locks, ephemeral, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
   const word: Readonly<Record<string, string>> = WORDS.stages;
-  const fromRelease = scenario.applyMode === "release";
-  // Named in every scenario, since `promotion` alone delivers by release.
-  const when = fromRelease ? "release" : "merge";
-  const covers = fromRelease ? scenario.rulings[APPROVAL_COVERAGE] : undefined;
+  const covers = scenario.applyMode === "release" ? scenario.rulings[APPROVAL_COVERAGE] : undefined;
   return {
     forge: scenario.forge,
     stacks: { "shop/dev": {}, "shop/prod": {} },
     identity: { [word.plan!]: { aws: PLAN_ROLE }, [word.apply!]: { aws: APPLY_ROLE } },
     ...rest,
-    apply: { when, ...apply },
     ...(covers !== undefined ? { promote: { approval: covers } } : {}),
     ...(locks ? { locks: { ...locks, ...(typeof locks.when === "string" ? { when: word[locks.when] ?? locks.when } : {}) } } : {}),
     ...(ephemeral ? { ephemeral: { template: "shop/dev", ...ephemeral } } : {}),
@@ -201,11 +197,11 @@ export const declaration: ProductDeclaration = {
   words: WORDS,
   support: SUPPORT,
   configSchema: plywoodSchema(),
-  defaults: () => ({
+  defaults: (config) => ({
     gate: DEFAULT_GATE,
     approval: DEFAULT_APPROVAL,
     ...ruleDefaults(),
-    "apply.when": DEFAULT_APPLY_WHEN,
+    "apply.when": applyWhenOf(config),
     "apply.merge": "manual",
     "promote.approval": DEFAULT_PROMOTE_APPROVAL,
     "locks.when": DEFAULT_LOCKS_WHEN,

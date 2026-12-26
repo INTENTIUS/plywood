@@ -114,15 +114,16 @@ function withPushRule(yaml: string): string {
 }
 
 /**
- * `--member` on the lines that post the preview and sign its checks. A
+ * `--member` on the lines that post the preview, sign its checks and run its
+ * review stack. A
  * project at the repository's root is a workspace member, and chant's update
  * and record jobs find its gate and status by the member of the directory
- * they run in. chant's product plan names a member on its note and evidence
- * lines only for a target, and takes no update before merge with targets, so
+ * they run in. chant's product plan names a member on these lines only
+ * for a target, and takes no update before merge with targets, so
  * plywood adds the name here.
  */
 function withMember(yaml: string, member: string): string {
-  const named = (line: string): string => (line.includes(" --member ") ? line : line.replace(/ components pr-post /, ` components pr-post --member ${member} `).replace(/ ci evidence sign (?=.*--from-report \.chant\/pr )/, ` ci evidence sign --member ${member} `));
+  const named = (line: string): string => (line.includes(" --member ") ? line : line.replace(/ components pr-post /, ` components pr-post --member ${member} `).replace(/ components pr-env (up|post|down|sweep) /, ` components pr-env $1 --member ${member} `).replace(/ ci evidence sign (?=.*--from-report \.chant\/pr )/, ` ci evidence sign --member ${member} `));
   return yaml.split("\n").map(named).join("\n");
 }
 

@@ -159,7 +159,22 @@ export async function approve(args: string[], json: boolean, table: ExitTable, i
       if (!json) io.err(`${PRODUCT} approve: ${plan} waits at pull request ${found.pr}'s ${PR_GATE} gate (op ${found.op})`);
       to = { op: found.op, gate: PR_GATE };
     }
-    const argv = ["approve", to.op, to.gate, ...passed.argv, ...(json ? ["--json"] : [])];
+    let at: string[] = [];
+    if (to.op === RELEASE_GATE_OP && to.gate === RELEASE_GATE && op.value === undefined && passed.argv.includes("--plan")) {
+      const env = passed.argv.includes("--env") ? passed.argv[passed.argv.indexOf("--env") + 1] : undefined;
+      const waiting = await componentReleaseGates(io.cwd, plan!, env);
+      if (waiting.length > 1) {
+        io.err(`${PRODUCT} approve: ${waiting.length} release gates wait on ${plan}; name one:`);
+        for (const p of waiting) io.err(`  ${PRODUCT} approve ${p.gate} --op ${p.op} --env ${p.environment} --plan ${p.digest}`);
+        return table.failed;
+      }
+      const one = waiting[0];
+      if (one) {
+        to = { op: one.op, gate: one.gate };
+        if (env === undefined && one.environment !== undefined) at = ["--env", one.environment];
+      }
+    }
+    const argv = ["approve", to.op, to.gate, ...passed.argv, ...at, ...(json ? ["--json"] : [])];
     if (dryRun) return wouldApprove(argv, { json, gate: to.gate, op: to.op, digest: plan }, table, io);
     const code = explainRefusal(await chant.runChantInProcess(argv, PRODUCT_WORDS), table, io.err);
     // Only a recorded approval of a pull request's up gate goes further; --expire records none.
@@ -204,6 +219,18 @@ export async function waitingApprovals(cwd: string, plan?: string): Promise<Pend
     }
   }
   return found.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+}
+
+/**
+ * The components whose own release gate waits on `plan`, in `env` when it is
+ * given. `plywood run --components` stops at the gate step of the component
+ * (src/init/render.ts) and chant records it under the component's op, while a
+ * promote, rollback or redeploy binds its change set under
+ * {@link RELEASE_GATE_OP}. Both print `plywood approve release --plan
+ * <digest>`, and the digest tells them apart.
+ */
+async function componentReleaseGates(cwd: string, plan: string, env: string | undefined): Promise<PendingApproval[]> {
+  return (await waitingApprovals(cwd, plan)).filter((p) => p.kind === "component" && p.matched === "planDigest" && p.gate === RELEASE_GATE && p.op !== RELEASE_GATE_OP && (env === undefined || p.environment === env));
 }
 
 /**

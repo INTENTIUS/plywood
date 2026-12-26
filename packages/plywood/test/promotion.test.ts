@@ -301,7 +301,7 @@ describe.runIf(hasPulumi)("a release carried dev, staging, prod on the installed
       expect(release.status, release.stderr).toBe(0);
       git("push", "-q", "origin", "--tags");
       // chant run waits at dev's gates too: the stage's gate of .chant/pipeline.ts
-      // (plywood#156), then the component's, which bo approves with chant's own line.
+      // (plywood#156), then the component's, and bo approves each with the line it prints.
       const deploy = ["run", "--components", "all", "--env", "dev", "--release", "r1", "--yes", "--actor", "ana"];
       const atStage = await plywood(...deploy);
       expect(atStage.code, atStage.text).toBe(T.waiting);
@@ -311,8 +311,10 @@ describe.runIf(hasPulumi)("a release carried dev, staging, prod on the installed
       expect(stageApproval.code, stageApproval.text).toBe(0);
       const atComponent = await plywood(...deploy);
       expect(atComponent.code, atComponent.text).toBe(T.waiting);
-      const devApproval = spawnSync(process.execPath, [join(was, "node_modules", ".bin", "chant"), "approve", "shop", RELEASE_GATE, "--env", "dev", "--approver", "bo", "--yes"], { cwd: dir, encoding: "utf8", env: process.env });
-      expect(devApproval.status, devApproval.stderr).toBe(0);
+      const printed = /plywood (approve release --plan (?:jcs1-)?sha256:[0-9a-f]{64})/.exec(atComponent.text)?.[1];
+      expect(printed, atComponent.text).toBeDefined();
+      const devApproval = await plywood(...printed!.split(" "), "--approver", "bo", "--yes");
+      expect(devApproval.code, devApproval.text).toBe(0);
       const dev = await plywood(...deploy);
       expect(dev.code, dev.text).toBe(0);
       expect(updated()).toEqual(["dev"]);

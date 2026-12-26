@@ -164,19 +164,13 @@ export function helpText(): string {
 }
 
 /**
- * The older spellings plywood reads, from chant's alias table: `--file` on
- * `config check` and `config identities`, and `--branch` on `forge check`.
- * `forge check` took `--file` and `config identities` `--branch` too, and
- * the contract has no row for either, so theirs are here. `approve review`
- * is read in `approve`, which knows whether promotion has a stage named
- * `review` (src/up.ts).
+ * The older spellings plywood reads, from chant's alias table: `--file` and
+ * `--branch` on `config check`, `config identities` and `forge check`.
+ * `approve review` is read in `approve`, which knows whether promotion has a
+ * stage named `review` (src/up.ts).
  */
-const OLDER_NAMES: readonly ProductNameAlias[] = [
-  // chant fills the names with the plan and apply stages' words, the two plywood sets.
-  ...productAliases(PRODUCT, PRODUCT_WORDS as unknown as Parameters<typeof productAliases>[1]).filter((a) => !a.name.startsWith("approve ")),
-  { id: "command.forge check --config", kind: "flag", command: "forge check", old: "--file", name: "--config" },
-  { id: "command.config identities --default-branch", kind: "flag", command: "config identities", old: "--branch", name: "--default-branch" },
-];
+// chant fills the names with the plan and apply stages' words, the two plywood sets.
+const OLDER_NAMES: readonly ProductNameAlias[] = productAliases(PRODUCT, PRODUCT_WORDS as unknown as Parameters<typeof productAliases>[1]).filter((a) => !a.name.startsWith("approve "));
 
 /** Runs one command line (without the node and script arguments) and returns its exit code. */
 export async function main(argv: string[], io: Io = stdio): Promise<number> {

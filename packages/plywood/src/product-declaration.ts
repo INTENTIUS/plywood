@@ -72,9 +72,29 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ),
   ...supported("command.config check --config", "command.config identities --config", "command.forge check --default-branch", "command.approve ephemeral"),
 
+  ...supported("command.forge check --config", "command.config identities --default-branch"),
+  ...gap(32, "command.publish", "command.publish --dry-run", "command.packages", "command.packages --registry",
+    "command.packages deprecate", "command.packages deprecate --reason", "command.packages deprecate --use",
+    "command.packages yank", "command.packages yank --reason", "command.packages yank --use", "command.packages restore",
+    "command.packages consumers", "command.packages consumers --check", "config.packages publish"),
+  ...gap(33, "config.packages attest", "config.packages require"),
+  ...gap(40, "command.templates", "command.templates --registry", "command.templates apps", "command.templates apps --template",
+    "command.request", "command.request --name", "command.request --app", "command.request --version", "command.request --input", "command.request --dry-run",
+    "config.templates.registry", "config.templates.apps", "config.templates.require"),
+  ...gap(34, "command.rollout", "command.rollout --from", "command.rollout write", "config.rollouts.schedule", "config.rollouts.watch", "config.rollouts.soak"),
+  // Terraform's own: Pulumi has no counterpart for these to configure.
+  "command.rollout --provider": { refused: "a Pulumi provider is a package the program's own lock file pins, so a package rollout moves it; Terraform locks providers in a file apart from its modules" },
+  "command.registry edge": { refused: "Pulumi installs components from npm, PyPI, a Go proxy or git, whose servers check the token; the module registry protocol is Terraform's" },
+  "command.image recipe": { refused: "a Pulumi image carries provider plugins with `pulumi plugin install`; a provider mirror is Terraform's" },
+  "config.registry protocol": { refused: "Pulumi installs components from npm, PyPI, a Go proxy or git; the module registry protocol is Terraform's" },
+  "config.provider mirror": { refused: "Pulumi reads provider plugins from its own plugin directory; a provider mirror is Terraform's" },
+  "config.unit versions": { refused: "`pulumi` pins the CLI by stack; a unit that names its own binary's release is Terragrunt's" },
+
   ...configSupport("plywood"),
+  ...supported("config.apply runtime"),
+  // The job that starts the machine takes the preview identity (src/runtime-identity.ts); it has no role of its own.
+  ...gap(197, "config.apply.runtime.role"),
   ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
-  ...supported("config.image base"),
   // Each wave job logs the link. The note job has the template too, for a report that names its trace; chant's `components pr-plan` names none.
   ...supported("config.telemetry.trace_url"),
   ...supported("config.release.first", "config.notify.relay_name", "config.environments.<name>.hooks.<when>"),

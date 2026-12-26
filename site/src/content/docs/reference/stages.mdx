@@ -12,7 +12,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 | `up` | merge, `/plywood up`, or `plywood promote` | the update, its ledger row and the snapshot |
 | `drift` | the schedule | one issue per drifted stack |
 
-The pull request workflow runs `check` in a job of its own beside `preview`, with read access to the repository and no cloud identity, secret or forge token. A failed hook, a `pulumi install` that fails, or a stack config that does not fit the project's schema fails the job. Require that job to pass to hold the merge on it.
+The pull request workflow runs `check` in a job of its own beside `preview`. The job can read the repository and holds no secret and no cloud identity. It fails when a hook or `pulumi install` fails. It also fails when a stack config does not fit the project's schema. Require that job to pass to hold the merge on it.
 
 Your own commands run around `preview` and `up` too: hooks under `ci.hooks` in `chant.workspace.json`, before and after the preview and before and after the update, read at the base commit. A failing hook stops the stage, or with `onFailure: "approve"` holds the wave for an approval. [Run your commands around a preview and an update](/plywood/guides/run-hooks/) lists the moments.
 

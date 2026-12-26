@@ -15,7 +15,7 @@ agent:
 
 Each key turns on one agent. With no key set, no agent exists. An agent changes the program and opens a pull request. It never applies, approves or merges. The pull request gets a preview and waits for a person like any other. `plywood ci` writes each agent's workflow beside the others and adds an Op file and a spec under `.chant/ops/`. Commit them as one change.
 
-`agent.max_runs` caps the runs of each agent per day, `agent.max_cost_usd` what those runs may cost per day, and `agent.max_turns` the turns of one run. An agent with a map of its own may set its own three:
+`agent.max_runs` caps the runs of each agent per day. `agent.max_cost_usd` is the most those runs may cost in US dollars. One run takes at most `agent.max_turns` turns. An agent with a map of its own may set its own three:
 
 ```yaml
 agent:

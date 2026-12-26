@@ -9,7 +9,7 @@ npx plywood mcp
 
 `plywood mcp` is chant's read-only MCP server over stdio, with plywood's tools added. Add it to your agent's MCP config. It serves chant's read tools over the workspace ledger and graph and over the run reports. It has no tool that runs or approves anything; to change a stack, the agent opens a pull request. [chant mcp](https://intentius.io/chant/cli/mcp/).
 
-plywood's own tools:
+plywood adds these tools.
 
 | Tool | Returns |
 |---|---|
@@ -22,7 +22,7 @@ plywood's own tools:
 | `plywood:tips` | the tips a preview can name |
 | `plywood:verbs` | the commands, and the ones a person runs |
 
-`plywood:estate`, `plywood:dora` and `plywood:audit` read the files [`plywood estate`](/plywood/reference/cli/) writes to `reports.bucket`. `--report-url <url>` names another bucket. With no bucket, the estate and the metrics come from this repository's ledger, and the audit tool asks for one.
+`plywood:estate`, `plywood:dora` and `plywood:audit` read the files [`plywood estate`](/plywood/reference/cli/) writes to `reports.bucket`. `--report-url <url>` names another bucket. The audit tool needs a bucket. The other two read this repository's ledger when none is set.
 
 ## Let the agent open the pull request
 

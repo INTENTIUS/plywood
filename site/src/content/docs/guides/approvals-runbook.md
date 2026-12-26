@@ -30,7 +30,7 @@ approvals:
     exclude: true
 ```
 
-`approvals.involved` widens who counts as the author. The people behind a change are the pull request's author, each login a `Requested-by:` line in a commit message names, and the accounts in `agents`, which an agent acts as. With `exclude: true`, an approval by any of them counts toward no rule. Without it, they are left out of the rules that leave out the author. A person who asked an agent for a change can then no longer approve it alone.
+`approvals.involved` widens who counts as the author. The people behind a change are the pull request's author and each login a `Requested-by:` line in a commit message names. The accounts in `agents`, which an agent acts as, count too. With `exclude: true`, an approval by any of them counts toward no rule. Without it, they are left out of the rules that leave out the author. A person who asked an agent for a change can then no longer approve it alone.
 
 plywood reads the list at base. Run `plywood init` after you change it.
 

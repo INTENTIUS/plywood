@@ -72,7 +72,7 @@ environments:
         - { name: smoke, command: [./scripts/smoke.sh], per_run: true, targets: ["shop/*"] }
 ```
 
-`<when>` is `before-observe`, `before-plan`, `after-plan`, `after-gate`, `before-apply` or `after-apply`. Each entry takes `command`, `name`, `on_failure`, `per_run` and `targets`, which mean what they do in `ci.hooks`. Here `targets` are globs of `project/stack`. `plywood ci` writes them into `.chant/pipeline.ts`, which a promotion and the merge's waves read. A pull request's preview runs `ci.hooks` alone.
+`<when>` is `before-observe`, `before-plan`, `after-plan`, `after-gate`, `before-apply` or `after-apply`. Each entry takes `command`, `name`, `on_failure`, `per_run` and `targets`, with the same meaning as in `ci.hooks`. Here `targets` are globs of `project/stack`. `plywood ci` writes them into `.chant/pipeline.ts`. A promotion and the merge's waves read that file. A pull request's preview runs `ci.hooks` alone.
 
 ## Failures
 

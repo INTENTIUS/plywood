@@ -17,4 +17,4 @@ Each value names a variable; the URL itself never goes in `plywood.yml`. `teams:
 
 Set `relay` to the variable holding a relay key, and a waiting wave's Slack message gets Approve and Decline buttons. Its Teams card gets a reply that approves. `plywood notify relay` receives them and records the approval on the ledger.
 
-Teams reaches the relay by a mention. Set `relay_name` to the name people mention it by, such as `relay_name: plywood-relay`, and the card spells out the whole reply to send.
+Teams reaches the relay by a mention. Set `relay_name` to the name people mention it by, such as `relay_name: plywood-relay`. The card then spells out the whole reply to send.

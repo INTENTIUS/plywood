@@ -34,7 +34,7 @@ comment_allow:
   agent: ["team:acme/platform"]
 ```
 
-On GitHub and Forgejo, `comment_allow` lists who may comment `/plywood preview` and `/plywood agent`, beyond write access. An entry is a login or `team:<org>/<team>`. The jobs read the list from the workflow on the default branch, so a pull request cannot add its author. A `/plywood preview` from someone off the list previews nothing, and the job's log says why.
+`comment_allow` lists who may comment `/plywood preview` and `/plywood agent` on GitHub and Forgejo, beyond write access. An entry is a login or `team:<org>/<team>`. The jobs read the list from the workflow on the default branch, so a pull request cannot add its author. A `/plywood preview` from someone off the list previews nothing, and the job's log says why.
 
 A team entry needs the secret `PLYWOOD_TEAM_TOKEN`, a token that can read the team's members: `read:org` on GitHub, `read:organization` on Forgejo. When the forge does not answer, the command does not run.
 

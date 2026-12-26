@@ -15,7 +15,7 @@ With `notify` set, the chat channel hears it too. Read the preview, then approve
 npx plywood approve wave-2 --plan sha256:0a6f...
 ```
 
-`npx plywood approve` with no gate finds the wave or the environment that waits, prints its digest and approves that digest once you confirm. When several wait it lists the line for each. Add `--dry-run` to any approve line to see the approval it would record. Fetch `chant/lifecycle` first, so your clone holds the newest waiting digests.
+`npx plywood approve` with no gate finds the wave or the environment that waits and prints its digest. It approves that digest once you confirm. When several wait it lists the line for each. Add `--dry-run` to any approve line to see the approval it would record. Fetch `chant/lifecycle` first, so your clone holds the newest waiting digests.
 
 At a terminal plywood shows the plan and asks for the target's name before it records anything. `--yes` skips the question. plywood records the approval as a row in the [chant workspace ledger](https://intentius.io/chant/cli/ledger/), and chant's [gate decision](https://intentius.io/chant/guide/decision-points/) reads it. `--resume` on the approve line starts the stopped job again, and so does `npx plywood resume --wave 2` later. An approval counts for that digest only.
 
@@ -43,7 +43,7 @@ apply:
   point: prod-apply
 ```
 
-With `apply.point`, each wave's gate asks a chant [decision point](https://intentius.io/chant/guide/ops/#a-gate-that-asks-a-decision-point) of your workspace, and the point's deciders and quorum decide. Declare the point in the workspace's points file, the one a record kind names under `answers.points`, with the input `gate.planDigest`, so each wave's plans are their own question:
+With `apply.point`, each wave's gate asks a chant [decision point](https://intentius.io/chant/guide/ops/#a-gate-that-asks-a-decision-point) of your workspace. The point's deciders and quorum decide. Declare the point in the workspace's points file, the one a record kind names under `answers.points`, with the input `gate.planDigest`, so each wave's plans are their own question:
 
 ```json
 {

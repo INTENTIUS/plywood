@@ -133,7 +133,7 @@ export function helpText(): string {
     "",
     "Agents:",
     "  mcp [--report-url <url>] [--propose]                chant's read-only MCP server over stdio, with plywood's read tools;",
-    "                                                      --propose adds request_from_template, which refuses until Pulumi templates exist",
+    "                                                      --propose adds propose and request_plan, which open a pull request and ask for a preview",
     "  guard check <command line>                          whether the agent guard refuses a command",
     "  guard install [--dir <d>]                           the Claude Code hook and the pulumi and plunge wrappers",
     "",

@@ -23,3 +23,13 @@ plywood's own tools:
 | `plywood:verbs` | the commands, and the ones a person runs |
 
 `plywood:estate`, `plywood:dora` and `plywood:audit` read the files [`plywood estate`](/plywood/reference/cli/) writes to `reports.bucket`. `--report-url <url>` names another bucket. With no bucket, the estate and the metrics come from this repository's ledger, and the audit tool asks for one.
+
+## Let the agent open the pull request
+
+```sh
+CHANT_GITHUB_TOKEN=... npx plywood mcp --propose
+```
+
+`--propose` adds two tools that write to the forge. `plywood:propose` opens a pull request from a branch the agent has pushed. `plywood:request_plan` comments `/plywood preview` on a pull request. The pipeline previews the change, and a person approves its update and merges.
+
+`plywood:propose` refuses the default branch, `chant/lifecycle` and every branch `branches` names. The token is the server's: give it one that opens pull requests and comments, and nothing more. The variable is `CHANT_FORGEJO_TOKEN` on Forgejo and `CHANT_GITLAB_TOKEN` on GitLab.

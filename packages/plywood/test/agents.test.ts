@@ -92,7 +92,7 @@ describe("plywood mcp --propose", () => {
     const hook = chant.calls[0]!.options!.mcp as ReturnType<typeof plywoodMcpHook>;
     expect(hook.readOnly).toBe(true);
     expect(hook.propose).toBe(true);
-    expect(listed(hook, dir, true)).toEqual(["plywood:stacks", "plywood:settings", "plywood:tips", "plywood:verbs", "plywood:estate", "plywood:dora", "plywood:audit", "plywood:waiting", "plywood:request_from_template"]);
+    expect(listed(hook, dir, true)).toEqual(["plywood:stacks", "plywood:settings", "plywood:tips", "plywood:verbs", "plywood:estate", "plywood:dora", "plywood:audit", "plywood:waiting", "plywood:propose", "plywood:request_plan", "plywood:request_from_template"]);
     expect(hook.instructions).toContain("refuses every call");
     expect(out.stdout).toEqual([]);
   });
@@ -110,7 +110,7 @@ describe("plywood mcp --propose", () => {
   });
 
   it("declares request_from_template forgeWrite, named with request as its only write word", () => {
-    const [tool] = plywoodProposeTools();
+    const tool = plywoodProposeTools().find((t) => t.name === "request_from_template");
     expect(tool!.name).toBe("request_from_template");
     expect(tool!.forgeWrite).toBe(true);
     expect(tool!.readOnly).toBeUndefined();
@@ -121,7 +121,7 @@ describe("plywood mcp --propose", () => {
   });
 
   it("refuses every call, saying Pulumi templates are not available yet and naming no issue", async () => {
-    const [tool] = plywoodProposeTools();
+    const tool = plywoodProposeTools().find((t) => t.name === "request_from_template");
     await expect(tool!.handler({ template: "bucket", name: "orders", inputs: {} })).rejects.toThrow(TEMPLATE_REQUEST_WORDS.refusal);
     expect(TEMPLATE_REQUEST_WORDS.refusal).toMatch(/^Pulumi templates are not available yet/);
     expect(TEMPLATE_REQUEST_WORDS.refusal).toContain("template registry and catalog");

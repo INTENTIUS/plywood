@@ -35,6 +35,7 @@ import { findConfig, loadConfig, type RawConfig } from "./config/index";
 import { stacksOf } from "./config/stacks";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
+import { proposeTools } from "./mcp-propose";
 import { recordTools } from "./mcp-reads";
 import { takeFlag, usage, withChant, type StageIo } from "./stages";
 import { tipLines, TIPS } from "./tips";
@@ -97,13 +98,15 @@ export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string }): Plywo
 
 /**
  * The tools `plywood mcp --propose` adds (chant#4655's tier). Each declares
- * `forgeWrite: true`: it may open a pull request and nothing else.
+ * `forgeWrite: true`: it may write to the forge and nothing else.
+ * `propose` and `request_plan` are src/mcp-propose.ts's.
  * `request_from_template` takes the arguments `plywood request` will, and
  * refuses every call until plywood has Pulumi templates (plywood#40, after
  * the registry in plywood#32).
  */
-export function plywoodProposeTools(): PlywoodMcpTool[] {
+export function plywoodProposeTools(ctx: { cwd: string } = { cwd: process.cwd() }): PlywoodMcpTool[] {
   return [
+    ...proposeTools(ctx),
     {
       name: TEMPLATE_REQUEST_WORDS.tool,
       description: `Open a pull request for an app from a template, reviewed and gated like a person's. ${TEMPLATE_REQUEST_WORDS.refusal}`,
@@ -133,12 +136,12 @@ export function plywoodMcpHook(reportUrl?: string, propose = false): PlywoodMcpH
   return {
     product: PRODUCT,
     // A read-only server without the tier refuses to start with a forgeWrite tool, so they go only where chant says it serves them.
-    tools: (ctx) => [...plywoodMcpTools({ cwd: ctx.cwd, ...(reportUrl ? { reportUrl } : {}) }), ...(propose && ctx.propose === true ? plywoodProposeTools() : [])],
+    tools: (ctx) => [...plywoodMcpTools({ cwd: ctx.cwd, ...(reportUrl ? { reportUrl } : {}) }), ...(propose && ctx.propose === true ? plywoodProposeTools(ctx) : [])],
     readOnly: true,
     ...(propose ? { propose: true } : {}),
     ...(reportUrl ? { reportUrl } : {}),
     instructions: propose
-      ? `${PRODUCT} (${TAGLINE}) serves read tools and ${TEMPLATE_REQUEST_WORDS.tool}, which may open a pull request and nothing else. Pulumi templates are not available yet, so ${TEMPLATE_REQUEST_WORDS.tool} refuses every call. ${READ_INSTRUCTIONS}`
+      ? `${PRODUCT} (${TAGLINE}) serves read tools, propose, request_plan and ${TEMPLATE_REQUEST_WORDS.tool}. Those three may open a pull request or comment on one, and nothing else. Pulumi templates are not available yet, so ${TEMPLATE_REQUEST_WORDS.tool} refuses every call. ${READ_INSTRUCTIONS}`
       : `${PRODUCT} (${TAGLINE}) serves read tools only. ${READ_INSTRUCTIONS}`,
   };
 }

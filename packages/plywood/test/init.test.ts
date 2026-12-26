@@ -305,6 +305,19 @@ describe("golden files", () => {
     }
   });
 
+  it("refuses a written locks.when: preview on GitLab and writes nothing, and notes when the locks are taken there", async () => {
+    setChantProductForTests(fakeChant().api);
+    const written = repo("https://gitlab.com/acme/shop.git", ONE_PROJECT);
+    writeFileSync(join(written, "plywood.yml"), "locks: { when: preview }\n");
+    const refused = await runInit(OPTS, EXIT, io(written));
+    expect(refused.ok).toBe(false);
+    expect(refused.notes.join("\n")).toContain("plywood.yml: locks.when is preview and the forge is GitLab");
+    expect(existsSync(join(written, ".gitlab-ci.yml"))).toBe(false);
+    const unset = await runInit(OPTS, EXIT, io(repo("https://gitlab.com/acme/shop.git", ONE_PROJECT)));
+    expect(unset.ok).toBe(true);
+    expect(unset.notes.join("\n")).toContain("locks are taken by an update while it runs");
+  });
+
   it("writes the forge and a self-hosted URL only when the remote does not settle them", async () => {
     setChantProductForTests(fakeChant().api);
     const hosted = repo("ssh://git@gitlab.acme.internal/acme/shop.git", ONE_PROJECT);

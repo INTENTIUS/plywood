@@ -35,7 +35,7 @@ import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
 import { controlBuildArgv } from "./config/control";
-import { locksOf } from "./config/locks";
+import { locksWhenOn, previewLocksRefused } from "./config/locks";
 import { hasActions } from "./config/stacks";
 import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
@@ -260,8 +260,7 @@ export function readWavesSpec(cwd: string): OpWavesSpec | undefined {
 /** What the pipeline has jobs for, from plywood.yml and the forge. */
 export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown): { jobs: ChantCommand[]; applyBeforeMerge: boolean; waves: boolean; locks?: "plan" } {
   const applyBeforeMerge = applyWhenOf(doc) === "pull-request";
-  // chant's lock and unlock jobs are GitHub and Forgejo only.
-  const locks = locksOf(doc).when === "preview" && forge !== "gitlab" ? ("plan" as const) : undefined;
+  const locks = locksWhenOn(doc, forge).when === "preview" ? ("plan" as const) : undefined;
   // An update before merge applies the pull request's preview in one job, so nothing applies on merge.
   const onMerge = !applyBeforeMerge && waves !== undefined;
   const jobs: ChantCommand[] = ["plan"];
@@ -301,6 +300,11 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
   const configured = (config.doc.forge as { kind?: string } | undefined)?.kind;
   const forge = (forgeFlag.value ?? configured ?? "github") as ForgeKind;
   if (!(FORGES as readonly string[]).includes(forge)) return usage(`--forge ${forge} is not one of ${FORGES.join(", ")}`, table, io);
+  const refused = previewLocksRefused(config.doc, forge);
+  if (refused) {
+    io.err(`${path}: ${refused.key} ${refused.message}`);
+    return table.failed;
+  }
   const env = envFlag.value ?? planEnvironment(config.doc);
   const first = promotionOf(config.doc)?.[0];
   if (first !== undefined && env !== first) return usage(`--env ${env}: the pull request jobs plan in ${first}, the first environment of promotion, and a promote carries the release on; leave --env out`, table, io);

@@ -5,16 +5,19 @@
  * and when locks are taken at which grain. `--json` prints the chant
  * settings plywood would hand chant as well.
  */
+import { dirname } from "node:path";
 import { toChantSettings } from "./chant-config";
 import { applyWhenOf } from "./config/apply";
 import { approvalOf, gateOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
 import { LATER_KEYS } from "./config/later";
-import { LOCK_GRAIN_OF, CI_LOCKS_OF, lockGrainFor, locksOf } from "./config/locks";
+import { LOCK_GRAIN_OF, CI_LOCKS_OF, lockGrainFor, locksOf, locksWhenOn, previewLocksRefused } from "./config/locks";
 import { LOCK_GRAIN_WORDS } from "./words";
 import { chantPolicyOf, policyPacksOf } from "./config/policy";
-import type { RawConfig } from "./config/types";
+import { isObject, type RawConfig } from "./config/types";
+import { detectForge, repoRoot } from "./init/detect";
+import type { ForgeKind } from "./chant-product";
 import { PRODUCT } from "./words";
 
 export interface ConfigCheckResult {
@@ -38,7 +41,9 @@ export function configCheck(cwd: string, file?: string): ConfigCheckResult {
     const message = e instanceof ConfigError ? e.message : `${path}: ${(e as Error).message}`;
     return { ok: false, lines: [message], envelope: { file: path, error: message } };
   }
-  const problems = checkConfig(config);
+  const forge = forgeOf(config.doc, dirname(path));
+  const refused = previewLocksRefused(config.doc, forge);
+  const problems = [...checkConfig(config), ...(refused ? [refused] : [])];
   const errors = problems.filter((p) => p.severity === "error");
   const lines = problems.map((p) => `${path}: ${p.key} ${p.message}${p.severity === "warning" ? " (warning)" : ""}`);
   if (errors.length) return { ok: false, lines, envelope: { file: path, problems } };
@@ -46,13 +51,14 @@ export function configCheck(cwd: string, file?: string): ConfigCheckResult {
   const doc = config.doc;
   const engine = engineOf(doc);
   const locks = locksOf(doc);
+  const taken = locksWhenOn(doc, forge);
   const later = Object.keys(doc).filter((k) => k in LATER_KEYS);
   const settings = {
     engine: engine?.engine ?? null,
     applyWhen: applyWhenOf(doc),
     gate: gateOf(doc),
     approval: approvalOf(doc),
-    locksWhen: locks.when,
+    locksWhen: taken.when,
     lockGrain: lockGrainFor(doc, engine?.engine),
   };
   lines.push(
@@ -61,12 +67,18 @@ export function configCheck(cwd: string, file?: string): ConfigCheckResult {
     `  apply.when   ${settings.applyWhen}`,
     `  gate         ${settings.gate}`,
     `  approval     ${settings.approval}`,
-    `  locks.when   ${locks.when} (ci.locks ${CI_LOCKS_OF[locks.when]})`,
+    `  locks.when   ${taken.why ? `${taken.when}: ${taken.why}` : `${taken.when} (ci.locks ${CI_LOCKS_OF[taken.when]})`}`,
     `  locks.grain  ${locks.grain ? `${locks.grain} (ci.lockGrain ${LOCK_GRAIN_OF[locks.grain]})` : LOCK_GRAIN_WORDS.perEngine(engine?.engine)}`,
     `  policy       ${policyLine(doc)}`,
     ...(later.length ? [`  read as written, not yet passed to chant: ${later.join(", ")}`] : []),
   );
   return { ok: true, lines, envelope: { file: path, problems, settings, chant: toChantSettings(config) } };
+}
+
+/** The forge plywood.yml names, else the one the repository's origin or CI files name. */
+function forgeOf(doc: RawConfig, dir: string): ForgeKind | undefined {
+  const named = isObject(doc.forge) ? (doc.forge.kind as ForgeKind | undefined) : undefined;
+  return named ?? detectForge(repoRoot(dir))?.kind;
 }
 
 /** What plywood.yml's policy key switches on, for the settings line. */

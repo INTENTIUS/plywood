@@ -25,6 +25,7 @@
 import { engineOf, type Engine } from "./engine";
 import { stacksOf } from "./stacks";
 import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
+import type { ForgeKind } from "../chant-product";
 import type { ChantCiLocks, ChantLockGrain } from "../chant-config";
 
 export const LOCKS_WHEN = ["preview", "up"] as const;
@@ -53,6 +54,26 @@ export function locksOf(doc: RawConfig): { when: LocksWhen; grain?: LockGrain } 
     when: l.when === "up" ? "up" : DEFAULT_LOCKS_WHEN,
     ...(l.grain === "stack" || l.grain === "resource" ? { grain: l.grain } : {}),
   };
+}
+
+/** Why a merge request takes no locks at its preview on GitLab. */
+const NO_GITLAB_PREVIEW_LOCKS = "GitLab runs no pipeline from the target branch when a merge request opens or closes, so no job there can take a merge request's locks at its preview and free them";
+
+/**
+ * When a pull request takes its locks on `forge`. GitLab has no locks at
+ * the preview, so there the default is reported as `up`, the time an update
+ * takes them, and `why` says so; a `locks.when: preview` written in
+ * plywood.yml is refused by {@link previewLocksRefused}.
+ */
+export function locksWhenOn(doc: RawConfig, forge: ForgeKind | undefined): { when: LocksWhen; why?: string } {
+  const { when } = locksOf(doc);
+  return forge === "gitlab" && when === "preview" ? { when: "up", why: NO_GITLAB_PREVIEW_LOCKS } : { when };
+}
+
+/** The refusal of a written `locks.when: preview` on GitLab, or undefined. */
+export function previewLocksRefused(doc: RawConfig, forge: ForgeKind | undefined): ConfigProblem | undefined {
+  if (forge !== "gitlab" || !isObject(doc.locks) || doc.locks.when !== "preview") return undefined;
+  return error("locks.when", `is preview and the forge is GitLab. ${NO_GITLAB_PREVIEW_LOCKS}. Set locks.when: up, and an update takes the locks while it runs`);
 }
 
 /** The stacks plywood.yml puts on stock Pulumi: `engine: pulumi`, with no plunge backend of their own. */

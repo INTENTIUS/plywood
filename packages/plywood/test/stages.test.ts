@@ -8,6 +8,7 @@ import { setChantProductForTests, type ChantProduct, type ProductPipelineOptions
 import { EXIT } from "../src/exit-codes";
 import { toChantSettings } from "../src/chant-config";
 import { parseConfig } from "../src/config/index";
+import { configCheck } from "../src/config-check";
 import { chantBuildFlags, chantPipelineOptions, imageFor, imageReference, installLine, TOOL_VERSIONS } from "../src/images";
 import { check, ci, passthrough, pipelineShape, preview, type StageIo } from "../src/stages";
 import { TIPS } from "../src/tips";
@@ -163,6 +164,22 @@ describe("plywood ci", () => {
     expect(pipelineShape({}, "gitlab", undefined)).toEqual({ jobs: ["plan"], applyBeforeMerge: false, waves: false });
     expect(pipelineShape({ apply: { when: "pull-request" } }, "github", undefined).jobs).toContain("apply");
     expect(pipelineShape({ locks: { when: "up" } }, "github", {}).jobs).toEqual(["plan", "apply"]);
+  });
+
+  it("refuses locks.when: preview on GitLab, in ci and config check", async () => {
+    const chant = fakeChant();
+    setChantProductForTests(chant.api);
+    const written = io(repo("forge: { kind: gitlab }\nlocks: { when: preview }\n"));
+    expect(await ci(["--dry-run"], false, EXIT, written)).toBe(1);
+    expect(written.stderr.join("\n")).toContain("locks.when is preview and the forge is GitLab");
+    const refused = configCheck(written.cwd);
+    expect(refused.ok).toBe(false);
+    expect(refused.lines.join("\n")).toContain("Set locks.when: up");
+    // With the key left out, the settings say when the locks are taken there.
+    const unset = configCheck(repo("forge: { kind: gitlab }\n"));
+    expect(unset.ok).toBe(true);
+    expect(unset.lines.join("\n")).toMatch(/locks\.when {3}up: GitLab runs no pipeline/);
+    expect(configCheck(repo("forge: { kind: github }\n")).lines.join("\n")).toMatch(/locks\.when {3}preview \(ci\.locks plan\)/);
   });
 
   it("checks the words against productPipelineJobs, then has chant's generator write the file", async () => {

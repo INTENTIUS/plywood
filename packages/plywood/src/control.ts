@@ -40,12 +40,13 @@ import { dirname, join } from "node:path";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { emitYAMLEntry, parseYAML } from "@intentius/chant/yaml";
 import { checkConfig, CONFIG_NAMES, findConfig, loadConfig, parseConfig, type RawConfig } from "./config/index";
+import { applyWhenOf } from "./config/apply";
 import { controlOf } from "./config/control";
 import { FORGES } from "./config/routing";
 import { isObject } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { repoName } from "./init/detect";
-import type { ForgeKind } from "./chant-product";
+import type { ForgeKind, ProductPipelineJobs } from "./chant-product";
 import { positionals, takeFlag, usage, type StageIo } from "./stages";
 import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
@@ -84,6 +85,22 @@ export async function wavesControl(cwd: string): Promise<{ control: NonNullable<
     ...(release !== undefined ? { release } : {}),
   };
   return { control, repo: target.repo };
+}
+
+/**
+ * The waves of `jobs` with plywood.yml's control on their spec, as `plywood
+ * ci` and `plywood init` hand them to chant's generators. A plan whose waves
+ * no job runs keeps them as they are: an update before merge has none, and
+ * under `apply.when: release` the first environment's promote runs them, and
+ * chant adds the dispatch after it (chant#5677).
+ */
+export async function wavesWithControl(cwd: string, doc: RawConfig, jobs: Pick<ProductPipelineJobs, "waves" | "record">): Promise<{ waves?: ProductPipelineJobs["waves"]; control?: OpWavesSpec["control"]; repo?: string } | { error: string }> {
+  const { waves } = jobs;
+  if (!waves || (jobs.record && applyWhenOf(doc) !== "release")) return waves ? { waves } : {};
+  const found = await wavesControl(cwd);
+  if ("error" in found) return found;
+  if ("none" in found) return { waves };
+  return { waves: { ...waves, spec: { ...waves.spec, control: found.control } }, control: found.control, repo: found.repo };
 }
 
 /**

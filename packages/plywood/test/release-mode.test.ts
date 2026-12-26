@@ -3,7 +3,7 @@
  * chant folds, and the workflows `plywood init` and `plywood ci` write on
  * each forge. test/release-delivery.test.ts runs the result with pulumi.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -200,6 +200,17 @@ it.each(["github", "forgejo", "gitlab"] as const)("tells the control repo after 
   expect(r.said.join("\n")).toContain("after the first environment's promote, tells");
   expect(r.read("promote")).toContain("control-dispatch:");
 }, 60_000);
+
+describe.each(["github", "forgejo", "gitlab"] as const)("plywood init with a control repo on %s", (forge) => {
+  it.each([["release", RELEASE], ["merge", MERGE], ["merge with no promotion", "stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\n"]])("writes the files plywood ci writes, the dispatch among them: %s", async (_mode, yml) => {
+    const r = await repo(forge, `${yml}control: github.com/acme/control\n`);
+    const files = () => Object.fromEntries(readdirSync(r.dir, { recursive: true, encoding: "utf8" }).filter((f) => !f.startsWith(".git/") && statSync(join(r.dir, f)).isFile()).sort().map((f) => [f, readFileSync(join(r.dir, f), "utf8")]));
+    const init = files();
+    expect(Object.values(init).join("\n")).toContain("control-dispatch:");
+    expect(await r.ci()).toBe(EXIT.done);
+    expect(files()).toEqual(init);
+  }, 60_000);
+});
 
 describe("the scopes a release cut reads the commit's checks with on GitHub", () => {
   type Jobs = Record<string, { permissions?: Record<string, string> }>;

@@ -353,15 +353,13 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     for (const note of plan.notes) io.err(`${PRODUCT}: ${note}`);
     // The control repo (plywood#18): the waves spec takes plywood.yml's control, and chant's generator adds the job
     // that tells the control repo how the waves ended (chant#4617).
-    const { wavesControl } = await import("./control");
-    // Under apply.when: release the first environment's promote runs the waves, and chant adds the job after it (chant#5677).
-    const fromRelease = applyWhenOf(config.doc) === "release";
-    const control = jobs.waves && (!jobs.record || fromRelease) ? await wavesControl(io.cwd) : ({ none: true } as const);
-    if ("error" in control) {
-      io.err(`${PRODUCT}: control: ${control.error}`);
+    const { wavesWithControl } = await import("./control");
+    const controlled = await wavesWithControl(io.cwd, config.doc, jobs);
+    if ("error" in controlled) {
+      io.err(`${PRODUCT}: control: ${controlled.error}`);
       return table.failed;
     }
-    const waveJobs = jobs.waves && "control" in control ? { ...jobs.waves, spec: { ...jobs.waves.spec, control: control.control } } : jobs.waves;
+    const waveJobs = controlled.waves;
     // plywood#156: under promotion, .chant/pipeline.ts from plywood.yml, and chant's pipeline workflows in place of the waves workflow.
     const promoted = promotionOf(config.doc) !== undefined;
     const pipelineJobs = async (check: boolean): Promise<number> => {
@@ -380,7 +378,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         ...staleNotesOf(plan),
         ...recordJobOf(plan, forge),
         env,
-        ...("control" in control ? { control: control.control } : {}),
+        ...(controlled.control ? { control: controlled.control } : {}),
         check,
         stacks: await repositoryStacks(io.cwd, config.doc, settings),
       }, table, io);
@@ -402,7 +400,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       ...(jobs.applyBeforeMerge ? { applyBeforeMerge: jobs.applyBeforeMerge.command } : {}),
       comments: jobs.comments,
       ...(jobs.waves && !jobs.record ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
-      ...("control" in control ? { control: control.repo } : {}),
+      ...(controlled.repo !== undefined ? { control: controlled.repo } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };
     if (json && dryRun) io.out(jsonLine("ci", table.done, { dryRun, ...summary }));
@@ -419,7 +417,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       if (stale) io.err(`  stale     ${stale.command} (on each push to the target branch)`);
       if (jobs.action) io.err(`  action    ${jobs.action.command} (${jobs.action.comment} <stack> <name>, or a dispatch with inputs ${jobs.action.inputs.member} and ${jobs.action.inputs.action})`);
     }
-    if (!json && "control" in control) io.err(`  control   after ${fromRelease ? "the first environment's promote" : "the last wave"}, tells ${control.repo} how the waves ended`);
+    if (!json && controlled.repo !== undefined) io.err(`  control   after ${applyWhenOf(config.doc) === "release" ? "the first environment's promote" : "the last wave"}, tells ${controlled.repo} how the waves ended`);
     if (dryRun) return table.done;
     const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });
     const code = written.status === "failed" ? table.failed : table.done;

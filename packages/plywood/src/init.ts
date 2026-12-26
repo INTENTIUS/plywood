@@ -646,10 +646,16 @@ async function workflowStep(
   } catch (e) {
     problem = (e as Error).message;
   }
-  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promotionOf(doc) ? staleNotesOf(plan) : {}) };
+  const promoted = promotionOf(doc) !== undefined;
+  // plywood#18: the waves tell plywood.yml's control repo how they ended, from the pipeline's file under promotion and from the waves spec otherwise.
+  const { wavesWithControl } = await import("./control");
+  const controlled = plan ? await wavesWithControl(root, doc, plan.jobs) : {};
+  if ("error" in controlled) return [{ file: output, status: "failed", note: `control: ${controlled.error}` }];
+  const waveJobs = controlled.waves;
+  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promoted ? staleNotesOf(plan) : {}) };
   const out: InitFile[] = spec
     ? [
-        put(root, WAVES_SPEC_FILE, wavesSpecText(plan?.jobs.waves?.spec ?? spec, engine), opts.dryRun),
+        put(root, WAVES_SPEC_FILE, wavesSpecText((promoted ? plan?.jobs.waves : waveJobs)?.spec ?? spec, engine), opts.dryRun),
         // plywood#22: the Op the spec names, which chant's waves generator discovers from a *.op.ts file.
         put(root, UP_OP_FILE, upOpFile(spec), opts.dryRun),
       ]
@@ -660,14 +666,14 @@ async function workflowStep(
   if (written.status === "failed") return [...out, { file: output, status: "failed", note: `chant's generator refused, and any file there before is as it was: ${written.error}` }];
   const notes = [...(written.kept.length ? [`kept your own jobs: ${written.kept.join(", ")}`] : []), ...plan.notes];
   out.push({ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) });
-  if (plan.jobs.waves && promotionOf(doc)) {
+  if (waveJobs && promoted) {
     // plywood#156: under promotion, .chant/pipeline.ts and chant's pipeline workflows, as plywood ci writes them.
     const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
     const stageIo = { ...io, cwd: root };
-    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: plan.jobs.waves.spec, words: plan.words, ...staleNotesOf(plan), ...recordJobOf(plan, forge), env, check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
+    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: waveJobs.spec, words: plan.words, ...staleNotesOf(plan), ...recordJobOf(plan, forge), ...(controlled.control ? { control: controlled.control } : {}), env, check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
     if (code !== table.done) out.push({ file: ".chant/pipeline.ts", status: "failed", note: `the pipeline: exit ${code}` });
-  } else if (plan.jobs.waves) {
-    const code = await writeWaveJobs(chant, forge, plan.jobs.waves, plan.words, table, { ...io, cwd: root }, engine);
+  } else if (waveJobs) {
+    const code = await writeWaveJobs(chant, forge, waveJobs, plan.words, table, { ...io, cwd: root }, engine);
     if (code !== table.done) out.push({ file: WAVES_OUTPUT_DIR[forge], status: "failed", note: `the waves workflow: chant exited ${code}` });
   }
   return out;

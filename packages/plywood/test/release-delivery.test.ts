@@ -198,6 +198,37 @@ describe.runIf(hasPulumi)("a release delivered into every environment", () => {
     expect(STACKS.map(e.held)).toEqual(["v1", undefined, "v1", undefined]);
   }, 240_000);
 
+  it("with no promote.approval, waits with exit 3 at a wave nobody approved and stops with exit 4, naming both digests, at one whose approved plan moved", async () => {
+    const e = await delivered(YML.replace("dev: {}", "dev: { gate: never }"));
+    const release = await e.cut();
+    const promote = (to: string) => e.plywood("promote", "--to", to, "--release", release, "--actor", "ana");
+    const dev = await promote("dev");
+    expect(dev.code, dev.text).toBe(EXIT.done);
+
+    // prod's own gate over the release, then its wave's over the wave's plan.
+    const atStage = await promote("prod");
+    expect(atStage.code, atStage.text).toBe(EXIT.waiting);
+    expect(await e.approve(atStage.text)).toMatch(/^approve prod /);
+    const atWave = await promote("prod");
+    expect(atWave.code, atWave.text).toBe(EXIT.waiting);
+    const approved = /^approve plywood-prod-wave-1 --plan (\S+)$/.exec(await e.approve(atWave.text))?.[1];
+    expect(approved).toBeDefined();
+
+    e.byHand("shop/prod", "by-hand");
+    const moved = await promote("prod");
+    expect(moved.code, moved.text).toBe(EXIT.moved);
+    const now = /plywood approve plywood-prod-wave-1 --plan (\S+)/.exec(moved.text)?.[1];
+    expect(now, moved.text).toBeDefined();
+    expect(now).not.toBe(approved);
+    expect(moved.text).toContain(approved);
+    expect(STACKS.map(e.held)).toEqual(["v1", undefined, "v1", "by-hand"]);
+
+    await e.approve(moved.text);
+    const done = await promote("prod");
+    expect(done.code, done.text).toBe(EXIT.done);
+    expect(STACKS.map(e.held)).toEqual(["v1", "v1", "v1", "v1"]);
+  }, 240_000);
+
   it("previews again for the environment under promote.approval: promotion, and stops with exit 4 when an approved plan moved", async () => {
     const e = await delivered(`${YML}promote: { approval: promotion }\n`);
     const release = await e.cut();

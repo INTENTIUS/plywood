@@ -12,7 +12,7 @@ By default a merge cuts a release, and `plywood promote` runs the waves of each 
 1. The environment's gate asks for an approval of the release's digest, unless its `gate` is `never`.
 2. The promote takes the waves in order and previews the release's program in each.
 3. A wave whose gate asks waits at `plywood-<env>-wave-<k>` for an approval of that preview's digest.
-4. The approved wave updates, and the next one starts.
+4. The approved wave updates, and the next one starts. A wave whose preview moved since its approval stops the promote with exit 4, which names both digests.
 
 The approval on the pull request covers the preview its note shows. A promote asks at its own gates, and [`promote.approval`](/plywood/guides/deliver-by-release/#choose-the-reach-of-an-approval) sets how far one approval reaches.
 

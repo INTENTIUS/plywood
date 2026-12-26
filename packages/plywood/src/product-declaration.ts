@@ -32,7 +32,7 @@ import { DEFAULT_LOCKS_WHEN } from "./config/locks";
 import { main } from "./cli";
 import { EXIT } from "./exit-codes";
 import { GUARD } from "./guard";
-import { PROMOTE_APPROVALS } from "./config/stage";
+import { DEFAULT_PROMOTE_APPROVAL, PROMOTE_APPROVALS } from "./config/stage";
 import { CHANT_RESPOND_DEFAULTS } from "./stages";
 import { COMMENT_WORDS } from "./words";
 
@@ -49,7 +49,7 @@ const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
     "stage.check", "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.release plans", "stage.release targets",
-    "stage.approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
+    "stage.approval coverage", "stage.merge approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
   ...supported(
     "command.init", "command.init --forge", "command.init --gate", "command.init --dry-run", "command.init --no-bucket-check",
@@ -104,7 +104,11 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...gap(14, "credential.ephemeral"),
 };
 
-/** The choice of what one approval of a release covers (`promote.approval`), which waits on ruling 1a: plywood runs every value, and writes none until plywood.yml sets one. */
+/**
+ * What one approval of a promotion covers (`promote.approval`): `per-wave`
+ * unless plywood.yml sets another, and plywood runs every value. What an
+ * approval of a merged pull request covers is the words' `approval`.
+ */
 const APPROVAL_COVERAGE = "stage.approval coverage";
 
 /** The roles the rendered pipelines name, by the stage that takes them. */
@@ -203,6 +207,7 @@ export const declaration: ProductDeclaration = {
     ...ruleDefaults(),
     "apply.when": DEFAULT_APPLY_WHEN,
     "apply.merge": "manual",
+    "promote.approval": DEFAULT_PROMOTE_APPROVAL,
     "locks.when": DEFAULT_LOCKS_WHEN,
     "policy.engine": "conftest",
     ...Object.fromEntries(Object.entries(CHANT_RESPOND_DEFAULTS).map(([k, v]) => [`respond.${k}`, v])),

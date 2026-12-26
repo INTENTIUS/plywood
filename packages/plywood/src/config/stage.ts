@@ -83,6 +83,8 @@ export const QUEUES = ["replace"] as const;
 /** What an approval of a promotion covers (chant `PromoteApproval`). plywood writes the key only when plywood.yml sets it. */
 export const PROMOTE_APPROVALS = ["per-wave", "pull-request", "promotion"] as const;
 export type PromoteApprovalSetting = (typeof PROMOTE_APPROVALS)[number];
+/** What chant holds a promotion to when plywood.yml sets no `promote.approval`: a wave whose plan moved since its approval exits 4. */
+export const DEFAULT_PROMOTE_APPROVAL: PromoteApprovalSetting = "per-wave";
 export const SOAK_CHECK_KINDS = ["http", "prometheus", "cloudwatch-alarm", "command", "health", "drift", "apply", "policy"] as const;
 export const SOAK_ON_FAIL = ["restart", "hold"] as const;
 const SECRET_STORES = ["forge_secret", "aws_secrets_manager", "gcp_secret_manager", "azure_key_vault"] as const;
@@ -402,7 +404,7 @@ export function environmentSetsOf(doc: RawConfig): NonNullable<ChantCiSettings["
   return { environments, ...(Object.keys(configSets).length ? { configSets } : {}) } as NonNullable<ChantCiSettings["environmentSets"]>;
 }
 
-/** `promote.approval`, or undefined when plywood.yml sets none and chant's default, `per-wave`, applies. */
+/** `promote.approval`, or undefined when plywood.yml sets none and chant holds the promotion to {@link DEFAULT_PROMOTE_APPROVAL}. */
 export function promoteApprovalSetting(doc: RawConfig): PromoteApprovalSetting | undefined {
   const p = isObject(doc.promote) ? doc.promote : {};
   return PROMOTE_APPROVALS.find((a) => a === p.approval);
@@ -458,7 +460,8 @@ export const stage: ConfigGroup = {
         approval: {
           type: "string",
           enum: [...PROMOTE_APPROVALS],
-          description: "What one approval covers: the plan of one wave, the plans the pull request showed, or the plans of every wave of the promotion. The default is per-wave. A plan that moved since its approval stops the promote with exit 4.",
+          default: DEFAULT_PROMOTE_APPROVAL,
+          description: "What one approval covers: the plan of one wave, the plans the pull request showed, or the plans of every wave of the promotion. A plan that moved since its approval stops the promote with exit 4.",
         },
       },
     },

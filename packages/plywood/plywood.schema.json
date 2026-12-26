@@ -2559,7 +2559,8 @@
             "pull-request",
             "promotion"
           ],
-          "description": "What one approval covers: the plan of one wave, the plans the pull request showed, or the plans of every wave of the promotion. The default is per-wave. A plan that moved since its approval stops the promote with exit 4."
+          "default": "per-wave",
+          "description": "What one approval covers: the plan of one wave, the plans the pull request showed, or the plans of every wave of the promotion. A plan that moved since its approval stops the promote with exit 4."
         }
       }
     },

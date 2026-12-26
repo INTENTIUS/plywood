@@ -40,7 +40,7 @@
  * Pulumi, `plunge drift --resource <urn> --stream` on plunge, over the
  * export the last update stored under refs/chant/snapshots (chant#4546).
  */
-import type { CiResponses } from "@intentius/chant/ci-product";
+import type { CiResponses } from "@intentius/chant/product/api";
 import { globMatches } from "./images";
 import { stacksOf } from "./stacks";
 import { error, isObject, oneOf, onlyKeys, stringList, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";

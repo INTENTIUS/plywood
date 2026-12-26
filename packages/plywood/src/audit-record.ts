@@ -10,7 +10,7 @@
  * The modules load on first use, as plywood's other chant imports do.
  */
 import type { AuditLine, AuditRecordModule, GateAuditModule } from "@intentius/chant/product/api";
-import type { GateAuditApply } from "@intentius/chant/lifecycle/gate-audit";
+import type { GateAuditApply } from "@intentius/chant/product/api";
 import { PRODUCT } from "./words";
 
 export type { AppliedGateRecord, AuditLine, AuditRecordModule, GateAuditModule, GateLedgerPort } from "@intentius/chant/product/api";

@@ -46,7 +46,7 @@ import { resolveTargetCloudIdentity } from "@intentius/chant/ci-identity";
 import { ForgeFlagError, forgeTargetOptionsFromFlags, forgeTargetWith } from "@intentius/chant/forge-flags";
 import { forgeClient, type PrForge } from "@intentius/chant/pr-forge";
 import { driftOutcome, type DriftIssuePlan, type DriftOutcome, type DriftPolicy } from "@intentius/chant/product/drift-policy";
-import type { SendNotifyOptions } from "@intentius/chant/notify";
+import type { SendNotifyOptions } from "@intentius/chant/product/api";
 import { keepDriftIssue, type DriftIssueRecord } from "@intentius/chant/drift-issue";
 import { chantAudit, type ChantAudit } from "./chant-next";
 import { globMatches } from "./config/images";

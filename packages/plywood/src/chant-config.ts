@@ -22,7 +22,7 @@
  *
  * Each config group writes its own part (src/config/<group>.ts).
  */
-import type { CiResponses } from "@intentius/chant/ci-product";
+import type { CiResponses } from "@intentius/chant/product/api";
 import { GROUPS, type PlywoodConfig } from "./config/index";
 import type { AgentSettings, ReviewSettings } from "./config/agents";
 import type { DriftSettings } from "./config/drift";

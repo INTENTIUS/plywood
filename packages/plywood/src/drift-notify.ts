@@ -18,7 +18,7 @@
  *
  * A failed delivery is a line on stderr and never changes the exit code.
  */
-import type { SendNotifyOptions } from "@intentius/chant/notify";
+import type { SendNotifyOptions } from "@intentius/chant/product/api";
 import { driftNotice, type DriftNoticeOptions, type DriftOutcome } from "@intentius/chant/product/drift-policy";
 import type { CiProductWords, DriftNotifyModule, NotifyConfig } from "@intentius/chant/product/api";
 

@@ -5,7 +5,7 @@ description: 'plywood/approval on the pull request says whether its approval cov
 
 The pull request carries a `plywood/approval` status. It is `pending` while some wave's plans at the head have no approval of the pull request's preview covering them. Once one approval covers them all it is `success` and names the approver. A branch rule that requires the status keeps the merge closed while it is `pending`.
 
-`plywood ci` writes the plans workflow that posts it (on GitLab, the `record-plans` and `approval-status` jobs). Each push records the head's plans, and the status is read again on each push and review.
+`plywood ci` writes the plans workflow that posts it (on GitLab, the `record-plans` and `approval-status` jobs). Each push records the head's plans in a job that logs in with the preview identity when `plywood.yml` sets `identity`, and the status is read again on each push and review.
 
 An approval on the ledger starts no run on the forge, so `plywood approve up` posts the status again itself on the open pull requests into the target branch:
 

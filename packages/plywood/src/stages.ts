@@ -49,7 +49,7 @@ import { writeReviewJobs } from "./agents";
 import { writeAgentJobs } from "./agent-jobs";
 import { commentAllowFor } from "./config/comment-allow";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
-import { prLoopJobOptions, withJobSettings, type PrLoopJobOptions } from "./jobs";
+import { prLoopJobOptions, recordPlansLogin, withJobSettings, type PrLoopJobOptions } from "./jobs";
 import { AGENT_WORDS, BIN, COMMENT_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
@@ -345,9 +345,10 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     // plywood#29: env, pass, parallelism and environments on the waves, and on the pull request jobs with chant#4625.
     // plywood#14: and the up identity each update job logs in with; under promotion src/pipeline-jobs.ts gives each stage its own.
     const { pipeline, ci } = toChantSettings(config);
+    const waveIdentity = ci.identity && first === undefined ? { cloud: ci.identity.cloud, env } : undefined;
     if (waves !== undefined) {
       try {
-        waves = withJobSettings(waves, pipeline.jobs, forge, ci.identity && first === undefined ? { cloud: ci.identity.cloud, env } : undefined);
+        waves = withJobSettings(waves, pipeline.jobs, forge, waveIdentity);
       } catch (e) {
         io.err(`${PRODUCT}: ${(e as Error).message}`);
         return table.failed;
@@ -453,7 +454,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const wavesCode = promoted
       ? await pipelineJobs(false)
       : waveJobs
-        ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...mergeJobsOf(plan) })
+        ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...mergeJobsOf(plan), ...recordPlansLogin(waveIdentity, waveJobs.spec) })
         : table.done;
     if (wavesCode !== table.done) return wavesCode;
     // The scheduled drift jobs, when plywood.yml sets drift.schedule (plywood#8).

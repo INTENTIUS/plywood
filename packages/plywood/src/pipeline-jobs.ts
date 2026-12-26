@@ -34,7 +34,7 @@ import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { detect } from "./init/detect";
 import { stepInput, type InitStack } from "./init/render";
-import { withJobSettings } from "./jobs";
+import { recordPlansLogin, withJobSettings } from "./jobs";
 import { chantPipeline, PIPELINE_FILE, PIPELINE_NAME, PIPELINE_SOURCE, pipelineFile, stagesByEnv, stageWaves, withCanaryWave, type SpecWave } from "./pipeline";
 import type { StageIo } from "./stages";
 import { verifyFailedFacts } from "./agent-triggers";
@@ -201,6 +201,8 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
     ...(i.staleNotes ? { staleNotes: i.staleNotes } : {}),
     ...(i.applyStatus ? { applyStatus: i.applyStatus } : {}),
     ...(identity ? { identity } : {}),
+    // The first stage's pull request job that records the plans. From a release there is none.
+    ...(declared && !fromRelease ? recordPlansLogin({ cloud: declared, env: spec.stages[0]!.name }, { waves: waves[spec.stages[0]!.name] ?? [] }) : {}),
     ...(environmentSets ? { environmentSets } : {}),
   });
   if (!result.success) {

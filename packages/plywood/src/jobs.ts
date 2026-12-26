@@ -15,7 +15,7 @@
  * (`${{ secrets.<name> }}` on GitHub and Forgejo, `$<name>` on GitLab),
  * never as a value.
  */
-import { cloudIdentityGroups, resolveCloudIdentity, type CloudIdentityDeclaration, type CloudIdentityGroup } from "@intentius/chant/ci-identity";
+import { cloudIdentityGroups, resolveCloudIdentity, type CloudIdentityDeclaration, type CloudIdentityGroup, type CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import type { OpWave, OpWaveJobGroup } from "@intentius/chant/product/api";
 import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
@@ -52,6 +52,23 @@ export interface WaveIdentity {
   env: string;
 }
 
+/** The preview identities a job that previews `stacks` and updates none logs in with: their one, or every one the environment's rules give. */
+function previewTrade(identity: WaveIdentity, stacks: readonly string[]): CloudTradeSpec | undefined {
+  const groups = cloudIdentityGroups(identity.cloud, identity.env, undefined, stacks);
+  return (groups.length === 1 ? groups[0]!.identity : resolveCloudIdentity(identity.cloud, identity.env))?.plan;
+}
+
+/**
+ * The login of the job that records a pull request's plans (chant's
+ * `recordPlans`) for `spec`'s waves. The job runs the pull request's
+ * program, so it takes the preview identities and never an up identity.
+ */
+export function recordPlansLogin(identity: WaveIdentity | undefined, spec: Pick<OpWavesSpec, "waves">): { recordPlans?: { cloud: CloudTradeSpec } } {
+  const stacks = (spec.waves ?? []).flatMap((w) => (w.runs ?? []).map((r) => r.target));
+  const cloud = identity && stacks.length ? previewTrade(identity, stacks) : undefined;
+  return cloud ? { recordPlans: { cloud } } : {};
+}
+
 const NO_JOB_SETTINGS: JobSettings = { variables: {}, secrets: {}, environments: [] };
 
 /** A job group's name for an environment, an identity group (chant's name for it) or both: lowercase letters, digits, `-` and `_`. */
@@ -77,7 +94,8 @@ export function groupName(environment: ForgeEnvironment | undefined, taken: Set<
  * identity (`cloud`, chant#4332), traded from the job's OIDC token before
  * the checkout. Stacks of one wave that update as different identities get
  * a job each, and the job that decides the wave takes the preview
- * identities, so no job holds two up identities.
+ * identities, so no job holds two up identities. The job of stacks no rule
+ * covers logs in to nothing.
  */
 export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity): OpWavesSpec {
   const variables = jobVariables(forge, s);
@@ -115,14 +133,15 @@ export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTI
       throw new Error(`wave ${wave.name} holds stacks ${holds} and is split into ${wave.shares} shares; a wave splits by one or the other, so give its stacks one ${environments > 1 ? "environment" : "up identity"} or move them to waves of their own`);
     }
     // The deciding job previews every stack of the wave and updates none, so it takes the preview identities.
-    const preview = identities.length === 1 ? identities[0]!.identity?.plan : resolveCloudIdentity(identity?.cloud, identity?.env ?? "")?.plan;
+    const preview = identity ? previewTrade(identity, runs) : undefined;
     if (preview) out.cloud = preview;
     const taken = new Set<string>();
     out.jobs = [...groups.values()].map((g): OpWaveJobGroup => ({
       name: groupName(g.environment, taken, identities.length > 1 ? g.identity?.name : undefined, environments > 1),
       runs: g.runs,
       ...(g.environment ? { environment: { ...g.environment } } : {}),
-      ...(g.identity?.identity ? { cloud: g.identity.identity.apply } : {}),
+      // A group no rule covers says so, or chant gives its job the deciding job's preview identities.
+      ...(identity ? { cloud: g.identity?.identity?.apply ?? ("none" as const) } : {}),
     }));
     return out;
   });

@@ -55,6 +55,13 @@ async function jobsOf(forge: Forge, yml: string): Promise<Record<string, Job>> {
 /** The roles a job's block names, without the account. */
 const roles = (job: Job | undefined): string[] => [...new Set([...JSON.stringify(job).matchAll(/:role\/([a-z-]+)/g)].map((m) => m[1]!))].sort();
 
+/** The job is there, names no identity and cannot ask for an OIDC token. */
+function noLogin(job: Job | undefined): void {
+  expect(job).toBeDefined();
+  expect(roles(job)).toEqual([]);
+  expect(JSON.stringify(job)).not.toMatch(/CHANT_CLOUD_TRADE"|"id-token"|id_tokens|enable-openid-connect/);
+}
+
 /** The job logs in first, and nothing after the login can request another token. */
 function loginThenNoRequest(forge: Forge, job: Job): void {
   if (forge === "gitlab") {
@@ -71,7 +78,7 @@ function loginThenNoRequest(forge: Forge, job: Job): void {
   expect(at).toBeGreaterThanOrEqual(0);
   const later = job.steps!.slice(at + 1).filter((s) => s.run !== undefined);
   expect(later.some((s) => s.run!.includes("plywood run wave"))).toBe(true);
-  for (const s of later) expect(s.run!.split("\n")[0], s.name).toMatch(/^unset .*ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL|^unset ACTIONS_ID_TOKEN_REQUEST_TOKEN/);
+  for (const s of later) expect(s.run!.split("\n")[0], s.name).toMatch(/(^|; )unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL/);
 }
 
 describe("the merge's jobs log in", () => {
@@ -97,6 +104,32 @@ describe("the merge's jobs log in", () => {
     expect(roles(jobs["wave-1-wave-1-decide"])).toEqual(["dev-preview", "preview"]);
     expect(roles(jobs["wave-1-wave-1-shop-dev"])).toEqual(["dev-up"]);
     expect(roles(jobs["wave-1-wave-1-default"])).toEqual(["up"]);
+  }, 60_000);
+
+  it.each(FORGES)("on %s, not at all in the job of a wave's stacks no identity rule covers", async (forge) => {
+    const jobs = await jobsOf(forge, `identity:\n${DEV}waves: [[shop/dev, shop/prod]]\n`);
+    expect(roles(jobs["wave-1-wave-1-decide"])).toEqual(["dev-preview"]);
+    expect(roles(jobs["wave-1-wave-1-shop-dev"])).toEqual(["dev-up"]);
+    noLogin(jobs["wave-1-wave-1-default"]);
+  }, 60_000);
+});
+
+describe("the job that records a pull request's plans logs in", () => {
+  it.each(FORGES)("on %s, as the preview identity alone, and its steps then start without the token request", async (forge) => {
+    const jobs = await jobsOf(forge, IDENTITY);
+    const job = jobs[forge === "gitlab" ? "pulumi-up-record-plans" : "record-plans"]!;
+    expect(roles(job)).toEqual(["preview"]);
+    loginThenNoRequest(forge, job);
+    if (forge === "github") expect(job.permissions).toEqual({ contents: "write", "id-token": "write" });
+  }, 60_000);
+
+  it.each(FORGES)("on %s, not at all where plywood.yml sets no identity", async (forge) => {
+    noLogin((await jobsOf(forge, ""))[forge === "gitlab" ? "pulumi-up-record-plans" : "record-plans"]);
+  }, 60_000);
+
+  it.each(FORGES)("on %s, under promotion on merge, as the first stage's preview identity", async (forge) => {
+    const jobs = await jobsOf(forge, `${IDENTITY}${DEV}promotion: [dev, prod]\napply: { when: merge }\n`);
+    expect(roles(jobs[forge === "gitlab" ? "plywood-dev-record-plans" : "record-plans"])).toEqual(["dev-preview"]);
   }, 60_000);
 });
 
@@ -135,7 +168,7 @@ describe("withJobSettings with identities", () => {
   const cloud = { aws: { rules: [{ targets: ["shop/dev"], plan: "dp", apply: "du" }, { plan: "p", apply: "u" }] } } as unknown as CloudIdentityDeclaration;
   const spec = (over: object = {}) => ({ name: "pulumi-up", op: "pulumi-up", waves: [{ name: "all", runs: [{ target: "shop/dev" }, { target: "shop/prod" }], ...over }] });
   const settings = { variables: {}, secrets: {}, environments: [{ glob: "shop/prod", environment: { name: "production" } }] };
-  const applies = (w: { jobs?: Array<{ name: string; cloud?: { aws?: { role?: string } } }> }) => w.jobs?.map((g) => [g.name, g.cloud?.aws?.role]);
+  const applies = (w: { jobs?: Array<{ name: string; cloud?: "none" | { aws?: { role?: string } } }> }) => w.jobs?.map((g) => [g.name, g.cloud === "none" ? "none" : g.cloud?.aws?.role]);
 
   it("splits by environment and identity together, one job for each pair", () => {
     const [w] = withJobSettings(spec(), settings, "github", { cloud, env: "production" }).waves;

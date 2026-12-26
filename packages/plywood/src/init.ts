@@ -74,7 +74,7 @@ import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, withWavePreview } from "./chant-next";
-import { withJobSettings } from "./jobs";
+import { recordPlansLogin, withJobSettings } from "./jobs";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
@@ -694,7 +694,8 @@ async function workflowStep(
   const controlled = plan ? await wavesWithControl(root, doc, plan.jobs) : {};
   if ("error" in controlled) return [{ file: output, status: "failed", note: `control: ${controlled.error}` }];
   const waveJobs = controlled.waves;
-  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promoted ? mergeJobsOf(plan) : {}) };
+  const identity = settings.ci.identity;
+  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promoted ? { ...mergeJobsOf(plan), ...(waveJobs ? recordPlansLogin(identity ? { cloud: identity.cloud, env } : undefined, waveJobs.spec) : {}) } : {}) };
   const out: InitFile[] = spec
     ? [
         put(root, WAVES_SPEC_FILE, wavesSpecText((promoted ? plan?.jobs.waves : waveJobs)?.spec ?? spec, engine), opts.dryRun),

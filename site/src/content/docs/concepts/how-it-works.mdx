@@ -8,7 +8,7 @@ A change moves through five steps.
 1. The preview job runs `pulumi preview --json` on every stack the pull request reaches.
 2. plywood groups the previews into one change set with a digest per stack and one over the set. It posts one note.
 3. A reviewer runs `plywood approve`, which records an approval of that digest.
-4. The canary wave updates first after merge, and each later wave follows it. A wave whose preview no longer matches the approved digest waits at its own gate. Under `apply.when: release` the merge cuts a release and `plywood promote` runs the waves in each environment.
+4. The merge cuts a release, and `plywood promote` carries it into each environment in order. There it previews the stacks again and updates them in waves, the canary first. A wave whose gate asks waits for an approval of that preview. A project can also [update on merge or before it](/plywood/guides/deliver-by-release/).
 5. Each step leaves a row in the [chant workspace ledger](https://intentius.io/chant/cli/ledger/) in your repository.
 
 ## Who does each part

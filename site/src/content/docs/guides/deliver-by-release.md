@@ -1,17 +1,17 @@
 ---
 title: 'Deliver every environment from a release'
-description: 'Set apply.when to release: a merge cuts a release, and plywood promote updates each environment from it.'
+description: 'The default with promotion: a merge cuts a release, and plywood promote updates each environment from it.'
 ---
 
-`apply.when` says when a change reaches its stacks:
+plywood delivers by release. A merge cuts one, and `plywood promote` carries it into each environment in turn. `apply.when` picks this workflow or one of two others:
 
 | `apply.when` | The merge | The stacks update |
 |---|---|---|
-| `merge`, the default | updates the first environment of `promotion`, or every stack when the file has no `promotion` | in the merge's waves; `plywood promote` updates the later environments |
+| `release`, the default with `promotion` | records the preview and cuts a release | when `plywood promote` carries the release into each environment, the first one included |
+| `merge`, the default without `promotion` | updates the first environment of `promotion`, or every stack when the file has no `promotion` | in the merge's waves; `plywood promote` updates the later environments |
 | `pull-request` | records the update | on `/plywood up`, before the merge |
-| `release` | records the preview and cuts a release | when `plywood promote` carries the release into each environment, the first one included |
 
-## Turn it on
+## Set it up
 
 ```yaml
 stacks:
@@ -21,7 +21,9 @@ promotion: [dev, prod]
 apply: { when: release }
 ```
 
-`release` needs `promotion`, the list of environments in order. Run `plywood init` in a new repository and `plywood ci` in one that has plywood. Commit the files it writes:
+In a new repository `plywood init` writes both keys, with the environments in the order it reads from the stacks' names. Check that order before you commit. A release moves through two environments or more, so `init` keeps updates on merge where it finds a single one. It does the same for a stack name it cannot place in the order. It says why each time. List the environments under `promotion` and run `init` again to deliver by release with such a name.
+
+In a repository that has plywood, run `plywood ci` after you change either key. Commit the files it writes:
 
 | File | Holds |
 |---|---|
@@ -30,7 +32,7 @@ apply: { when: release }
 
 On GitLab both names end in `.gitlab-ci.yml`, and your `.gitlab-ci.yml` includes them.
 
-The pull request jobs stay as they are.
+The pull request jobs preview the first environment's stacks. Each promote previews the stacks of its own environment.
 
 ## Cut the release
 
@@ -52,9 +54,9 @@ npx plywood promote --to dev --release 1.0.0
 npx plywood promote --to prod --release 1.0.0
 ```
 
-The promote workflow runs the same command on the forge: start it with the stage and the label. Each promote previews that environment's stacks again and updates them in the order of `waves`. A release enters an environment after it has updated the one before.
+The promote workflow runs the same command on the forge: start it with the stage and the label. It previews that environment's stacks again and updates them in the order of `waves`. A release enters an environment after it has updated the one before.
 
-A promote that needs an approval exits 3 and prints the approve line. Someone else runs that line, and you run the promote again. The environment's own gate asks first, then each wave whose gate asks:
+A promote that needs an approval exits 3 and prints the approve line. Someone else runs that line, and you run the same command again. The environment's own gate asks first, then each wave whose gate asks:
 
 ```sh
 npx plywood approve prod --plan jcs1-sha256:42b8d035...
@@ -101,12 +103,27 @@ A stack may change between the approval and the update. With the key set, the pr
 
 ## Move an existing repository to releases
 
-1. Let the merge's running waves finish.
-2. Set `apply: { when: release }`, run `plywood ci`, and commit the changes. plywood removes the first environment's merge workflow and the stage spec beside it.
-3. Merge, and the cut job runs.
-4. Run `plywood promote --to <first environment>` with that release, and then promote it into each environment after it.
+A repository that sets `promotion` and leaves `apply.when` out moves to releases the next time `plywood ci` writes its workflows. `plywood ci` and `plywood config check` say so first. `plywood ci --check` exits 1 while the committed workflows differ:
 
-Setting `apply: { when: merge }` and running `plywood ci` changes it back.
+```text
+delivery changes from merge to release: the committed workflows update dev on merge, and plywood.yml now updates each environment from a release
+```
+
+Set this key and run `plywood ci` to keep updates on merge:
+
+```yaml
+apply: { when: merge }
+```
+
+To move:
+
+1. Let the merge's running waves finish.
+2. Run `plywood ci` and commit the changes. plywood removes the first environment's merge workflow and the stage spec beside it.
+3. With `approval_rules`, set `approval` to `ledger` or `sealed`.
+4. Merge, and the cut job runs.
+5. Run `plywood promote --to <first environment>` with that release, and then promote it into each environment after it.
+
+A repository with no `promotion` keeps its updates on merge. It moves once you list two environments or more under `promotion`.
 
 ## Go back
 

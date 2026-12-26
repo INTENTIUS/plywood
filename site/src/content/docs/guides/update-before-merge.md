@@ -3,7 +3,7 @@ title: 'Update a stack before it merges'
 description: 'Opt in with apply.when, then a /plywood up comment updates the approved preview from the pull request.'
 ---
 
-plywood switches on chant's [apply before merge](https://intentius.io/chant/guide/apply-before-merge/).
+By default a merge cuts a release, and `plywood promote` updates the stacks from it ([Deliver every environment from a release](/plywood/guides/deliver-by-release/)). A project can update from the open pull request instead. In a new repository `plywood init --preset before-merge` writes the key, and plywood switches on chant's [apply before merge](https://intentius.io/chant/guide/apply-before-merge/).
 
 ```yaml
 apply:

@@ -17,8 +17,8 @@ export const SIDEBAR = [
 	group('Tutorial', [
 		page('Boot the example', 'tutorial'),
 		page('Your first pull request', 'tutorial/first-pull-request'),
-		page('One note for every stack', 'tutorial/one-note'),
-		page('Canary, then waves', 'tutorial/waves'),
+		page('One change, four stacks', 'tutorial/one-note'),
+		page('Promote the release', 'tutorial/waves'),
 		page('A preview that changed after review', 'tutorial/changed-preview'),
 		page('Find drift', 'tutorial/drift'),
 		page('The same repo on plunge', 'tutorial/plunge'),

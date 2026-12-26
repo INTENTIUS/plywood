@@ -21,7 +21,7 @@ import { setupPrompt } from '../../prompts';
 
 ## One note for every stack
 
-A pull request that reaches six stacks gets one preview note. Each stack has its own section listing the resources its preview changes, and one command approves the whole change. The note comes from chant's [pull request CI](https://intentius.io/chant/guide/pull-request-ci/), which plywood switches on with Pulumi's words. [Why previews are grouped](/plywood/concepts/why-previews-are-grouped/).
+A pull request that reaches six stacks gets one preview note. Each stack has its own section listing the resources its preview changes, and one command approves the whole change. Under `promotion` the note covers the first environment's stacks. Each promote then previews the environment it updates. The note comes from chant's [pull request CI](https://intentius.io/chant/guide/pull-request-ci/), which plywood switches on with Pulumi's words. [Why previews are grouped](/plywood/concepts/why-previews-are-grouped/).
 
 ## Your forge, your backend
 
@@ -35,7 +35,7 @@ plywood runs Pulumi in your own CI on GitHub, GitLab or Forgejo. Programs and st
 
 ## Waves and approvals
 
-A change goes out a few stacks at a time, starting with the canary stack. Each wave waits behind its own gate, and an approval covers the exact preview digest it was shown. A preview that moves after review is refused and named. Waves and gates are chant's [gated waves](https://intentius.io/chant/guide/op-waves/), with plywood's defaults. [Waves and approvals](/plywood/concepts/waves-and-approvals/).
+A merge cuts a release, and `plywood promote` carries it into one environment after another. A project can also [update on merge or before it](/plywood/guides/deliver-by-release/). A change goes out a few stacks at a time, starting with the canary stack. Each wave waits behind its own gate, and an approval covers the exact preview digest it was shown. A preview that moves after review is refused and named. Waves and gates are chant's [gated waves](https://intentius.io/chant/guide/op-waves/), with plywood's defaults. [Waves and approvals](/plywood/concepts/waves-and-approvals/).
 
 ## Drift
 

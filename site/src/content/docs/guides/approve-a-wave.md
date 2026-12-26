@@ -17,6 +17,10 @@ npx plywood approve wave-2 --plan sha256:0a6f...
 
 At a terminal plywood shows the plan and asks for the target's name before it records anything. `--yes` skips the question. plywood records the approval as a row in the [chant workspace ledger](https://intentius.io/chant/cli/ledger/), and chant's [gate decision](https://intentius.io/chant/guide/decision-points/) reads it. The scheduled resume job then starts the wave; `npx plywood resume --wave 2` or `npx plywood up --wave 2` starts it at once. Each approval counts once, for that digest only.
 
+## In a promote
+
+A promote names its gates after the environment. The gate of `prod` is `prod`, and its first wave waits at `plywood-prod-wave-1`. The promote prints the approve line of the gate it waits at. Run the same `plywood promote` again after the approval ([Deliver every environment from a release](/plywood/guides/deliver-by-release/#carry-it-into-each-environment)).
+
 ## Signed approvals
 
 With `approval: sealed`, add `--sign`. The approval then needs an SSH key listed in `.chant/allowed_signers` at base, and CI jobs hold no such key.

@@ -9,8 +9,9 @@ plywood reads the nearest `plywood.yml` (or `plywood.yaml`) in the working direc
 stacks:
   shop/dev: { dir: infra }
   shop/prod-us: { dir: infra }
+promotion: [dev, prod-us]
 gate: on-destructive
-apply: { when: merge }
+apply: { when: release }
 locks: { when: preview }
 policy: { path: policy/, packs: [policy/aws-guard] }
 drift: { schedule: "0 6 * * *" }
@@ -27,7 +28,7 @@ drift: { schedule: "0 6 * * *" }
 | `approval` | `ledger`, or `pr-review` when `approval_rules` are set | `ledger`, `sealed` or `pr-review` |
 | `preview` | `true` | `plywood init` sets `approvals.preview` in the waves spec, so a merged wave applies only the plans its pull request previewed, or exits 4. `false` leaves it out. It was off by default in 0.3.1 and 0.3.2 |
 | `approval_rules` | none | per stack glob, `roles` from `.chant/trust.json` and a `count` of distinct approvers (default 1); read at base |
-| `apply.when` | `merge` | `merge`, `pull-request` for `/plywood up` before merge, or `release` to [update every environment of `promotion` from a release](/plywood/guides/deliver-by-release/) |
+| `apply.when` | `release` with `promotion`, else `merge` | `release` to [update every environment of `promotion` from a release](/plywood/guides/deliver-by-release/), `merge` for updates after the merge, or `pull-request` for `/plywood up` before it |
 | `promote.approval` | none | with `when: release`, the plans one approval covers: `per-wave`, `pull-request` or `promotion`; a plan that moved since its approval exits 4. When absent, each wave waits at its own gate with exit 3 |
 | `apply.requires` | all four | with `when: pull-request`, the conditions an open pull request meets before `/plywood up` updates it: `approved`, `mergeable`, `undiverged`, `checks` |
 | `locks.when` | `preview` | `preview`, from the first preview, or `up`, from an update before merge or a `/plywood lock` comment. On GitLab an update takes the locks while it runs, and `preview` is refused |
@@ -82,14 +83,14 @@ drift: { schedule: "0 6 * * *" }
 | `env` | none | variable to value, set in the preview, up and drift jobs; values are written into the workflow, so a secret goes under `pass` |
 | `pass.secrets` | none | secrets the jobs read as variables, by name: `pass.secrets`, a list of secret names, or a mapping of variable to secret; the workflow names the secret and never holds its value |
 | `parallelism` | a preview runs a wave's stacks at once, an update one at a time | the most stacks a preview or an update runs at once in a wave |
-| `promotion` | off | the environments a release moves through, first to last, such as `[dev, staging, prod]`; the merge updates the first one's stacks, and `plywood promote` carries a release to each next one ([Promote a release through environments](/plywood/guides/promote-a-release/)). Each project takes one stack per environment, the one named after it unless `targets` names another |
+| `promotion` | off | the environments a release moves through, first to last, such as `[dev, staging, prod]`; a merge cuts a release, and `plywood promote` carries it into each one. With `apply.when: merge` the merge updates the first one's stacks ([Promote a release through environments](/plywood/guides/promote-a-release/)). Each project takes one stack per environment, the one named after it unless `targets` names another |
 | `environments.<name>.targets.<project>` | the stack named after the environment | under `promotion`, the stack the project updates in that environment, as `stack` or `project/stack` |
 | `forge_environments` | none | stack glob to the forge deployment environment its up jobs run in, a name or a mapping with `name` and `url`; the first glob that matches wins, a wave whose stacks are in different environments runs one job per environment, and `plywood forge check` checks each up job against it (GitHub and GitLab). An entry under `environments` whose value is a name or a `name` and `url` mapping is read here, as the earlier spelling |
 | `evidence.identity` | off | `oidc`: the wave jobs sign their `plan` and `policy` checks keyless, from each job's OIDC token; `plywood init` writes the waves workflow's identity into `.chant/trust.json` ([Sign the checks](/plywood/guides/sign-checks/)) |
 | `evidence.audience` | `sigstore` | with `identity`, the OIDC token's audience |
 | `evidence.runner_key_secret` | off | in place of `identity`, the secret (a CI/CD variable on GitLab) holding the runner key the wave jobs sign with |
 | `evidence.local` | `false` | `true`: `plywood init` names the check hooks under `local.checks` in `.chant/trust.json`, so a hook proven on a person's machine is skipped in CI |
-| `control` | off | the control repo this repository tells after each update on merge: a project key or URL, or a mapping with `repo`, `op` (default `pulumi-up`), `member`, `forge`, `token_secret`, `read_token_secret`, `ref` and `api_base` |
+| `control` | off | the control repo this repository tells after each update of the first environment, or of every stack without `promotion`: a project key or URL, or a mapping with `repo`, `op` (default `pulumi-up`), `member`, `forge`, `token_secret`, `read_token_secret`, `ref` and `api_base` |
 
 ## Earlier spellings
 

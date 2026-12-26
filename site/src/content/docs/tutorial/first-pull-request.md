@@ -21,7 +21,22 @@ npx plywood init --preset approve-all --forge forgejo --yes
 git add -A && git commit -m "plywood" && git push origin main
 ```
 
-`init` prints the waves it found, one per environment: `dev`, the canary, then `staging`, then `prod` with `shop/prod-us` and `shop/prod-eu`. It writes them to `.chant/op-waves/pulumi-up.spec.json`, beside `plywood.yml` and `.forgejo/workflows/`.
+`init` reads the environments from the stacks' names and writes their order to `plywood.yml`:
+
+```yaml
+apply:
+  when: release
+promotion:
+  - dev
+  - staging
+  - prod-eu
+  - prod-us
+gate: always
+```
+
+Updates come from a release: a merge cuts one, and `plywood promote` carries it into each environment. The workflows for both are in `.forgejo/workflows/`, beside the preview's. `--preset merge` and `--preset before-merge` pick the [two other workflows](/plywood/guides/deliver-by-release/).
+
+The push to `main` cuts the first release, `0.1.0`.
 
 ## A change
 
@@ -53,4 +68,4 @@ plywood approve up --plan jcs1-sha256:9c0e...
 
 The stack's `plywood/preview/shop/dev` status waits for that approval. The digest covers this preview and no other.
 
-Leave the pull request open; the next page adds three more stacks to it.
+Leave the pull request open; the next page adds the other environments to it.

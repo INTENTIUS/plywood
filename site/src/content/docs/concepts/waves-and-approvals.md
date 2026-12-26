@@ -3,7 +3,22 @@ title: 'Waves and approvals'
 description: 'The way stacks form waves, and the digest each gate binds.'
 ---
 
-`plywood.yml` lists waves in order. The first is the canary. `plywood ci` writes them to `.chant/op-waves/pulumi-up.spec.json`, which the update jobs read at base. After merge, plywood switches on chant's [gated waves](https://intentius.io/chant/guide/op-waves/):
+`plywood.yml` lists waves in order. The first is the canary. Stacks update in waves wherever the update runs, through chant's [gated waves](https://intentius.io/chant/guide/op-waves/).
+
+## From a release
+
+By default a merge cuts a release, and `plywood promote` runs the waves of each environment from it:
+
+1. The environment's gate asks for an approval of the release's digest, unless its `gate` is `never`.
+2. The promote takes the waves in order and previews the release's program in each.
+3. A wave whose gate asks waits at `plywood-<env>-wave-<k>` for an approval of that preview's digest.
+4. The approved wave updates, and the next one starts.
+
+The approval on the pull request covers the preview its note shows. A promote asks at its own gates, and [`promote.approval`](/plywood/guides/deliver-by-release/#choose-the-reach-of-an-approval) sets how far one approval reaches.
+
+## On merge
+
+With `apply: { when: merge }`, or with no `promotion`, the merge runs the waves. `plywood ci` writes them to `.chant/op-waves/pulumi-up.spec.json`, which the update jobs read at base:
 
 1. Each wave previews its stacks against the merged program.
 2. The gate compares that preview's digest with the approved one.

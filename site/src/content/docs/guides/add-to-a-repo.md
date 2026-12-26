@@ -13,11 +13,13 @@ npx plywood init
 
 1. Finds each `Pulumi.yaml` and lists its stacks from the `Pulumi.<stack>.yaml` files beside it.
 2. Writes `plywood.yml` with only the settings it could not read from the repository. A `plywood.yml` already there is kept as it is.
-3. Writes the waves a merge updates in to `.chant/op-waves/pulumi-up.spec.json`: one wave per environment, the first wave the canary.
-4. Renders the pipeline for the forge your `origin` remote names: `.github/workflows/plywood.yml`, `.gitlab-ci.yml` or `.forgejo/workflows/plywood.yml`, and the wave jobs beside it.
+3. Writes the environments to `promotion` in `plywood.yml`, first to last, in the order it reads from the stacks' names. Updates then come [from a release](/plywood/guides/deliver-by-release/) that each merge cuts.
+4. Renders the pipeline for the forge your `origin` remote names: `.github/workflows/plywood.yml`, `.gitlab-ci.yml` or `.forgejo/workflows/plywood.yml`, and the workflows that cut and promote a release beside it.
 5. Prints the secrets and settings left for you to add.
 
-It also writes `chant.workspace.json`, `chant.config.ts`, `plywood.component.ts` and `ops/pulumi-up.op.ts`, which chant reads. The last is the `pulumi-up` Op the waves run under; run by hand with `npx chant run pulumi-up`, it previews each stack in wave order. With `evidence` in `plywood.yml` it writes `.chant/trust.json` too ([Sign the checks](/plywood/guides/sign-checks/)). Commit them with the rest.
+A release moves through two environments or more. `init` keeps updates on merge where it finds a single one or a stack name it cannot place in the order, and it says why. It then writes one wave per environment to `.chant/op-waves/pulumi-up.spec.json`. The first wave is the canary. List the environments under `promotion` and run `init` again to settle a name it could not place.
+
+It also writes `chant.workspace.json`, `chant.config.ts`, `plywood.component.ts`, `.chant/pipeline.ts` and `ops/pulumi-up.op.ts`, which chant reads. The last is the `pulumi-up` Op the waves run under; run by hand with `npx chant run pulumi-up`, it previews each stack in wave order. With `evidence` in `plywood.yml` it writes `.chant/trust.json` too ([Sign the checks](/plywood/guides/sign-checks/)). Commit them with the rest.
 
 The pipeline is chant's [pull request CI](https://intentius.io/chant/guide/pull-request-ci/) with plywood's words on its notes, statuses and comments.
 
@@ -25,12 +27,23 @@ The pipeline is chant's [pull request CI](https://intentius.io/chant/guide/pull-
 
 | Flag | Effect |
 |---|---|
-| `--preset merge\|before-merge\|approve-all` | when updates run and when a wave waits; `merge` when left out |
+| `--preset release\|merge\|before-merge\|approve-all` | when updates run and when a wave waits; `release` when left out |
 | `--gate always\|on-destructive\|never` | when a wave waits for an approval |
 | `--engine pulumi\|plunge` | the engine the stacks run; `init` picks plunge only with this flag |
 | `--from <source>[=<file>]` | read `pulumi-actions`, `deployments`, `spacelift` or `env0` settings from the repository, or from the files named |
 | `--forge github\|gitlab\|forgejo` | the forge, when `origin` does not say |
 | `--dry-run` | print the files `init` would write, and write none |
+
+## Presets
+
+| Preset | A stack updates | A wave waits for an approval |
+|---|---|---|
+| `release`, the default | when `plywood promote` carries a release into its environment | when its preview deletes or replaces a resource |
+| `merge` | on merge, in waves | when its preview deletes or replaces a resource |
+| `before-merge` | on a `/plywood up` comment, before the merge | when its preview deletes or replaces a resource |
+| `approve-all` | as with `release` | when it changes anything |
+
+Each environment's own gate also asks before a release enters it, unless its `gate` is `never`.
 
 ## Per forge
 

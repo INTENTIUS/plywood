@@ -18,6 +18,8 @@ The rule and the issues behind it are on chant's [CI products on chant](https://
 
 `.github/workflows/ci.yml`, rendered from `ci/ci.ts` with `just ci`, runs on every pull request and push to main. Its `package` job typechecks, builds, runs the unit tests (`npm test`), checks the bundle, and fails when a committed workflow, image Dockerfile or `plywood.schema.json` differs from its render (`just generated-check`, chant's `chant dev generated-check`). Its `site` job lints the docs' prose and builds the site. Run `npm test` before you push. A change that breaks the suite doesn't merge.
 
+plywood and terragucci pin the same chant and the same release of each lexicon both use. `just same-chant` compares plywood's pins with terragucci's main branch, and `just same-chant --peer <dir>` with a checkout. `.github/workflows/same-chant.yml`, rendered from `same-chant/ci.ts`, runs the comparison daily and by hand. It is not a required check, so either repository can move first. A release cut reads every check on the commit, so a failed `same-chant` run on main's tip stops a release until the pins match and the workflow is run again.
+
 ## Releasing
 
 A release is one dispatched run of publish.yml on chant's release block (`release` in `chant.config.ts`), as terragucci's is. It pushes the images of both sets to GHCR (two engines, each on Debian and on Chainguard's images), publishes `@intentius/plywood` on npm naming them by digest, and creates the GitHub release:

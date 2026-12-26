@@ -120,11 +120,11 @@ describe("plywood mcp --propose", () => {
     expect(tool!.name.split("_").filter((p) => write.test(p))).toEqual([]);
   });
 
-  it("refuses every call, saying Pulumi templates are not available yet and naming no issue", async () => {
+  it("refuses every call, naming the reason, with no promise and no issue", async () => {
     const tool = plywoodProposeTools().find((t) => t.name === "request_from_template");
     await expect(tool!.handler({ template: "bucket", name: "orders", inputs: {} })).rejects.toThrow(TEMPLATE_REQUEST_WORDS.refusal);
-    expect(TEMPLATE_REQUEST_WORDS.refusal).toMatch(/^Pulumi templates are not available yet/);
-    expect(TEMPLATE_REQUEST_WORDS.refusal).toContain("template registry and catalog");
+    expect(TEMPLATE_REQUEST_WORDS.refusal).toContain("refuses every call and opens nothing: plywood has no template catalog");
+    for (const said of [TEMPLATE_REQUEST_WORDS.refusal, tool!.description, plywoodMcpHook(undefined, true).instructions]) expect(said).not.toMatch(/\b(yet|until|once|will|soon)\b/i);
     expect(TEMPLATE_REQUEST_WORDS.refusal).not.toMatch(/#\d/);
   });
 

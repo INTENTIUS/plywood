@@ -23,4 +23,4 @@ The tool takes the arguments of `plywood request`.
 
 A call opens one pull request on `request/<template>/<name>`, the same pull request `plywood request` opens, with `via: mcp` in its body. plywood previews it like any other change, and its update runs after a person approves the digest. A second call for the same request opens nothing and returns `existing: true`.
 
-Pulumi templates are not available yet. They need a template registry and catalog in plywood. The tool refuses every call with that message and opens nothing.
+The tool refuses every call and opens nothing, because plywood has no template catalog to read a Pulumi template from. The refusal names that reason.

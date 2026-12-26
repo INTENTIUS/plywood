@@ -13,7 +13,7 @@
  *       product tool named as a write. `--propose` (plywood#41) is chant's
  *       propose tier (chant#4655): the same read tools plus
  *       `plywood:request_from_template`, declared `forgeWrite`, which refuses
- *       every call until plywood has Pulumi templates (plywood#40).
+ *       every call, since plywood has no template catalog (plywood#40).
  *
  *   plywood ci, with `review` set
  *       writes ops/plywood-review.op.ts, a pull request Op that previews
@@ -100,16 +100,15 @@ export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string }): Plywo
  * The tools `plywood mcp --propose` adds (chant#4655's tier). Each declares
  * `forgeWrite: true`: it may write to the forge and nothing else.
  * `propose` and `request_plan` are src/mcp-propose.ts's.
- * `request_from_template` takes the arguments `plywood request` will, and
- * refuses every call until plywood has Pulumi templates (plywood#40, after
- * the registry in plywood#32).
+ * `request_from_template` refuses every call, since plywood has no template
+ * catalog to read (plywood#32, plywood#40).
  */
 export function plywoodProposeTools(ctx: { cwd: string } = { cwd: process.cwd() }): PlywoodMcpTool[] {
   return [
     ...proposeTools(ctx),
     {
       name: TEMPLATE_REQUEST_WORDS.tool,
-      description: `Open a pull request for an app from a template, reviewed and gated like a person's. ${TEMPLATE_REQUEST_WORDS.refusal}`,
+      description: `A request for an app from a template. ${TEMPLATE_REQUEST_WORDS.refusal}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -141,7 +140,7 @@ export function plywoodMcpHook(reportUrl?: string, propose = false): PlywoodMcpH
     ...(propose ? { propose: true } : {}),
     ...(reportUrl ? { reportUrl } : {}),
     instructions: propose
-      ? `${PRODUCT} (${TAGLINE}) serves read tools, propose, request_plan and ${TEMPLATE_REQUEST_WORDS.tool}. Those three may open a pull request or comment on one, and nothing else. Pulumi templates are not available yet, so ${TEMPLATE_REQUEST_WORDS.tool} refuses every call. ${READ_INSTRUCTIONS}`
+      ? `${PRODUCT} (${TAGLINE}) serves read tools, propose, request_plan and ${TEMPLATE_REQUEST_WORDS.tool}. Those three may open a pull request or comment on one, and nothing else. ${TEMPLATE_REQUEST_WORDS.tool} refuses every call, since ${PRODUCT} has no template catalog to read.${READ_INSTRUCTIONS}`
       : `${PRODUCT} (${TAGLINE}) serves read tools only. ${READ_INSTRUCTIONS}`,
   };
 }

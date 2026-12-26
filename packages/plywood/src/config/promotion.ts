@@ -161,7 +161,7 @@ export const promotion: ConfigGroup = {
     }
     if (!Array.isArray(p) || p.some((e) => typeof e !== "string")) return [error("promotion", "must be a list of environment names, first to last")];
     const names = p as string[];
-    if (names.length < 2) out.push(error("promotion", "lists at least two environments: a release is cut in the first and promoted to the next"));
+    if (names.length < 2) out.push(error("promotion", "lists at least two environments: a release moves from each one to the next"));
     for (const name of names) {
       if (!ENVIRONMENT_NAME.test(name)) out.push(error("promotion", `${JSON.stringify(name)} is not an environment name: lowercase letters, digits, - and _, with no pattern`));
       else if (PR_ENVIRONMENT.test(name)) out.push(error("promotion", `${name} is the name of a pull request's environment; give the stage another name`));

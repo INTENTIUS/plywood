@@ -72,8 +72,6 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...gap(197, "command.config check --config", "command.config identities --config", "command.forge check --default-branch", "command.approve ephemeral"),
 
   ...configSupport("plywood"),
-  // plywood delivers by release under `promotion`, and the contract records `merge` as every product's default.
-  ...gap(192, "config.apply.when"),
   ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
   ...gap(197, "config.image base"),
   // chant's plan note takes no trace link.
@@ -101,9 +99,9 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   "job.plan note": { supported: true, except: { gitlab: MEMBER_JOBS } },
   ...gap(197, "job.replan", "job.replan note"),
   ...supported("status.plan", "status.apply", "status.approval", "status.lock"),
-  ...supported("credential.plan", "credential.plan note", "credential.drift"),
-  // The preview, drift and update-before-merge jobs log in with the identity plywood.yml names. The wave and review stack jobs render no login.
-  ...gap(14, "credential.apply", "credential.ephemeral"),
+  ...supported("credential.plan", "credential.plan note", "credential.apply", "credential.drift"),
+  // The review stack jobs log in only where a rule of identity.stacks names `pr-*` in its environments, and the suite's plywood.yml has none.
+  ...gap(14, "credential.ephemeral"),
 };
 
 /** The choice of what one approval of a release covers (`promote.approval`), which waits on ruling 1a: plywood runs every value, and writes none until plywood.yml sets one. */

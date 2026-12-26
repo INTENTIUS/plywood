@@ -373,6 +373,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         forge,
         spec: waveJobs.spec,
         words: plan.words,
+        ...staleNotesOf(plan),
         env,
         ...("control" in control ? { control: control.control } : {}),
         check,
@@ -551,13 +552,13 @@ export function workflowPlan(
 
 /**
  * The pull request workflow's options under promotion, where chant's pipeline
- * generator writes the merge's jobs from .chant/pipeline.ts. It takes no
- * stale marking, so the pull request workflow keeps that job, and with no
- * waves of its own it answers no `/plywood up`.
+ * generator writes the merge's jobs from .chant/pipeline.ts, the stale marking
+ * among them (`mergeWorkflow`, {@link staleNotesOf}). With no waves of its own
+ * the pull request workflow answers no `/plywood up`.
  */
 function withoutWaves(options: WorkflowOptions, jobs: readonly ChantCommand[]): WorkflowOptions {
   const { waves: _waves, ...rest } = options;
-  return { ...rest, words: wordsForJobs(jobs.filter((j) => j !== "apply")) };
+  return { ...rest, productPlan: { ...rest.productPlan, mergeWorkflow: true }, words: wordsForJobs(jobs.filter((j) => j !== "apply")) };
 }
 
 /**

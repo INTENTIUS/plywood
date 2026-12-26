@@ -41,6 +41,8 @@ export interface PipelineJobsInput {
   /** The waves spec, with the hooks and the job settings on it, as `plywood ci` hands the waves generator. */
   spec: OpWavesSpec;
   words: ProductWordsInput;
+  /** The stale marking job of the pull request jobs, which the first stage's workflow runs on the merge's push (src/stages.ts `staleNotesOf`). */
+  staleNotes?: PipelineGenerateOptions["staleNotes"];
   /** The waves spec's `control`, from src/control.ts `wavesControl`. */
   control?: OpWavesSpec["control"];
   /** `--check`: compare the committed file and write nothing. */
@@ -132,6 +134,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
   const [identity, environmentSets] = await Promise.all([declaredCloudIdentityDeclaration(io.cwd), declaredEnvironmentSets(io.cwd)]);
   const result = await generatePipeline(asPipelineSpec(structuredClone(declaration)), i.forge, {
     ...pipelineGenerateOptions(i),
+    ...(i.staleNotes ? { staleNotes: i.staleNotes } : {}),
     ...(identity ? { identity } : {}),
     ...(environmentSets ? { environmentSets } : {}),
   });

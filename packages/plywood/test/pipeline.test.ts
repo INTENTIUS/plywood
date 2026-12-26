@@ -423,6 +423,39 @@ describe("the merge's waves under approval rules", () => {
   }, 120_000);
 });
 
+describe("the stale marking under promotion (chant#5709)", () => {
+  for (const [forge, pr, first] of [
+    ["github", ".github/workflows/plywood.yml", ".github/workflows/plywood-dev.yml"],
+    ["forgejo", ".forgejo/workflows/plywood.yml", ".forgejo/workflows/plywood-dev.yml"],
+    ["gitlab", ".gitlab-ci.yml", "plywood-dev.gitlab-ci.yml"],
+  ] as const) {
+    it(`runs once for a merge on ${forge}, in the first stage's workflow`, async () => {
+      setChantProductForTests("reset");
+      const dir = mkdtempSync(join(tmpdir(), "plywood-stale-"));
+      mkdirSync(join(dir, ".git"));
+      writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: yaml\n");
+      for (const s of ["dev", "prod"]) writeFileSync(join(dir, `Pulumi.${s}.yaml`), "config: {}\n");
+      writeFileSync(join(dir, "plywood.yml"), `stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\nforge: ${forge}\npromotion: [dev, prod]\n`);
+      const was = process.cwd();
+      process.chdir(dir);
+      try {
+        const r = await runInit({ bucketCheck: false, dryRun: false, yes: true }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} });
+        expect(r.ok, r.notes.join("\n")).toBe(true);
+      } finally {
+        process.chdir(was);
+      }
+      const read = (f: string) => readFileSync(join(dir, f), "utf8");
+      const mark = "components pr-post --stale";
+      expect(read(first).split(mark)).toHaveLength(2);
+      expect(read(first)).toContain("--env dev");
+      expect(read(pr)).not.toContain(mark);
+      // GitLab reads one root file, whose rules take the push the included file runs on.
+      if (forge === "gitlab") expect(read(pr).slice(0, read(pr).indexOf("\nstages:"))).toContain('$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH');
+      else expect(read(pr)).not.toMatch(/^ {2}push:/m);
+    }, 60_000);
+  }
+});
+
 describe("plywood init under promotion, on a repository it set up before", () => {
   it("writes the first stage's spec the plans job reads, and removes the waves workflow the stage replaces", async () => {
     setChantProductForTests("reset");

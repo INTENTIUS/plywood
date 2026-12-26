@@ -20,6 +20,8 @@ import { chantPolicyOf, policyPacksOf } from "./config/policy";
 import { isObject, type RawConfig } from "./config/types";
 import { detectForge, repoRoot } from "./init/detect";
 import type { ForgeKind } from "./chant-product";
+import { crossEnvironmentReads, sharedIdentities, sharedRunner } from "./sharing";
+import type { StackEdge } from "./stack-order";
 import { PRODUCT } from "./words";
 
 export interface ConfigCheckResult {
@@ -29,8 +31,8 @@ export interface ConfigCheckResult {
   envelope: Record<string, unknown>;
 }
 
-/** Runs the check from `cwd`, or on `file` when given. */
-export function configCheck(cwd: string, file?: string): ConfigCheckResult {
+/** Runs the check from `cwd`, or on `file` when given. `reads` are the stacks that read one another (src/sharing.ts `checkoutReads`). */
+export function configCheck(cwd: string, file?: string, reads: readonly StackEdge[] = []): ConfigCheckResult {
   const path = file ?? findConfig(cwd);
   if (!path) {
     const message = `no plywood.yml in ${cwd} or above it up to the repository root; run '${PRODUCT} init', or pass --file`;
@@ -47,6 +49,7 @@ export function configCheck(cwd: string, file?: string): ConfigCheckResult {
   const refused = previewLocksRefused(config.doc, forge);
   const problems = [...checkConfig(config), ...(refused ? [refused] : [])];
   const errors = problems.filter((p) => p.severity === "error");
+  if (!errors.length) problems.push(...sharedIdentities(config.doc), ...sharedRunner(config.doc, forge), ...crossEnvironmentReads(config.doc, reads));
   const lines = problems.map((p) => `${path}: ${p.key} ${p.message}${p.severity === "warning" ? " (warning)" : ""}`);
   if (errors.length) return { ok: false, lines, envelope: { file: path, problems } };
 

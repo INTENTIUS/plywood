@@ -14,7 +14,7 @@ Every command takes `--json`, which prints one JSON object on stdout in place of
 | `plywood init --print-prompt` | prints the prompt that has a coding agent set plywood up |
 | `plywood upgrade [<version>] [--chant <version>] [--forge <kind>] [--env <env>] [--no-install] [--dry-run]` | moves `@intentius/plywood` and the chant packages to a release, installs them, and writes the workflow again |
 | `plywood ci [--forge <kind>] [--env <env>] [--output <file>] [--dry-run]` | writes the pull request workflow |
-| `plywood config check [--file <path>]` | checks `plywood.yml` and prints the settings in force |
+| `plywood config check [--file <path>]` | checks `plywood.yml` and prints the settings in force, with a warning for each identity, runner or state two environments share ([Scope state and cloud access](/plywood/guides/scope-state-access/#keep-environments-apart)) |
 | `plywood config identities [--file <path>] [--env <env>]` | prints the preview and up identity each stack takes, per cloud |
 | `plywood forge check [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <b>] [--require-clouds]` | prints the identities next to the forge, cloud and Pulumi Cloud setup |
 

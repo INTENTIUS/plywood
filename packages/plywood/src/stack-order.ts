@@ -68,8 +68,8 @@ async function exportOf(reader: StackReferenceModule, root: string, s: Pick<Init
   return reader.readMemberExport(dir);
 }
 
-/** Every edge between `stacks`: their StackReferences, read from each export, and `after`. */
-export async function stackOrder(root: string, stacks: readonly InitStack[], after: Readonly<Record<string, readonly string[]>> = {}): Promise<StackOrder> {
+/** Every edge between `stacks`: their StackReferences, read from each export, and `after`. `checkoutOnly` reads the checked-in exports and no index store. */
+export async function stackOrder(root: string, stacks: readonly InitStack[], after: Readonly<Record<string, readonly string[]>> = {}, { checkoutOnly = false } = {}): Promise<StackOrder> {
   const edges: StackEdge[] = [];
   const outside: StackOrder["outside"] = [];
   const keys = new Set(stacks.map((s) => s.key));
@@ -82,7 +82,7 @@ export async function stackOrder(root: string, stacks: readonly InitStack[], aft
   const reader = await chantReferenceReader();
   const owners = stacks.map((s) => ({ component: s.key, project: s.project, stack: s.stack }));
   for (const s of stacks) {
-    const exported = await exportOf(reader, root, s);
+    const exported = checkoutOnly ? reader.readMemberExport(join(root, s.dir)) : await exportOf(reader, root, s);
     if (exported === undefined) continue;
     for (const ref of reader.pulumiStackReferences(exported)) {
       const found = reader.stackReferenceOwner(ref, { component: s.key, project: s.project }, owners);

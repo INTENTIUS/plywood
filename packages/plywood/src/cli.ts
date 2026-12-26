@@ -25,6 +25,7 @@ import { notify } from "./notify";
 import { guard } from "./guard";
 import { configIdentities, forgeCheck } from "./identities";
 import { control } from "./control";
+import { checkoutReads } from "./sharing";
 import { applyTelemetry } from "./telemetry";
 import { init, type InitIo } from "./init";
 import { CHANT_PASSTHROUGH, check, ci, passthrough, preview, type StageIo } from "./stages";
@@ -269,7 +270,7 @@ function tips(id: string | undefined, table: ExitTable, emit: Emit): number {
 type Emit = (command: string, code: number, fields: object, text: string, toErr?: boolean) => void;
 
 /** `plywood config check [--file <path>]`. A config with an error exits with chant's `failed`. */
-function config(args: string[], table: ExitTable, emit: Emit): number {
+async function config(args: string[], table: ExitTable, emit: Emit): Promise<number> {
   const [sub, ...rest] = args;
   const command = `config ${sub ?? ""}`.trim();
   const fileAt = rest.indexOf("--file");
@@ -279,7 +280,7 @@ function config(args: string[], table: ExitTable, emit: Emit): number {
     emit(command, table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }
-  const r = configCheck(process.cwd(), file);
+  const r = configCheck(process.cwd(), file, await checkoutReads(process.cwd(), file));
   const code = r.ok ? table.done : table.failed;
   emit(command, code, r.envelope, r.lines.join("\n"), !r.ok);
   return code;

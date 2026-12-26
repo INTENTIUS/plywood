@@ -28,3 +28,15 @@ identity:
 ```
 
 The job that runs a pull request's program never holds the token that updates. Stock Pulumi opens a stack's ESC environments with the job's token.
+
+## Keep environments apart
+
+`plywood config check` warns when two environments share access, and passes. It reads the checkout alone.
+
+| Warning on | Shared access | Change |
+|---|---|---|
+| `identity` | stacks of two environments take one preview or up identity, which then reaches the state of each | a rule per environment in `identity.stacks` |
+| `runners` | one self-hosted runner can take a pull request's preview and an update | labels on `runners.up` that no preview job uses |
+| `stacks.<stack>` | the stack reads the outputs of a stack in another environment, through a StackReference in its checked-in `stack-export.json` or an entry in `waves.after` | a stack of its own environment to read from |
+
+A stack's environment is its stage in `promotion`. Without `promotion` it is the one the stack's name ends in, such as `prod` in `shop/prod`.

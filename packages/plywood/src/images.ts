@@ -7,7 +7,7 @@
  * (npm run images) writes their Dockerfiles into images/<name>/Dockerfile. Each is
  * published in two sets (plywood#181): Debian, and Chainguard's Wolfi images
  * (chant's `base: "chainguard"`, Dockerfiles in images/<name>-chainguard/, tags
- * ending `-chainguard`), and `image_base` in plywood.yml picks the set. A job runs in
+ * ending `-chainguard`), and `image.base` in plywood.yml picks the set. A job runs in
  * the image for its engine, by digest in a release's bundle (the digests
  * chant's release cut recorded for both sets, which scripts/build-cli.mjs bakes in), and
  * runs the install lines for any pin the image
@@ -63,7 +63,7 @@ export type EngineName = "pulumi" | "plunge";
  * The two image sets a release publishes (plywood#181). `debian` is
  * `node:22-bookworm-slim` with root as its user; `chainguard` is
  * Chainguard's `node` and `wolfi-base` (chant's `base: "chainguard"`), which
- * runs Node 26 and ends as user 65532. `image_base` in plywood.yml picks one.
+ * runs Node 26 and ends as user 65532. `image.base` in plywood.yml picks one.
  */
 export { IMAGE_SETS, imageReference, type ImageSet } from "@intentius/chant/product/image-ref";
 

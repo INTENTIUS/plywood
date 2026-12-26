@@ -73,7 +73,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
 
   ...configSupport("plywood"),
   ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
-  ...gap(197, "config.image base"),
+  ...supported("config.image base"),
   // Each wave job logs the link. chant's `components pr-post` puts none in plywood's preview note.
   ...supported("config.telemetry.trace_url"),
   ...supported("config.release.first", "config.notify.relay_name", "config.environments.<name>.hooks.<when>"),

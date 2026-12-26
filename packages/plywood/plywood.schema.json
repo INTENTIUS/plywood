@@ -1371,7 +1371,7 @@
       ]
     },
     "image": {
-      "description": "The image every job runs in, in place of plywood's: a reference pinned by digest, or a map with name and the plugins a prepared image carries.",
+      "description": "The image every job runs in: a reference of your own pinned by digest, or a map with its name, the image set it builds on and the plugins it carries.",
       "anyOf": [
         {
           "type": "string"
@@ -1383,6 +1383,14 @@
             "name": {
               "type": "string",
               "description": "The image reference, built FROM plywood-pulumi or plywood-plunge, pinned by digest."
+            },
+            "base": {
+              "enum": [
+                "debian",
+                "chainguard"
+              ],
+              "default": "debian",
+              "description": "Which of plywood's published image sets the jobs run in: debian (Node 22 on Debian, root) or chainguard (Chainguard's images, Node 26, user 65532). With image.name, the set your own image was built FROM, which picks the install lines a job runs."
             },
             "plugins": {
               "type": "array",
@@ -1402,7 +1410,7 @@
         "chainguard"
       ],
       "default": "debian",
-      "description": "Which of plywood's published image sets the jobs run in: debian (Node 22 on Debian, root) or chainguard (Chainguard's images, Node 26, user 65532). With image, the set your own image was built FROM, which picks the install lines a job runs."
+      "description": "An earlier spelling of image.base."
     },
     "runners": {
       "description": "The runner every job runs on: a label, a list of labels, or a GitHub runner group; or default, preview, up and drift each mapped to one. runs-on on GitHub and Forgejo, tags on GitLab.",

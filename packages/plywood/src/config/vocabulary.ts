@@ -36,6 +36,7 @@
  * | `review.key_secret`         | `review.key_env`          |
  * | `agent.key_secret`          | `agent.key_env`           |
  * | `runner`                    | `runners`                 |
+ * | `image.base`                | `image_base`              |
  */
 import { normaliseProductConfig, type NormalisedConfig, type SpellingRule } from "@intentius/chant/product/config-normalise";
 import { error, isObject, warning, type ConfigProblem, type RawConfig } from "./types";
@@ -88,6 +89,7 @@ const RULES: readonly SpellingRule[] = [
   moveGlobEnvironments,
   { from: "ephemeral", to: "review_stacks" },
   { from: "runner", to: "runners" },
+  { from: "image.base", to: "image_base" },
   { from: "forge", to: "forge.kind", if: isName },
   { from: "forge_url", to: "forge.url" },
   // A map of variable to secret stays as it was.
@@ -119,7 +121,16 @@ const normalise = (config: RawConfig): NormalisedConfig => normaliseProductConfi
  */
 export const readVocabulary = (config: RawConfig): RawConfig => normalise(config).config;
 
+/** `image_base` against `image.base`, the contract's `image base`: a row chant's vocabulary does not hold, so its earlier spelling is checked here in the same way. */
+function imageBaseSpelling(written: RawConfig): ConfigProblem[] {
+  if (written.image_base === undefined) return [];
+  if (section(written, "image")?.base !== undefined) return [error("image_base", "and image.base are both set; set image.base alone (image.base)")];
+  const put = typeof written.image === "string" ? "; with a reference of your own, write image as { name, base }" : "";
+  return [warning("image_base", `is an earlier spelling, still accepted${put}; the key is image.base`)];
+}
+
 /** chant's findings for a plywood.yml as written, as plywood's problems: an earlier spelling is a warning, the rest are errors. */
 export function vocabularyProblems(written: RawConfig): ConfigProblem[] {
-  return normalise(written).problems.map((p) => (p.level === "warning" ? warning(p.path, `${p.message}; the key is ${p.key}`) : error(p.path, `${p.message} (${p.key})`)));
+  const found = normalise(written).problems.map((p) => (p.level === "warning" ? warning(p.path, `${p.message}; the key is ${p.key}`) : error(p.path, `${p.message} (${p.key})`)));
+  return [...found.filter((p) => p.key !== "image_base"), ...imageBaseSpelling(written)];
 }

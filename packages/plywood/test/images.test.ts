@@ -266,23 +266,35 @@ describe("image sets (plywood#181)", () => {
     expect(s.pipeline.engineSetup).toEqual([installLine("pulumi", "3.250.0", false, "chainguard"), installLine("pulumi", "3.272.0", true, "chainguard")]);
   });
 
-  it("names the set's digest in the pipeline: Debian by default, Chainguard with image_base", () => {
+  it("names the set's digest in the pipeline: Debian by default, Chainguard with image.base", () => {
     setImageDigestsForTests(table(["debian", "chainguard"]));
     const repo = "ghcr.io/intentius/plywood-pulumi";
     const named = (yml: string) => {
       return chantPipelineOptions(settings(yml).pipeline).image;
     };
     expect(named("")).toBe(`${repo}:${imageTag("pulumi")}@${sha("a")}`);
-    expect(named("image_base: debian\n")).toBe(`${repo}:${imageTag("pulumi")}@${sha("a")}`);
-    expect(named("image_base: chainguard\n")).toBe(`${repo}:${imageTag("pulumi")}-chainguard@${sha("c")}`);
-    expect(named("image_base: chainguard\nengine: plunge\nstacks:\n  shop/dev: {}\n")).toBe(`ghcr.io/intentius/plywood-plunge:${imageTag("plunge")}-chainguard@${sha("d")}`);
-    expect(problems("image_base: chainguard\n")).toEqual([]);
+    expect(named("image: { base: debian }\n")).toBe(`${repo}:${imageTag("pulumi")}@${sha("a")}`);
+    expect(named("image: { base: chainguard }\n")).toBe(`${repo}:${imageTag("pulumi")}-chainguard@${sha("c")}`);
+    expect(named("image: { base: chainguard }\nengine: plunge\nstacks:\n  shop/dev: {}\n")).toBe(`ghcr.io/intentius/plywood-plunge:${imageTag("plunge")}-chainguard@${sha("d")}`);
+    expect(problems("image: { base: chainguard }\n")).toEqual([]);
+    // Your own image keeps its name, and base picks the install lines.
+    const own = settings(`image: { name: ghcr.io/acme/ci@${sha("e")}, base: chainguard }\npulumi: 3.250.0\n`).pipeline;
+    expect(own.image).toBe(`ghcr.io/acme/ci@${sha("e")}`);
+    expect(own.engineSetup).toEqual([installLine("pulumi", "3.250.0", true, "chainguard")]);
+  });
+
+  it("reads image_base as image.base and warns with the key, and refuses the two together", () => {
+    setImageDigestsForTests(table(["debian", "chainguard"]));
+    expect(settings("image_base: chainguard\n").pipeline).toEqual(settings("image: { base: chainguard }\n").pipeline);
+    expect(problems("image_base: chainguard\n")).toEqual([{ key: "image_base", severity: "warning", message: "is an earlier spelling, still accepted; the key is image.base" }]);
+    expect(problems(`image: ghcr.io/acme/ci@${sha("e")}\nimage_base: chainguard\n`)[0]!.message).toContain("write image as { name, base }");
+    expect(errors("image: { base: debian }\nimage_base: chainguard\n")).toEqual([expect.objectContaining({ key: "image_base", message: expect.stringContaining("are both set") })]);
   });
 
   it("refuses a Chainguard pick when the release carries no Chainguard digests, and names the release that does", () => {
     setImageDigestsForTests(table(["debian"]));
     const [e] = errors("image_base: chainguard\n");
-    expect(e).toMatchObject({ key: "image_base", severity: "error" });
+    expect(e).toMatchObject({ key: "image.base", severity: "error" });
     expect(e!.message).toContain(CHAINGUARD_IMAGES_SINCE);
     expect(errors("image_base: debian\n")).toEqual([]);
     // Your own image names its own digest, so the release's table does not matter.
@@ -294,7 +306,7 @@ describe("image sets (plywood#181)", () => {
   });
 
   it("accepts debian and chainguard only", () => {
-    expect(errors("image_base: alpine\n")[0]).toMatchObject({ key: "image_base" });
-    expect(errors("image_base: 3\n")[0]).toMatchObject({ key: "image_base" });
+    expect(errors("image: { base: alpine }\n")[0]).toMatchObject({ key: "image.base" });
+    expect(errors("image_base: 3\n")[0]).toMatchObject({ key: "image.base" });
   });
 });

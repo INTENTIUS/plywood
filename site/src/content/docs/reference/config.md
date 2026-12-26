@@ -88,8 +88,8 @@ drift: { schedule: "0 6 * * *" }
 | `labels` | none | pull request label to stack globs; a labelled pull request previews only the stacks its labels match |
 | `forge`, `forge_url` | read from the repository's remote | `github`, `gitlab` or `forgejo`, and the base URL of a self-hosted forge |
 | `pulumi`, `plunge` | the image's release | the engine release the jobs run: one for every stack, or a map of stack glob to release |
-| `image` | plywood's image for each stack's engine | an image pinned by digest, or a mapping with `name` and the `plugins` it carries |
-| `image_base` | `debian` | `debian` or `chainguard`: which of plywood's two published image sets the jobs run in. `chainguard` names the Chainguard images, which run Node 26 where the Debian images run Node 22, and end as user 65532 where the Debian images stay root. It also picks the install lines a job runs for an engine release the image does not carry: the Chainguard lines download with Node and link into `/opt/plywood/bin`. With `image`, it names the set your image was built FROM and picks only those lines. `plywood config check` refuses `chainguard` when the plywood release has no Chainguard images ([Versions and pins](/plywood/reference/versions-and-pins/)) |
+| `image` | plywood's image for each stack's engine | an image pinned by digest, or a mapping with `name`, the `base` it is built on and the `plugins` it carries |
+| `image.base` | `debian` | `debian` or `chainguard`: which of plywood's two published image sets the jobs run in. `chainguard` names the Chainguard images, which run Node 26 where the Debian images run Node 22, and end as user 65532 where the Debian images stay root. It also picks the install lines a job runs for an engine release the image does not carry: the Chainguard lines download with Node and link into `/opt/plywood/bin`. With `image.name`, it names the set your image was built FROM and picks only those lines. `plywood config check` refuses `chainguard` when the plywood release has no Chainguard images ([Versions and pins](/plywood/reference/versions-and-pins/)) |
 | `runner` | chant's default runner | a label, a list of labels or a GitHub runner group; or `default`, `preview`, `up` and `drift` each mapped to one |
 | `env` | none | variable to value, set in the preview, up and drift jobs; values are written into the workflow, so a secret goes under `pass` |
 | `pass.secrets` | none | secrets the jobs read as variables, by name: `pass.secrets`, a list of secret names, or a mapping of variable to secret; the workflow names the secret and never holds its value |
@@ -130,5 +130,6 @@ The keys above are the ones on chant's product config reference. Each earlier sp
 | `notify.relay` | `notify.relay_key` |
 | `review.key_env`, `agent.key_env` | `review.key_secret`, `agent.key_secret` |
 | `runners` | `runner` |
+| `image_base` | `image.base` |
 
 plywood turns each key into chant's workspace settings, so `plywood.yml` holds no chant key. A `ci` key there is refused with the name of the plywood key that sets it.

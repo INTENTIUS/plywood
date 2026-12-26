@@ -89,6 +89,26 @@ describe("plywood preview", () => {
     ]);
   });
 
+  it.each<[string, string, string | undefined]>([
+    ["a release by default", "promotion: [dev, prod]\n", "release"],
+    ["the merge, named with promotion", "promotion: [dev, prod]\napply: { when: merge }\n", undefined],
+    ["the merge, with no promotion", "gate: always\n", undefined],
+  ])("gives the note the words of a repository that updates from %s", async (_from, yml, mode) => {
+    const chant = fakeChant();
+    setChantProductForTests(chant.api);
+    const cwd = repo();
+    writeFileSync(join(cwd, "plywood.yml"), yml);
+    await preview(["--base", "abc", "--pr", "7"], false, EXIT, io(cwd));
+    await passthrough(["components", "pr-post", "--pr", "7"], EXIT, io(cwd));
+    const words = mode ? { ...PRODUCT_WORDS, applyMode: mode } : PRODUCT_WORDS;
+    expect(chant.calls.map((c) => c.words)).toEqual([words, words]);
+    // chant's sentence for each: a merge that runs waves, or one that records.
+    const { prMergeSentence } = await import("@intentius/chant/pr-loop");
+    const { resolveProductWords } = await import("@intentius/chant/ci-product-words");
+    const said = prMergeSentence({ gate: "up" } as never, resolveProductWords(words as never));
+    expect(said.startsWith(mode ? "On merge the plan is recorded, and a release deploys it." : "On merge the waves are updated in order")).toBe(true);
+  });
+
   it("narrows to one stack, positional or --stack", async () => {
     const chant = fakeChant();
     setChantProductForTests(chant.api);

@@ -109,7 +109,23 @@ export function passthrough(argv: string[], table: ExitTable, io: StageIo): Prom
   if (argv[0] === "run" && argv[1] === "wave") return runWave(argv, table, io);
   // chant#5354: the comment jobs record `/plywood reject` under words that map it.
   const words = argv[0] === "components" && (argv[1] === "pr-comment" || argv[1] === "pr-notes") ? COMMENT_WORDS : PRODUCT_WORDS;
-  return withChant(`${PRODUCT} ${argv[0]}`, table, io, (chant) => chant.runChantInProcess(argv, words));
+  return withChant(`${PRODUCT} ${argv[0]}`, table, io, (chant) => chant.runChantInProcess(argv, argv[0] === "components" ? deliveryWords(io.cwd, words) : words));
+}
+
+/**
+ * `words` as the preview note says them: with `apply.when: release` at `cwd`
+ * a merge updates nothing, and chant's `release` apply mode says so in place
+ * of the waves a merge runs. A repository with no readable plywood.yml keeps
+ * the words as they are.
+ */
+function deliveryWords(cwd: string, words: ProductWordsInput): ProductWordsInput {
+  const path = findConfig(cwd);
+  if (!path) return words;
+  try {
+    return applyWhenOf(loadConfig(path).doc) === "release" ? { ...words, applyMode: "release" } : words;
+  } catch {
+    return words;
+  }
 }
 
 /**
@@ -227,7 +243,7 @@ export async function preview(args: string[], json: boolean, table: ExitTable, i
   const env = rest.includes("--env") ? [] : planEnvArgv(io.cwd);
   const argv = ["components", "pr-plan", "--base", at, "--pr", number, ...gate, ...env, ...(stack ? ["--member", stack] : []), ...rest, ...(json ? ["--json"] : [])];
   return withChant(`${PRODUCT} preview`, table, io, async (chant) => {
-    return chant.runChantInProcess(argv, PRODUCT_WORDS);
+    return chant.runChantInProcess(argv, deliveryWords(io.cwd, PRODUCT_WORDS));
   });
 }
 

@@ -56,6 +56,24 @@ Then run `plywood ci` (or `plywood init`) and commit the files it writes. Merge 
 
 Each entry gets the job's environment, and chant adds `CHANT_HOOK`, the moment, such as `before-plan`. A `perRun` entry also gets `CHANT_TARGET` and `{target}`. `CHANT_RUNS` and `{runs}` name a JSON file listing the stacks, and a wave job sets `CHANT_WAVE` and `{wave}`. In a preview `CHANT_TARGET` holds the stack's component name (`shop-prod`), and in a wave job the stack (`shop/prod`).
 
+## Hooks for one environment
+
+Under `promotion`, `environments.<name>.hooks.<when>` in `plywood.yml` lists the commands one environment's waves run, after the entries of `ci.hooks`:
+
+```yaml
+promotion: [dev, prod]
+environments:
+  dev: { gate: never }
+  prod:
+    hooks:
+      after-plan:
+        - { name: change-window, command: [./scripts/change-window.sh], on_failure: approve }
+      after-apply:
+        - { name: smoke, command: [./scripts/smoke.sh], per_run: true, targets: ["shop/*"] }
+```
+
+`<when>` is `before-observe`, `before-plan`, `after-plan`, `after-gate`, `before-apply` or `after-apply`. Each entry takes `command`, `name`, `on_failure`, `per_run` and `targets`, which mean what they do in `ci.hooks`. Here `targets` are globs of `project/stack`. `plywood ci` writes them into `.chant/pipeline.ts`, which a promotion and the merge's waves read. A pull request's preview runs `ci.hooks` alone.
+
 ## Failures
 
 | `onFailure` | A non-zero exit |

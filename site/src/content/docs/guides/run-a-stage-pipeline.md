@@ -54,6 +54,7 @@ risk:
 | `environments.<name>.gate` | `gate` | when the stage's waves and a promote into it wait for an approval: `always`, `on-destructive` or `never` |
 | `environments.<name>.approval` | `approval` | which approvals of the stage count: `ledger`, `sealed` or `pr-review`; `pr-review` for a stage with approval rules when neither it nor the top level sets `approval` |
 | `environments.<name>.approval_rules` | `approval_rules` | the stage's own approval rules, in place of the top-level ones |
+| `environments.<name>.hooks.<when>` | none | commands the stage's waves run at `before-observe`, `before-plan`, `after-plan`, `after-gate`, `before-apply` or `after-apply`, after the ones `ci.hooks` names ([Run your commands](/plywood/guides/run-hooks/#hooks-for-one-environment)) |
 | `environments.<name>.forge_environment` | none | the forge deployment environment of the stage's jobs: a name, or a map with `name` and `url` |
 | `environments.<name>.hold` | none | `true`, or a map with `reason`, `until` (an ISO 8601 time) and `description`: no release is promoted into the stage, and a promote exits 3 naming when it opens |
 | `environments.<name>.freeze` | none | windows with `from`, `until` and `reason` in which no release is promoted into the stage |

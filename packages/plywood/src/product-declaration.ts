@@ -82,10 +82,9 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...gap(192, "config.apply.when"),
   ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
   ...gap(197, "config.image base"),
-  // Hooks per environment.
-  ...gap(194, "config.environments.<name>.hooks.<when>"),
-  ...gap(195, "config.telemetry.trace_url", "config.notify.relay_name"),
-  ...supported("config.release.first"),
+  // chant's plan note takes no trace link.
+  ...gap(195, "config.telemetry.trace_url"),
+  ...supported("config.release.first", "config.notify.relay_name", "config.environments.<name>.hooks.<when>"),
   // A canary stage belongs to release-based delivery.
   ...gap(192, "config.environments.<name>.canary"),
   "config.forges": { refused: "one repository has one forge, which `forge` names or the origin remote settles" },

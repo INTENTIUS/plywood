@@ -1600,6 +1600,283 @@
                   }
                 ]
               },
+              "hooks": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Commands the stage's waves run at a moment, after the ones ci.hooks in chant.workspace.json names.",
+                "properties": {
+                  "before-observe": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "before-plan": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "after-plan": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "after-gate": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "before-apply": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "after-apply": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  }
+                }
+              },
               "forge_environment": {
                 "description": "The forge deployment environment of the stage's jobs: a name, or a map with name and url.",
                 "anyOf": [

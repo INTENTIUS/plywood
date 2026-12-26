@@ -120,6 +120,15 @@ describe("the stage keys in plywood.yml", () => {
     expect(errors(`${PROMOTION}environments:\n  dev: { gate: never, canary: true }\n`).join("\n")).toContain("environments.dev.canary is not a key");
   });
 
+  it("take hooks at chant's moments, and refuse an approve once the gate has decided", () => {
+    const at = (hooks: string): string => errors(`${PROMOTION}environments:\n  dev: { gate: never }\n  staging: { gate: always }\n  prod:\n    hooks: ${hooks}\n`).join("\n");
+    expect(at("{ after-plan: [{ command: [./window.sh], name: window, on_failure: approve, per_run: true, targets: [\"shop/*\"] }] }")).toBe("");
+    expect(at("{ later: [{ command: [x] }] }")).toContain("hooks.later is not a key");
+    expect(at("{ after-plan: { command: [x] } }")).toContain("is a list of hooks");
+    expect(at("{ after-plan: [{ command: ./window.sh, onFailure: fail }] }")).toMatch(/onFailure is not a key[^]*command is a list of arguments/);
+    for (const when of ["after-gate", "after-apply"]) expect(at(`{ ${when}: [{ command: [x], on_failure: approve }] }`)).toContain("once the gate has decided");
+  });
+
   it("put risk and the config and secret sets on chant's workspace settings", () => {
     const doc = parseConfig(STAGED).doc;
     expect(ciRiskOf(doc)).toEqual({ approveAbove: 0.6, questions: [{ id: "blast", text: "How many users does it reach?", weight: 0.5 }] });
@@ -228,6 +237,16 @@ describe(".chant/pipeline.ts", () => {
   const doc = parseConfig(`${STAGED}apply: { when: merge }\n`).doc;
   const spec = { name: "pulumi-up", op: "pulumi-up", step: { kind: "pulumi-up" }, approvals: { preview: true, quorum: [{ count: 1 }] }, waves: [] };
   const waves = { dev: [wave("canary", ["shop/dev"], { canary: true })], staging: [wave("canary", ["shop/staging"], { canary: true })], prod: [wave("canary", ["shop/prod"], { canary: true })] };
+
+  it("puts an environment's hooks on its stage, beside the ones every stage runs", async () => {
+    const hooked = parseConfig(`${PROMOTION}environments:\n  prod:\n    hooks:\n      after-plan:\n        - { command: [./window.sh], name: window, on_failure: approve }\n      after-apply:\n        - { command: [./smoke.sh], per_run: true, targets: ["shop/*"] }\n`).doc;
+    const { declaration, text } = await pipelineFile({ doc: hooked, waves, spec: { ...spec, hooks: { before: { plan: [{ command: ["./login.sh"] }] } } } });
+    const [dev, , prod] = declaration.stages;
+    expect(dev).not.toHaveProperty("hooks");
+    expect(prod!.hooks).toEqual({ after: { plan: [{ name: "window", command: ["./window.sh"], onFailure: "approve" }], apply: [{ command: ["./smoke.sh"], perRun: true, targets: ["shop/*"] }] } });
+    expect(declaration.defaults?.hooks).toEqual({ before: { plan: [{ command: ["./login.sh"] }] } });
+    expect(text).toContain("./smoke.sh");
+  });
 
   it("hands chant the stage keys as written, approval rules in chant's shape", () => {
     expect(chantEnvironment({ targets: { shop: "prod" }, gate: "always", config: { A: "b" }, approval_rules: { "*": { count: 2 } } })).toEqual({ gate: "always", approval: "pr-review", approval_rules: [{ targets: ["*"], count: 2, notAuthor: true }] });

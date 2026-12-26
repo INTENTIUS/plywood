@@ -12,7 +12,7 @@
 import { dirname } from "node:path";
 import { forgeCheckTarget } from "@intentius/chant/forge-check";
 import { forgeOfCheckout } from "@intentius/chant/forge-remote";
-import { forgeClient, type ForgeFetch, type PrForge } from "@intentius/chant/pr-forge";
+import { forgeClient, type ForgeFetch, type ForgeTarget, type PrForge } from "@intentius/chant/pr-forge";
 import type { PlywoodMcpTool } from "./agents";
 import { findConfig, loadConfig, type RawConfig } from "./config/index";
 import { isObject } from "./config/types";
@@ -44,15 +44,19 @@ export function refusedBranch(branch: string, main: string, doc: RawConfig): str
   return undefined;
 }
 
-function repository(ctx: ProposeContext): { doc: RawConfig; forge: PrForge } {
-  const file = findConfig(ctx.cwd);
-  const doc = file ? loadConfig(file).doc : {};
-  const root = file ? dirname(file) : ctx.cwd;
-  const env = ctx.env ?? process.env;
+/** The forge repository the origin remote or `forge` names, with the environment's token when it has one. */
+export function forgeTargetOf(root: string, doc: RawConfig, env: NodeJS.ProcessEnv): ForgeTarget {
   const named = isObject(doc.forge) && typeof doc.forge.kind === "string" ? (doc.forge.kind as "github" | "gitlab" | "forgejo") : undefined;
   const origin = forgeOfCheckout(root, named ? { kind: named } : {});
-  const target = forgeCheckTarget(env, { ...(named ?? origin?.kind ? { kind: named ?? origin!.kind } : {}), ...(origin ? { repo: origin.repo } : {}) });
-  if (!target.token) throw new Error(`${PRODUCT} mcp has no forge token in its environment; set CHANT_${target.kind.toUpperCase()}_TOKEN to one that can open pull requests and comment`);
+  return forgeCheckTarget(env, { ...(named ?? origin?.kind ? { kind: named ?? origin!.kind } : {}), ...(origin ? { repo: origin.repo } : {}) });
+}
+
+/** plywood.yml and its repository's forge, for a call that writes there. */
+export function repository(ctx: ProposeContext): { doc: RawConfig; forge: PrForge } {
+  const file = findConfig(ctx.cwd);
+  const doc = file ? loadConfig(file).doc : {};
+  const target = forgeTargetOf(file ? dirname(file) : ctx.cwd, doc, ctx.env ?? process.env);
+  if (!target.token) throw new Error(`${PRODUCT} has no forge token in its environment; set CHANT_${target.kind.toUpperCase()}_TOKEN to one that can open pull requests and comment`);
   return { doc, forge: forgeClient(target, ctx.fetch) };
 }
 

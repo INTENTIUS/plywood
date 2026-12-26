@@ -129,8 +129,11 @@ function imageBaseSpelling(written: RawConfig): ConfigProblem[] {
   return [warning("image_base", `is an earlier spelling, still accepted${put}; the key is image.base`)];
 }
 
+/** Keys plywood reads that chant's vocabulary lists for another product alone; src/config/packages.ts checks them. */
+const OWN_ROWS = /^(?:templates|rollouts)(?:\.|$)/;
+
 /** chant's findings for a plywood.yml as written, as plywood's problems: an earlier spelling is a warning, the rest are errors. */
 export function vocabularyProblems(written: RawConfig): ConfigProblem[] {
-  const found = normalise(written).problems.map((p) => (p.level === "warning" ? warning(p.path, `${p.message}; the key is ${p.key}`) : error(p.path, `${p.message} (${p.key})`)));
+  const found = normalise(written).problems.filter((p) => !OWN_ROWS.test(p.path)).map((p) => (p.level === "warning" ? warning(p.path, `${p.message}; the key is ${p.key}`) : error(p.path, `${p.message} (${p.key})`)));
   return [...found.filter((p) => p.key !== "image_base"), ...imageBaseSpelling(written)];
 }

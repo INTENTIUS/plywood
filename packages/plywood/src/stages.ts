@@ -45,6 +45,7 @@ import { componentName } from "./init/render";
 import { repositoryPipeline, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
 import { unwrapWavesSpec, wavesEngine, writeWaveJobs } from "./waves-workflow";
 import { writeDriftJobs } from "./drift";
+import { requireRefuses } from "./package-trust";
 import { waveMovedLine } from "./refusals";
 import { writeReviewJobs } from "./agents";
 import { AGENT_OP, chantAgentOptions, writeAgentJobs } from "./agent-jobs";
@@ -186,6 +187,7 @@ export async function check(args: string[], json: boolean, table: ExitTable, io:
   }
   const at = base.value ?? io.env.BASE_SHA;
   if (!at) return usage("check needs --base <rev>, the commit the change is measured from (or BASE_SHA); the hooks are read there, so a change cannot remove its own check", table, io);
+  if (await requireRefuses({ cwd: io.cwd, ...(file.value ? { file: resolve(io.cwd, file.value) } : {}), base: at, env: io.env }, "check", io.err)) return table.failed;
   const targets = positionals(base.rest);
   const output = takeFlag(base.rest, "--output");
   const argv = ["ci", "check", "--base", at, ...targets, ...(output.value ? ["--output", output.value] : []), ...(json ? ["--json"] : [])];
@@ -239,6 +241,7 @@ export async function preview(args: string[], json: boolean, table: ExitTable, i
   const number = pr.value ?? io.env.PR_NUMBER;
   if (!at) return usage("preview needs --base <rev>, the target branch's commit (or BASE_SHA)", table, io);
   if (!number) return usage("preview needs --pr <n>, the pull request its approval is recorded under (or PR_NUMBER)", table, io);
+  if (await requireRefuses({ cwd: io.cwd, base: at, env: io.env }, "preview", io.err)) return table.failed;
   // A --target value is an address, never the stack: keep it out of the positionals.
   const targetValues = new Set(pr.rest.filter((_, i) => pr.rest[i - 1] === "--target"));
   const rest = pr.rest.filter((a) => a !== stack || targetValues.has(a));

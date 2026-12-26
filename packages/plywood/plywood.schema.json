@@ -2769,6 +2769,259 @@
           "description": "true: plywood init names the check hooks under local.checks in .chant/trust.json, so a hook proven on a person's machine is skipped in CI."
         }
       }
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The Pulumi packages this repository publishes, and the publishers it trusts.",
+      "properties": {
+        "publish": {
+          "type": "string",
+          "description": "Where plywood release publish writes the release catalog: s3://, gs://, az:// or file://."
+        },
+        "list": {
+          "type": "object",
+          "description": "The packages in this repository, by name.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One package.",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "The package's directory, from the repository's root."
+              },
+              "source": {
+                "type": "string",
+                "description": "The address Pulumi.yaml names it by, such as github.com/acme/bucket."
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its names in npm, PyPI or Go."
+              },
+              "type": {
+                "type": "string",
+                "description": "The component a template request makes, such as bucket:index:Bucket.",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*:(?:[A-Za-z0-9_./-]*:)?[A-Za-z_][A-Za-z0-9_]*$"
+              }
+            }
+          }
+        },
+        "attest": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How each release is signed. The signature is kept in the catalog.",
+          "properties": {
+            "key_secret": {
+              "type": "string",
+              "description": "The variable holding an Ed25519 or ECDSA P-256 private key in PEM.",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "identity": {
+              "type": "string",
+              "description": "oidc signs with the publish job's own identity.",
+              "enum": [
+                "oidc"
+              ]
+            },
+            "audience": {
+              "type": "string",
+              "description": "The audience of the job's token. Default: sigstore."
+            },
+            "fulcio": {
+              "type": "string",
+              "description": "The certificate authority's URL."
+            },
+            "timestamp": {
+              "type": "string",
+              "description": "The timestamp authority's URL."
+            }
+          }
+        },
+        "registry": {
+          "type": "string",
+          "description": "The URL the release catalog is read at. Default: publish."
+        },
+        "token_env": {
+          "type": "string",
+          "description": "The variable holding the token the catalog's host wants.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "trusted": {
+          "type": "array",
+          "description": "The publishers whose packages require checks.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One publisher.",
+            "properties": {
+              "registry": {
+                "type": "string",
+                "description": "The URL the publisher's catalog is read at."
+              },
+              "token_env": {
+                "type": "string",
+                "description": "The variable holding the token that host wants.",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "key": {
+                "type": "string",
+                "description": "The publisher's public key, a file in this repository."
+              },
+              "issuer": {
+                "type": "string",
+                "description": "The OIDC issuer of the identity its releases are signed with."
+              },
+              "subject": {
+                "type": "string",
+                "description": "The subject of that identity; * matches within a segment, ** across them."
+              },
+              "trusted_root": {
+                "type": "string",
+                "description": "The sigstore trusted root the certificates chain to, a file in this repository.",
+                "default": ".chant/trusted_root.json"
+              }
+            },
+            "required": [
+              "registry"
+            ]
+          }
+        },
+        "require": {
+          "type": "string",
+          "description": "attested refuses a project that uses a trusted publisher's package at a release whose signature does not verify.",
+          "enum": [
+            "attested"
+          ]
+        }
+      }
+    },
+    "templates": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The templates this repository makes apps from.",
+      "properties": {
+        "registry": {
+          "type": "string",
+          "description": "The URL of the catalog that lists the templates. Default: packages.registry."
+        },
+        "apps": {
+          "type": "string",
+          "description": "Where a requested app goes, a path with {name} in it.",
+          "default": "apps/{name}"
+        },
+        "require": {
+          "type": "string",
+          "description": "The least attestation a version needs before a request or an upgrade names it.",
+          "enum": [
+            "signed",
+            "any"
+          ],
+          "default": "signed"
+        }
+      }
+    },
+    "rollouts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How a package's version moves across the projects.",
+      "properties": {
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$"
+          },
+          "description": "The other repositories on this forge a rollout moves projects in, such as acme/orders."
+        },
+        "canary": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The repositories of that list whose projects go in the first wave."
+        },
+        "watch": {
+          "type": "array",
+          "description": "The packages a newer release of which starts a rollout.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One rule.",
+            "properties": {
+              "package": {
+                "type": "string",
+                "description": "The package, as the catalog or a project names it."
+              },
+              "follow": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "patch",
+                    "minor",
+                    "major"
+                  ]
+                },
+                "description": "The bumps to follow. Default: patch and minor."
+              },
+              "min_age": {
+                "type": "string",
+                "description": "The least age of a release, such as 24h."
+              }
+            },
+            "required": [
+              "package"
+            ]
+          }
+        },
+        "soak": {
+          "description": "How long a wave stays updated before the next one opens.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The duration, with checks and overrides.",
+              "properties": {
+                "duration": {
+                  "type": "string",
+                  "description": "Such as 30m, 24h or 7d."
+                },
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "drift",
+                      "apply"
+                    ]
+                  },
+                  "description": "drift: no open drift issue names the wave's projects. apply: none of their updates failed."
+                },
+                "overrides": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "A package glob to its own duration."
+                }
+              },
+              "required": [
+                "duration"
+              ]
+            }
+          ]
+        }
+      }
     }
   },
   "$defs": {

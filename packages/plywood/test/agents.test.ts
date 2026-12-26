@@ -120,12 +120,10 @@ describe("plywood mcp --propose", () => {
     expect(tool!.name.split("_").filter((p) => write.test(p))).toEqual([]);
   });
 
-  it("refuses every call, naming the reason, with no promise and no issue", async () => {
-    const tool = plywoodProposeTools().find((t) => t.name === "request_from_template");
-    await expect(tool!.handler({ template: "bucket", name: "orders", inputs: {} })).rejects.toThrow(TEMPLATE_REQUEST_WORDS.refusal);
-    expect(TEMPLATE_REQUEST_WORDS.refusal).toContain("refuses every call and opens nothing: plywood has no template catalog");
-    for (const said of [TEMPLATE_REQUEST_WORDS.refusal, tool!.description, plywoodMcpHook(undefined, true).instructions]) expect(said).not.toMatch(/\b(yet|until|once|will|soon)\b/i);
-    expect(TEMPLATE_REQUEST_WORDS.refusal).not.toMatch(/#\d/);
+  it("refuses a request where plywood.yml names no catalog, and says so in words that promise nothing", async () => {
+    const tool = plywoodProposeTools({ cwd: repo("{}\n") }).find((t) => t.name === "request_from_template");
+    await expect(tool!.handler({ template: "bucket", name: "orders", inputs: {} })).rejects.toThrow("templates.registry or packages.registry");
+    for (const said of [tool!.description, TEMPLATE_REQUEST_WORDS.footer, plywoodMcpHook(undefined, true).instructions]) expect(said).not.toMatch(/\b(yet|until|once|will|soon)\b|#\d/i);
   });
 
   it("takes --propose with --report-url in either order", async () => {

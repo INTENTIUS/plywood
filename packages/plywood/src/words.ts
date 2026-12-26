@@ -163,14 +163,14 @@ export const NO_IDENTITY = "the job's own credentials (no OIDC trade)";
 
 /**
  * Requests from templates over MCP (plywood#41). `request_from_template` is
- * declared on `plywood mcp --propose` and refuses every call: plywood has no
- * template catalog to read (plywood#32, plywood#40). The refusal names the
- * reason and no issue, since an agent reads it.
+ * served on `plywood mcp --propose` and opens one pull request, as
+ * `plywood request` does (src/app-templates.ts).
  */
 export const TEMPLATE_REQUEST_WORDS = {
   tool: "request_from_template",
-  refusal:
-    "request_from_template refuses every call and opens nothing: plywood has no template catalog to read a Pulumi template from. To change a stack, open a pull request with the change.",
+  description:
+    "Open a pull request that adds an app, or an add-on to one, from a published template. The files pin the template's version. Nothing is previewed, approved, updated or merged by this call. Leave out an input marked sensitive: a person sets it with pulumi config set --secret.",
+  footer: "Requested through plywood mcp. This request previewed, approved and updated nothing.",
 } as const;
 
 /** The stack operations a gated request runs (src/stack-ops.ts, src/actions.ts). */

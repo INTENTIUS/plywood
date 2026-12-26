@@ -48,10 +48,9 @@ function io(cwd: string, env: NodeJS.ProcessEnv = {}): StageIo & { stdout: strin
   return { stdout, stderr, cwd, env, out: (s) => stdout.push(s), err: (s) => stderr.push(s) };
 }
 
-/** A repository with plywood.yml holding `yml`. */
+/** A directory with plywood.yml holding `yml`. It is no git repository: chant is a fake here, and the base commits have made-up names. */
 function repo(yml = "stacks:\n  shop/dev: {}\n  shop/prod: {}\n"): string {
   const dir = mkdtempSync(join(tmpdir(), "plywood-stages-"));
-  mkdirSync(join(dir, ".git"));
   writeFileSync(join(dir, "plywood.yml"), yml);
   return dir;
 }

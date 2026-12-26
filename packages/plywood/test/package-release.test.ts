@@ -9,14 +9,17 @@
  * origin is a bare repository, so nothing leaves the machine.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import type { ReleaseCatalog } from "@intentius/chant/lifecycle/release-catalog";
 import { afterEach, describe, expect, it } from "vitest";
 import { EXIT } from "../src/exit-codes";
+import { pair } from "./package-fixtures";
 
 const TOKEN = "pypi-test-0123456789abcdef";
 const HERE = process.cwd();
@@ -47,7 +50,7 @@ async function index() {
 }
 
 /** The package's repository, whose release checks run `sh test.sh`, on a commit whose checks passed. */
-function packageRepo(indexUrl: string) {
+function packageRepo(indexUrl: string, more: { files?: Record<string, string>; env?: NodeJS.ProcessEnv } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plywood-package-"));
   const dir = join(root, "repo");
   mkdirSync(join(dir, "acme_bucket"), { recursive: true });
@@ -75,11 +78,13 @@ function packageRepo(indexUrl: string) {
 };
 `,
     ".gitignore": "node_modules/\ndist/\nbuild/\n",
+    ...more.files,
   };
   for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     ACME_PYPI_TOKEN: TOKEN,
+    ...more.env,
     GIT_AUTHOR_NAME: "ana", GIT_AUTHOR_EMAIL: "ana@example.com", GIT_COMMITTER_NAME: "ana", GIT_COMMITTER_EMAIL: "ana@example.com",
   };
   for (const k of ["GIT_DIR", "CHANT_ENV", "CI", "GITHUB_ACTIONS", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"]) delete env[k];
@@ -136,6 +141,28 @@ describe("a Pulumi component package released with plywood release", () => {
     // The ledger holds the status. PyPI's API has no yank, so the index still serves the file, and the output says so.
     expect(yank.text).toContain("can't deprecate, yank or restore a version");
     expect((await r.plywood("release", "list")).text).toMatch(/1\.2\.0.*yanked/s);
+  }, 120_000);
+
+  it("writes the signed release catalog after the publish, and once for a release published twice", async () => {
+    const { url } = await index();
+    const store = join(mkdtempSync(join(tmpdir(), "plywood-catalog-")), "store");
+    const { secret } = pair();
+    const r = packageRepo(url, {
+      files: { "plywood.yml": `packages:\n  publish: ${pathToFileURL(store).href}\n  list: { acme-bucket: { path: ., names: [acme-bucket] } }\n  attest: { key_secret: PACKAGE_KEY }\n` },
+      env: { PACKAGE_KEY: secret },
+    });
+    const file = join(store, "catalog/index.json");
+    expect((await r.plywood("release", "cut", "1.2.0", "--yes")).code).toBe(EXIT.done);
+    // A publish with no --yes is a dry run, and writes no catalog.
+    await r.plywood("release", "publish", "1.2.0");
+    expect(existsSync(file)).toBe(false);
+    for (let i = 0; i < 2; i++) {
+      const publish = await r.plywood("release", "publish", "1.2.0", "--yes");
+      expect(publish.code, publish.text).toBe(EXIT.done);
+      expect(publish.text).not.toContain(secret.split("\n")[1]);
+      const [component] = (JSON.parse(readFileSync(file, "utf8")) as ReleaseCatalog).components;
+      expect(component!.versions.map((v) => [v.version, v.attestation.state, v.commit])).toEqual([["1.2.0", "signed", r.git("rev-parse", "release/1.2.0^{commit}")]]);
+    }
   }, 120_000);
 
   it("refuses the release when the package's tests fail, and records and uploads nothing", async () => {

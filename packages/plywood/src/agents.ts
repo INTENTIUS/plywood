@@ -12,8 +12,8 @@
  *       chant leaves op-run and op-approve out, and will not start with a
  *       product tool named as a write. `--propose` (plywood#41) is chant's
  *       propose tier (chant#4655): the same read tools plus
- *       `plywood:request_from_template`, declared `forgeWrite`, which refuses
- *       every call, since plywood has no template catalog (plywood#40).
+ *       `plywood:request_from_template`, declared `forgeWrite`, which opens
+ *       one pull request as `plywood request` does (plywood#40).
  *
  *   plywood ci, with `review` set
  *       writes ops/plywood-review.op.ts, a pull request Op that previews
@@ -27,16 +27,20 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { McpToolContribution, ProductMcpContext, ProductMcpHook } from "@intentius/chant/product/api";
+import { actorOf } from "@intentius/chant/actor";
+import type { CatalogFetch } from "@intentius/chant/lifecycle/release-catalog-read";
 import { ownOpsFile } from "./agent-jobs";
+import { appRows, requestApp, templateRows, templatesCatalog, templatesContext } from "./app-templates";
 import { toChantSettings } from "./chant-config";
 import { type ChantProduct, type ForgeKind } from "./chant-product";
 import { configCheck } from "./config-check";
 import { reviewOf } from "./config/agents";
 import { findConfig, loadConfig, type RawConfig } from "./config/index";
 import { stacksOf } from "./config/stacks";
+import { isObject } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
-import { proposeTools } from "./mcp-propose";
+import { proposeTools, type ProposeContext } from "./mcp-propose";
 import { recordTools } from "./mcp-reads";
 import { takeFlag, usage, withChant, type StageIo } from "./stages";
 import { tipLines, TIPS } from "./tips";
@@ -51,8 +55,11 @@ export type PlywoodMcpHook = ProductMcpHook & { tools(ctx: ProductMcpContext): P
 /** The verbs that need a person, for `plywood:verbs`: an agent opens a pull request and leaves these to a person. */
 export const PERSON_VERBS = ["up", "approve", "override"] as const;
 
+/** For tests: the environment, the forge and the catalog's host. */
+type ToolIo = Pick<ProposeContext, "env" | "fetch"> & { catalogFetch?: CatalogFetch };
+
 /** plywood's read tools. Each reads plywood.yml or plywood's own words, and changes nothing. */
-export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string }): PlywoodMcpTool[] {
+export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string } & ToolIo): PlywoodMcpTool[] {
   const none = { type: "object" as const, properties: {} };
   const doc = (): RawConfig => {
     const file = findConfig(ctx.cwd);
@@ -93,6 +100,17 @@ export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string }): Plywo
       readOnly: true,
       handler: async () => ({ verbs: VERBS, person: PERSON_VERBS }),
     },
+    {
+      name: "templates",
+      description: "The templates the release catalog lists, each with its versions and inputs, and the apps this repository made from them. request_from_template on plywood mcp --propose makes another.",
+      inputSchema: none,
+      readOnly: true,
+      handler: async () => {
+        const c = templatesContext(ctx.cwd, ctx);
+        const catalog = await templatesCatalog(c);
+        return { templates: templateRows(catalog, c.doc), apps: await appRows(c, catalog) };
+      },
+    },
     ...recordTools(ctx),
   ];
 }
@@ -101,15 +119,15 @@ export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string }): Plywo
  * The tools `plywood mcp --propose` adds (chant#4655's tier). Each declares
  * `forgeWrite: true`: it may write to the forge and nothing else.
  * `propose` and `request_plan` are src/mcp-propose.ts's.
- * `request_from_template` refuses every call, since plywood has no template
- * catalog to read (plywood#32, plywood#40).
+ * `request_from_template` runs the function `plywood request` runs
+ * (src/app-templates.ts).
  */
-export function plywoodProposeTools(ctx: { cwd: string } = { cwd: process.cwd() }): PlywoodMcpTool[] {
+export function plywoodProposeTools(ctx: { cwd: string } & ToolIo = { cwd: process.cwd() }): PlywoodMcpTool[] {
   return [
     ...proposeTools(ctx),
     {
       name: TEMPLATE_REQUEST_WORDS.tool,
-      description: `A request for an app from a template. ${TEMPLATE_REQUEST_WORDS.refusal}`,
+      description: TEMPLATE_REQUEST_WORDS.description,
       inputSchema: {
         type: "object",
         properties: {
@@ -122,8 +140,30 @@ export function plywoodProposeTools(ctx: { cwd: string } = { cwd: process.cwd() 
         required: ["template", "name", "inputs"],
       },
       forgeWrite: true,
-      handler: async () => {
-        throw new Error(TEMPLATE_REQUEST_WORDS.refusal);
+      handler: async (args) => {
+        const word = (key: string): string | undefined => {
+          const v = args[key];
+          if (v !== undefined && typeof v !== "string") throw new Error(`${key} is a string`);
+          return v;
+        };
+        const inputs = args.inputs ?? {};
+        if (!isObject(inputs)) throw new Error("inputs is a mapping of an input's name to its value");
+        const c = templatesContext(ctx.cwd, ctx);
+        const said: string[] = [];
+        const r = await requestApp(c, {
+          template: word("template") ?? "",
+          name: word("name") ?? "",
+          version: word("version"),
+          app: word("app"),
+          inputs,
+          via: "mcp",
+          requestedBy: actorOf({ env: c.env, repo: c.root }),
+          footer: TEMPLATE_REQUEST_WORDS.footer,
+          log: (line) => said.push(line),
+        });
+        if (!r.ok) throw new Error(r.refusals.map((x) => `${x.code}: ${x.reason}`).join("\n"));
+        if (r.dryRun) throw new Error("the request opened nothing");
+        return { branch: r.branch, pull_request: r.pullRequest, url: r.url, existing: r.existing, files: r.files, ...(said.length ? { notes: said } : {}) };
       },
     },
   ];
@@ -141,7 +181,7 @@ export function plywoodMcpHook(reportUrl?: string, propose = false): PlywoodMcpH
     ...(propose ? { propose: true } : {}),
     ...(reportUrl ? { reportUrl } : {}),
     instructions: propose
-      ? `${PRODUCT} (${TAGLINE}) serves read tools, propose, request_plan and ${TEMPLATE_REQUEST_WORDS.tool}. Those three may open a pull request or comment on one, and nothing else. ${TEMPLATE_REQUEST_WORDS.tool} refuses every call, since ${PRODUCT} has no template catalog to read.${READ_INSTRUCTIONS}`
+      ? `${PRODUCT} (${TAGLINE}) serves read tools, propose, request_plan and ${TEMPLATE_REQUEST_WORDS.tool}. Those three may open a pull request or comment on one, and nothing else. ${READ_INSTRUCTIONS}`
       : `${PRODUCT} (${TAGLINE}) serves read tools only. ${READ_INSTRUCTIONS}`,
   };
 }

@@ -18,6 +18,7 @@ import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@inte
 import { configCheck } from "./config-check";
 import { EXIT, exitLines, type ExitTable } from "./exit-codes";
 import { action } from "./actions";
+import { request, templates } from "./app-templates";
 import { audit } from "./audit";
 import { mcp } from "./agents";
 import { drift } from "./drift";
@@ -29,6 +30,8 @@ import { control } from "./control";
 import { checkoutReads } from "./sharing";
 import { applyTelemetry } from "./telemetry";
 import { init, type InitIo } from "./init";
+import { packages, release } from "./packages";
+import { rollout } from "./rollout";
 import { CHANT_PASSTHROUGH, check, ci, passthrough, preview, type StageIo } from "./stages";
 import { tipById, tipLines, TIPS } from "./tips";
 import { approve, override, resume, up } from "./up";
@@ -116,6 +119,22 @@ export function helpText(): string {
     "                                                      preview a release's program, then update behind its gate",
     "  action <stack> <name> [--anew]                      run an action plywood.yml declares: replace its command resource",
     "",
+    "Packages:",
+    "  release publish <release> [--yes] [--dry-run]       publish the release's files; with packages.publish, then write the release catalog",
+    "  packages [--registry <url>]                         the packages the catalog lists, with each version's status",
+    "  packages deprecate <package> <version> --reason <text> [--use <version>]",
+    "  packages yank <package> <version> --reason <text> [--use <version>]",
+    "  packages restore <package> <version>                make a deprecated or yanked version active again",
+    "  packages consumers [--check]                        write the versions this repository's projects pin to .chant/packages.json",
+    "  templates [<template>] [--registry <url>]           the templates the catalog lists, or one with its inputs",
+    "  templates apps [--template <t>] [--registry <url>]  the apps made from templates, and the upgrade each has",
+    "  request <template> --name <app> [--app <existing app>] [--version <v>] [--input <name>=<value>]...",
+    "          [--inputs-file <file>] [--registry <url>] [--dry-run]",
+    "                                                      open the pull request that adds the app",
+    "  rollout <package> [<version>] [--from <v>] [--apply]",
+    "                                                      move a package's version as one pull request per wave; a dry run without --apply",
+    "  rollout --continue [--apply]                        the next step of every open rollout, then the releases rollouts.watch follows",
+    "",
     "Ledger:",
     "  audit [approvals|updates|runs|review-stacks] [--stack <s>] [--since <t>] [--where <f>=<v>]...",
     "                                                      the workspace ledger's rows, as chant ledger reads them",
@@ -136,7 +155,7 @@ export function helpText(): string {
     "",
     "Agents:",
     "  mcp [--report-url <url>] [--propose]                chant's read-only MCP server over stdio, with plywood's read tools;",
-    "                                                      --propose adds propose and request_plan, which open a pull request and ask for a preview",
+    "                                                      --propose adds propose, request_plan and request_from_template, which open a pull request or ask for a preview",
     "  guard check <command line>                          whether the agent guard refuses a command",
     "  guard install [--dir <d>]                           the Claude Code hook and the pulumi and plunge wrappers",
     "",
@@ -232,6 +251,11 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
     const sub = args[1];
     return sub === undefined || sub.startsWith("-") ? ci(args.slice(1), json, table, stageIo) : passthrough(argv, table, stageIo);
   }
+  if (verb === "release") return release(argv, table, stageIo);
+  if (verb === "packages") return packages(args.slice(1), json, table, stageIo);
+  if (verb === "templates") return templates(args.slice(1), json, table, stageIo);
+  if (verb === "request") return request(args.slice(1), json, table, stageIo);
+  if (verb === "rollout") return rollout(args.slice(1), json, table, stageIo);
   if ((CHANT_PASSTHROUGH as readonly string[]).includes(verb)) return passthrough(argv, table, stageIo);
   if (verb === "tips") return tips(args[1], table, emit);
   const known = VERBS.find((v) => v.verb === verb);

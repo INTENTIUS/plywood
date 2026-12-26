@@ -48,7 +48,6 @@ function io(cwd: string, env: NodeJS.ProcessEnv = {}): StageIo & { stdout: strin
 
 function repo(yml = "stacks:\n  shop/dev: {}\n"): string {
   const dir = mkdtempSync(join(tmpdir(), "plywood-parity-"));
-  mkdirSync(join(dir, ".git"));
   writeFileSync(join(dir, "plywood.yml"), yml);
   return dir;
 }

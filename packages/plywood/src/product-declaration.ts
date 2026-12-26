@@ -29,6 +29,7 @@ import { DEFAULT_KEY_ENV } from "./config/agents";
 import { DEFAULT_DRIFT_RESPONSE } from "./config/drift";
 import { plywoodSchema } from "./config/index";
 import { DEFAULT_LOCKS_WHEN } from "./config/locks";
+import { templatesOf } from "./config/packages";
 import { NEW_REPLAN_JOB } from "./config/replan-job";
 import { main } from "./cli";
 import { EXIT } from "./exit-codes";
@@ -73,15 +74,17 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("command.config check --config", "command.config identities --config", "command.forge check --default-branch", "command.approve ephemeral"),
 
   ...supported("command.forge check --config", "command.config identities --default-branch"),
-  ...gap(32, "command.publish", "command.publish --dry-run", "command.packages", "command.packages --registry",
+  ...supported("command.publish", "command.publish --dry-run", "command.packages", "command.packages --registry",
     "command.packages deprecate", "command.packages deprecate --reason", "command.packages deprecate --use",
     "command.packages yank", "command.packages yank --reason", "command.packages yank --use", "command.packages restore",
     "command.packages consumers", "command.packages consumers --check", "config.packages publish"),
-  ...gap(33, "config.packages attest", "config.packages require"),
-  ...gap(40, "command.templates", "command.templates --registry", "command.templates apps", "command.templates apps --template",
+  ...supported("config.packages attest", "config.packages require"),
+  ...supported("command.templates", "command.templates --registry", "command.templates apps", "command.templates apps --template",
     "command.request", "command.request --name", "command.request --app", "command.request --version", "command.request --input", "command.request --dry-run",
     "config.templates.registry", "config.templates.apps", "config.templates.require"),
-  ...gap(34, "command.rollout", "command.rollout --from", "command.rollout write", "config.rollouts.schedule", "config.rollouts.watch", "config.rollouts.soak"),
+  ...supported("command.rollout", "command.rollout --from", "command.rollout write", "config.rollouts.watch", "config.rollouts.soak"),
+  // `plywood rollout --continue` takes the step; no generated job runs it on a schedule.
+  ...gap(34, "config.rollouts.schedule"),
   // Terraform's own: Pulumi has no counterpart for these to configure.
   "command.rollout --provider": { refused: "a Pulumi provider is a package the program's own lock file pins, so a package rollout moves it; Terraform locks providers in a file apart from its modules" },
   "command.registry edge": { refused: "Pulumi installs components from npm, PyPI, a Go proxy or git, whose servers check the token; the module registry protocol is Terraform's" },
@@ -237,6 +240,8 @@ export const declaration: ProductDeclaration = {
     "review.key_secret": DEFAULT_KEY_ENV,
     "review.timeout": 10,
     "agent.key_secret": DEFAULT_KEY_ENV,
+    "templates.apps": templatesOf(config).apps,
+    "templates.require": templatesOf(config).require,
     // Choices no key sets.
     "stage.approval source with rules": RULES_DEFAULT_APPROVAL,
     "stage.drift issue per": "target",

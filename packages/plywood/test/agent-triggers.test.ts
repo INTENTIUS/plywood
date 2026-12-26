@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { TRIGGER_OPS, factTriggersOn, triggerOpFile, triggerOpFileText, triggerSpecFile, writeTriggerAgentJobs } from "../src/agent-triggers";
+import { TRIGGER_OPS, factTriggersOn, triggerOpFile, triggerOpFileText, triggerSpec, triggerSpecFile, writeTriggerAgentJobs } from "../src/agent-triggers";
 import { chantProduct, setChantProductForTests } from "../src/chant-product";
 import { agentOf } from "../src/config/agents";
 import { checkConfig, parseConfig } from "../src/config/index";
@@ -12,7 +12,7 @@ import type { StageIo } from "../src/stages";
 import { workflowPlan } from "../src/stages";
 import { wavesEngine, wavesSpecText } from "../src/waves-workflow";
 import { PRODUCT_WORDS } from "../src/words";
-import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
+import { CHANT_DEFAULTS, STUB_CHANT, productPipelineJobs } from "./chant-defaults";
 import type { ChantProduct } from "../src/chant-product";
 import { fakeOf } from "./fake-of";
 
@@ -56,6 +56,15 @@ describe("agent.alert, agent.apply-failed and agent.schedule", () => {
     expect(keys("agent: { alert: { relay_key_secret: 'sk-1-2' }, apply-failed: { extra: 1 } }\n")).toEqual(expect.arrayContaining(["agent.alert.relay_key_secret", "agent.apply-failed.extra"]));
     expect(keys("agent: { alert: 3 }\n")).toContain("agent.alert");
     expect(keys(YML)).toEqual([]);
+  });
+
+  it("take the limits of agent, and an agent's own over them", () => {
+    const doc = parseConfig("agent:\n  max_runs: 2\n  max_cost_usd: 10\n  max_turns: 40\n  alert: { max_runs: 6, max_cost_usd: 2.5 }\n  schedule: { cron: '0 7 * * 1', task: Raise the pins., max_turns: 80 }\n").doc;
+    const a = agentOf(doc)!;
+    const spec = (t: "alert" | "schedule") => triggerSpec(STUB_CHANT, t, a, doc, PRODUCT_WORDS).agent;
+    expect(spec("alert")).toMatchObject({ maxRuns: 6, maxCostUsd: 2.5, maxTurns: 40 });
+    expect(spec("schedule")).toMatchObject({ maxRuns: 2, maxCostUsd: 10, maxTurns: 80 });
+    expect(checkConfig(parseConfig("agent: { alert: { max_cost_usd: 0, max_turns: 1.5 }, max_cost_usd: -1 }\n")).filter((p) => p.severity === "error").map((p) => p.key)).toEqual(["agent.max_cost_usd", "agent.alert.max_cost_usd", "agent.alert.max_turns"]);
   });
 
   it("warn that max_runs is unset, and leave apply.when: pull-request alone", () => {

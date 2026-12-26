@@ -48,12 +48,14 @@ import { error, isObject, onlyKeys, warning, type ConfigGroup, type ConfigProble
 
 export const DEFAULT_KEY_ENV = "ANTHROPIC_API_KEY";
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const FACT_AGENT_KEYS = ["window", "relay_key_secret"] as const;
-const SCHEDULE_KEYS = ["cron", "task", "window"] as const;
+/** The limits an agent takes: runs and US dollars per day, and the default command's turns. `agent` sets them for every agent, and an agent with a map of its own may set its own. */
+const CAP_KEYS = ["max_runs", "max_cost_usd", "max_turns"] as const;
+const FACT_AGENT_KEYS = ["window", "relay_key_secret", ...CAP_KEYS] as const;
+const SCHEDULE_KEYS = ["cron", "task", "window", ...CAP_KEYS] as const;
 /** chant's longest task (`agent.schedule.task`, the vocabulary's "at most 4000 characters"). */
 export const SCHEDULE_TASK_MAX = 4000;
 const REVIEW_KEYS = ["instructions", "command", "key_env", "timeout"] as const;
-const AGENT_KEYS = ["comment", "drift", "alert", "apply-failed", "schedule", "verify-failed", "command", "key_env", "timeout", "max_runs", "token_env", "wave-refused"] as const;
+const AGENT_KEYS = ["comment", "drift", "alert", "apply-failed", "schedule", "verify-failed", "command", "key_env", "timeout", ...CAP_KEYS, "token_env", "wave-refused"] as const;
 /** The refused-wave summary's keys, `agent.wave-refused.*` in chant's vocabulary. */
 export const WAVE_REFUSED_AGENT_KEYS = ["command", "key_secret", "timeout", "max_runs", "max_cost_usd"] as const;
 
@@ -65,8 +67,15 @@ export interface ReviewSettings {
   timeout?: number;
 }
 
+/** An agent's limits, as chant's agent settings take them. */
+export interface AgentCaps {
+  maxRuns?: number;
+  maxCostUsd?: number;
+  maxTurns?: number;
+}
+
 /** An agent that reads facts the relay or an apply job recorded: present when its key is on. */
-export interface FactAgentSettings {
+export interface FactAgentSettings extends AgentCaps {
   /** Minutes in which one member's facts join one run (chant's `window`). Absent: chant's default, 15. */
   window?: number;
   /** The secret holding the relay key the facts are signed with (chant's `relayKeyEnv`). Absent: CHANT_RELAY_KEY. */
@@ -74,13 +83,13 @@ export interface FactAgentSettings {
 }
 
 /** The scheduled agent: the cron, the task, and the join window. */
-export interface ScheduleAgentSettings {
+export interface ScheduleAgentSettings extends AgentCaps {
   cron: string;
   task: string;
   window?: number;
 }
 
-export interface AgentSettings {
+export interface AgentSettings extends AgentCaps {
   comment: boolean;
   drift: boolean;
   /** `agent.alert`, absent when off. */
@@ -94,7 +103,6 @@ export interface AgentSettings {
   command?: string;
   keyEnv: string;
   timeout?: number;
-  maxRuns?: number;
   /** The push job's token variable (chant `OpAgentSpec.tokenEnv`). Absent: chant's default, the job token on GitHub and Forgejo. */
   tokenEnv?: string;
 }
@@ -112,18 +120,36 @@ export function reviewOf(doc: RawConfig): ReviewSettings | undefined {
   };
 }
 
+function capsOf(m: Record<string, unknown>): AgentCaps {
+  return {
+    ...(typeof m.max_runs === "number" ? { maxRuns: m.max_runs } : {}),
+    ...(typeof m.max_cost_usd === "number" ? { maxCostUsd: m.max_cost_usd } : {}),
+    ...(typeof m.max_turns === "number" ? { maxTurns: m.max_turns } : {}),
+  };
+}
+
+function capProblems(m: Record<string, unknown>, key: string): ConfigProblem[] {
+  const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 1;
+  return [
+    ...(m.max_runs !== undefined && !whole(m.max_runs) ? [error(`${key}.max_runs`, "is a whole number of runs per day, 1 or more")] : []),
+    ...(m.max_cost_usd !== undefined && !(typeof m.max_cost_usd === "number" && Number.isFinite(m.max_cost_usd) && m.max_cost_usd > 0) ? [error(`${key}.max_cost_usd`, "is a number of US dollars per day, above 0")] : []),
+    ...(m.max_turns !== undefined && !whole(m.max_turns) ? [error(`${key}.max_turns`, "is a whole number of turns, 1 or more")] : []),
+  ];
+}
+
 function factAgentOf(v: unknown): FactAgentSettings | undefined {
   if (v === true) return {};
   if (!isObject(v)) return undefined;
   return {
     ...(typeof v.window === "number" ? { window: v.window } : {}),
     ...(typeof v.relay_key_secret === "string" ? { relayKeyEnv: v.relay_key_secret } : {}),
+    ...capsOf(v),
   };
 }
 
 function scheduleOf(v: unknown): ScheduleAgentSettings | undefined {
   if (!isObject(v) || typeof v.cron !== "string" || typeof v.task !== "string") return undefined;
-  return { cron: v.cron, task: v.task, ...(typeof v.window === "number" ? { window: v.window } : {}) };
+  return { cron: v.cron, task: v.task, ...(typeof v.window === "number" ? { window: v.window } : {}), ...capsOf(v) };
 }
 
 export function agentOf(doc: RawConfig): AgentSettings | undefined {
@@ -143,7 +169,7 @@ export function agentOf(doc: RawConfig): AgentSettings | undefined {
     ...(typeof a.command === "string" ? { command: a.command } : {}),
     keyEnv: typeof a.key_env === "string" ? a.key_env : DEFAULT_KEY_ENV,
     ...(typeof a.timeout === "number" ? { timeout: a.timeout } : {}),
-    ...(typeof a.max_runs === "number" ? { maxRuns: a.max_runs } : {}),
+    ...capsOf(a),
     ...(typeof a.token_env === "string" ? { tokenEnv: a.token_env } : {}),
   };
 }
@@ -195,9 +221,16 @@ const modelSchema = {
   timeout: { type: "integer", minimum: 1, description: "Minutes the command may run." },
 };
 
+const capSchema = {
+  max_runs: { type: "integer", minimum: 1, description: "The most agent runs per day." },
+  max_cost_usd: { type: "number", exclusiveMinimum: 0, description: "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts." },
+  max_turns: { type: "integer", minimum: 1, default: 30, description: "The turn limit of the default model command." },
+};
+
 const factSchema = {
   window: { type: "integer", minimum: 1, maximum: 1440, default: 15, description: "Minutes in which one member's facts join one agent run." },
   relay_key_secret: { type: "string", description: "The secret holding the relay key the facts are signed and checked with. Default CHANT_RELAY_KEY." },
+  ...capSchema,
 };
 
 function windowProblem(key: string, v: Record<string, unknown>): ConfigProblem[] {
@@ -207,8 +240,8 @@ function windowProblem(key: string, v: Record<string, unknown>): ConfigProblem[]
 
 function factAgentProblems(key: string, v: unknown): ConfigProblem[] {
   if (v === undefined || typeof v === "boolean") return [];
-  if (!isObject(v)) return [error(key, "is true, or a mapping of window and relay_key_secret")];
-  const out = [...onlyKeys(v, FACT_AGENT_KEYS, key), ...windowProblem(key, v)];
+  if (!isObject(v)) return [error(key, "is true, or a mapping of window, relay_key_secret and its limits")];
+  const out = [...onlyKeys(v, FACT_AGENT_KEYS, key), ...capProblems(v, key), ...windowProblem(key, v)];
   if (v.relay_key_secret !== undefined && (typeof v.relay_key_secret !== "string" || !VARIABLE.test(v.relay_key_secret))) out.push(error(`${key}.relay_key_secret`, "names the secret holding the relay key, such as CHANT_RELAY_KEY; the key itself never goes in plywood.yml"));
   return out;
 }
@@ -216,7 +249,7 @@ function factAgentProblems(key: string, v: unknown): ConfigProblem[] {
 function scheduleProblems(v: unknown): ConfigProblem[] {
   if (v === undefined) return [];
   if (!isObject(v)) return [error("agent.schedule", "is a mapping of cron, task and window")];
-  const out = [...onlyKeys(v, SCHEDULE_KEYS, "agent.schedule"), ...windowProblem("agent.schedule", v)];
+  const out = [...onlyKeys(v, SCHEDULE_KEYS, "agent.schedule"), ...capProblems(v, "agent.schedule"), ...windowProblem("agent.schedule", v)];
   if (typeof v.cron !== "string" || v.cron.trim().split(/\s+/).length !== 5) out.push(error("agent.schedule.cron", "is a five-field cron, such as '0 7 * * 1'"));
   if (typeof v.task !== "string" || v.task.trim() === "") out.push(error("agent.schedule.task", "is what the agent does on each run, in words"));
   else if (v.task.length > SCHEDULE_TASK_MAX) out.push(error("agent.schedule.task", `is at most ${SCHEDULE_TASK_MAX} characters`));
@@ -262,6 +295,7 @@ export const agents: ConfigGroup = {
             cron: { type: "string", description: "When the agent runs: a five-field cron." },
             task: { type: "string", maxLength: SCHEDULE_TASK_MAX, description: "What the agent does on each run, in your words." },
             window: factSchema.window,
+            ...capSchema,
           },
         },
         "verify-failed": {
@@ -269,7 +303,7 @@ export const agents: ConfigGroup = {
           oneOf: [{ type: "boolean" }, { type: "object", additionalProperties: false, properties: factSchema }],
         },
         ...modelSchema,
-        max_runs: { type: "integer", minimum: 1, description: "The most agent runs per day." },
+        ...capSchema,
         "wave-refused": {
           type: "object",
           additionalProperties: false,
@@ -304,12 +338,12 @@ export const agents: ConfigGroup = {
         if (a["wave-refused"] !== undefined) out.push(...waveRefusedCheck(doc, a["wave-refused"]));
         for (const k of ["comment", "drift"] as const) if (a[k] !== undefined && typeof a[k] !== "boolean") out.push(error(`agent.${k}`, "is true or false"));
         if (a.token_env !== undefined && (typeof a.token_env !== "string" || !VARIABLE.test(a.token_env))) out.push(error("agent.token_env", "names the secret holding the push token, such as PLYWOOD_AGENT_TOKEN; the token itself never goes in plywood.yml"));
-        if (a.max_runs !== undefined && (typeof a.max_runs !== "number" || !Number.isInteger(a.max_runs) || a.max_runs < 1)) out.push(error("agent.max_runs", "is a whole number of runs per day, 1 or more"));
+        out.push(...capProblems(a, "agent"));
         out.push(...factAgentProblems("agent.alert", a.alert), ...factAgentProblems("agent.apply-failed", a["apply-failed"]), ...factAgentProblems("agent.verify-failed", a["verify-failed"]), ...scheduleProblems(a.schedule));
         const verifyOn = a["verify-failed"] !== undefined && a["verify-failed"] !== false;
         if (verifyOn && doc.promotion === undefined) out.push(warning("agent.verify-failed", "is on and plywood.yml has no promotion, so no stage records a failed verify or soak"));
         const on = a.comment === true || a.drift === true || (a.alert !== undefined && a.alert !== false) || (a["apply-failed"] !== undefined && a["apply-failed"] !== false) || a.schedule !== undefined || verifyOn;
-        if (on && a.max_runs === undefined) out.push(warning("agent.max_runs", "is not set, so nothing limits how often an agent runs"));
+        if (on && a.max_runs === undefined && a.max_cost_usd === undefined) out.push(warning("agent.max_runs", "is not set, so nothing limits how often an agent runs"));
         if (a.drift === true && !(isObject(doc.respond) && doc.respond.drift === "pull-request")) out.push(warning("agent.drift", "is true and respond.drift is not pull-request, so no drift run starts the agent"));
       }
     }

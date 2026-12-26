@@ -14,8 +14,8 @@
  *                   drift agent on each scheduled drift Op (src/drift.ts):
  *                   after a drift run, the agent opens or updates a pull
  *                   request from plywood/agent/<op>
- *   agent.command, agent.key_env, agent.timeout, agent.max_runs, agent.token_env
- *                   chant's command, keyEnv, timeout, maxRuns and tokenEnv
+ *   agent.command, agent.key_env, agent.timeout, agent.max_runs, agent.max_cost_usd, agent.max_turns, agent.token_env
+ *                   chant's command, keyEnv, timeout, maxRuns, maxCostUsd, maxTurns and tokenEnv
  *
  * The agent may not change plywood.yml or the policy directory, beside
  * chant's own guarded paths.
@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
-import { agentOf, type AgentSettings } from "./config/agents";
+import { agentOf, type AgentCaps, type AgentSettings } from "./config/agents";
 import { commentAllowFor } from "./config/comment-allow";
 import { CONFIG_NAMES, type RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
@@ -84,13 +84,19 @@ export function agentGuarded(doc: RawConfig): string[] {
   return [...CONFIG_NAMES, ...(typeof policy === "string" && policy.trim() !== "" ? [`${policy.replace(/^\.\//, "").replace(/\/+$/, "")}/`] : [])];
 }
 
+/** An agent's limits: its own over the ones `agent` sets for every agent. */
+export function agentCaps(...caps: readonly AgentCaps[]): AgentCaps {
+  const pick = <K extends keyof AgentCaps>(key: K) => caps.map((c) => c[key]).find((v) => v !== undefined);
+  return Object.fromEntries((["maxRuns", "maxCostUsd", "maxTurns"] as const).map((k) => [k, pick(k)] as const).filter(([, v]) => v !== undefined));
+}
+
 /** chant's agent settings from plywood.yml's `agent` (chant `OpAgentSpec` without the trigger). */
 export function chantAgentOptions(a: AgentSettings, doc: RawConfig): Record<string, unknown> {
   return {
     ...(a.command ? { command: a.command } : {}),
     keyEnv: a.keyEnv,
     ...(a.timeout !== undefined ? { timeout: a.timeout } : {}),
-    ...(a.maxRuns !== undefined ? { maxRuns: a.maxRuns } : {}),
+    ...agentCaps(a),
     // chant#4616's push token; without it the push job uses the job token, whose GitHub push starts no workflow.
     ...(a.tokenEnv !== undefined ? { tokenEnv: a.tokenEnv } : {}),
     guarded: agentGuarded(doc),
@@ -166,7 +172,7 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
     ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && (readFileSync(join(dir, f), "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${AGENT_SPEC_FILE}`))
     : [];
   for (const f of files) io.err(`${PRODUCT} ci: agent jobs at ${join(outDir, f).replace(/^\.\//, "")}, answering /${PRODUCT} agent <ask>`);
-  io.err(`${PRODUCT} ci: the agent job reads the model's key from ${a.keyEnv}; set it from a secret${a.maxRuns === undefined ? ", and set agent.max_runs to limit how often it runs" : ""}`);
+  io.err(`${PRODUCT} ci: the agent job reads the model's key from ${a.keyEnv}; set it from a secret${a.maxRuns === undefined && a.maxCostUsd === undefined ? ", and set agent.max_runs to limit how often it runs" : ""}`);
   if (forge === "github" && a.tokenEnv === undefined) io.err(`${PRODUCT} ci: the push job pushes with the job token, which starts no workflow on GitHub, so the agent's commit gets no preview; set agent.token_env to a secret holding a user's or app's token`);
   else if (a.tokenEnv !== undefined) io.err(`${PRODUCT} ci: the push job pushes with ${a.tokenEnv}; set it from a secret`);
   if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab a pipeline of the default branch started with CHANT_AGENT_PR and CHANT_AGENT_ASK runs the agent; scope CHANT_FORGE_TOKEN to environment ${AGENT_OP}-push`);

@@ -1033,6 +1033,22 @@
                 "relay_key_secret": {
                   "type": "string",
                   "description": "The secret holding the relay key the facts are signed and checked with. Default CHANT_RELAY_KEY."
+                },
+                "max_runs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The most agent runs per day."
+                },
+                "max_cost_usd": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+                },
+                "max_turns": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 30,
+                  "description": "The turn limit of the default model command."
                 }
               }
             }
@@ -1058,6 +1074,22 @@
                 "relay_key_secret": {
                   "type": "string",
                   "description": "The secret holding the relay key the facts are signed and checked with. Default CHANT_RELAY_KEY."
+                },
+                "max_runs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The most agent runs per day."
+                },
+                "max_cost_usd": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+                },
+                "max_turns": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 30,
+                  "description": "The turn limit of the default model command."
                 }
               }
             }
@@ -1087,6 +1119,22 @@
               "maximum": 1440,
               "default": 15,
               "description": "Minutes in which one member's facts join one agent run."
+            },
+            "max_runs": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The most agent runs per day."
+            },
+            "max_cost_usd": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+            },
+            "max_turns": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 30,
+              "description": "The turn limit of the default model command."
             }
           }
         },
@@ -1110,6 +1158,22 @@
                 "relay_key_secret": {
                   "type": "string",
                   "description": "The secret holding the relay key the facts are signed and checked with. Default CHANT_RELAY_KEY."
+                },
+                "max_runs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The most agent runs per day."
+                },
+                "max_cost_usd": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+                },
+                "max_turns": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 30,
+                  "description": "The turn limit of the default model command."
                 }
               }
             }
@@ -1138,6 +1202,17 @@
           "type": "integer",
           "minimum": 1,
           "description": "The most agent runs per day."
+        },
+        "max_cost_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+        },
+        "max_turns": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 30,
+          "description": "The turn limit of the default model command."
         },
         "wave-refused": {
           "type": "object",

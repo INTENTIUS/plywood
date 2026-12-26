@@ -28,7 +28,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentOpSpec, agentWords, chantAgentOptions, writeIfChanged, OP_OUTPUT_DIR } from "./agent-jobs";
+import { agentCaps, agentOpSpec, agentWords, chantAgentOptions, writeIfChanged, OP_OUTPUT_DIR } from "./agent-jobs";
 import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import { agentOf, type AgentSettings } from "./config/agents";
@@ -92,10 +92,10 @@ export function triggerSpec(chant: ChantProduct, t: FactTrigger, a: AgentSetting
   const base = { name: TRIGGER_OPS[t].op, ...chantAgentOptions(a, doc) };
   if (t === "schedule") {
     const s = a.schedule!;
-    return chant.productScheduleAgent(words, { ...base, schedule: s.cron, task: s.task, ...(s.window !== undefined ? { window: s.window } : {}) });
+    return chant.productScheduleAgent(words, { ...base, ...agentCaps(s, a), schedule: s.cron, task: s.task, ...(s.window !== undefined ? { window: s.window } : {}) });
   }
   const f = (t === "alert" ? a.alert : t === "apply-failed" ? a.applyFailed : a.verifyFailed)!;
-  const options = { ...base, ...(f.window !== undefined ? { window: f.window } : {}), ...(f.relayKeyEnv !== undefined ? { relayKeyEnv: f.relayKeyEnv } : {}) };
+  const options = { ...base, ...agentCaps(f, a), ...(f.window !== undefined ? { window: f.window } : {}), ...(f.relayKeyEnv !== undefined ? { relayKeyEnv: f.relayKeyEnv } : {}) };
   if (t === "verify-failed") return chant.productVerifyFailedAgent(words, options);
   return t === "alert" ? chant.productAlertAgent(words, options) : chant.productApplyFailedAgent(words, options);
 }
@@ -131,7 +131,7 @@ export async function writeTriggerAgentJobs(chant: ChantProduct, forge: ForgeKin
     for (const f of files) io.err(`${PRODUCT} ci: agent.${t} workflow at ${join(outDir, f).replace(/^\.\//, "")}`);
     io.err(...noteFor(t, a, forge));
   }
-  io.err(`${PRODUCT} ci: each agent job reads the model's key from ${a.keyEnv}; set it from a secret${a.maxRuns === undefined ? ", and set agent.max_runs to limit how often an agent runs" : ""}`);
+  io.err(`${PRODUCT} ci: each agent job reads the model's key from ${a.keyEnv}; set it from a secret${a.maxRuns === undefined && a.maxCostUsd === undefined ? ", and set agent.max_runs to limit how often an agent runs" : ""}`);
   return table.done;
 }
 

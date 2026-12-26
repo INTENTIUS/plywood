@@ -310,6 +310,17 @@ describe.each(["github", "forgejo"] as const)("apply.resume and apply.point on %
   }, 60_000);
 });
 
+it("hands approvals.involved to the waves on a merge and to every stage under promotion, and refuses it with no rules to count for", async () => {
+  const INVOLVED = "approval_rules: { '*': { count: 1 } }\napprovals: { involved: { agents: [acme-bot], exclude: true } }\n";
+  const involved = { agents: ["acme-bot"], exclude: true };
+  const plain = await repo("github", `stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\n${INVOLVED}`);
+  const spec = (JSON.parse(readFileSync(join(plain.dir, ".chant/op-waves/pulumi-up.spec.json"), "utf8")) as { waves: { approvals: object } }).waves;
+  expect(spec.approvals).toMatchObject({ quorum: [{ count: 1, notAuthor: true }], involved });
+  expect((await repo("github", `${RELEASE}${INVOLVED}`)).spec().defaults?.approvals).toMatchObject({ involved });
+  expect(errors("approvals: { involved: { exclude: true } }\n").join("\n")).toContain("plywood.yml sets none");
+  expect(errors(`approval_rules: { '*': {} }\napprovals: { involved: { exclude: sure } }\n`).join("\n")).toContain("exclude must be true or false");
+}, 60_000);
+
 it("refuses apply.resume and apply.point outside a merge's waves, out of range, and a point beside approval", () => {
   expect(errors(`${RELEASE.replace("when: release", "when: release, resume: 10, point: a")}`).join("\n")).toMatch(/apply\.resume is for the waves a merge runs.*\n.*apply\.point is for the waves/);
   expect(errors("apply: { when: merge, resume: 2 }\n").join("\n")).toContain("from 5 to 60");

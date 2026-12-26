@@ -11,6 +11,9 @@
  *                   older spellings of roles and count
  *   preview         a merged wave applies only what its pull request previewed (on by default; false turns it off)
  *
+ *   approvals.involved  { agents, exclude }, chant's `approvals.involved`: the accounts an agent acts as, and with
+ *                   exclude the approval of anyone behind the change counts toward no rule
+ *
  * The author of a pull request does not count toward its own quorum: a rule
  * carries `notAuthor` unless it says `not_author: false`.
  * `notAuthor` needs a proven approver, and chant refuses a rule nothing can
@@ -25,6 +28,8 @@
  * when it builds the waves (chant#5349), and `plywood check` prints that
  * finding in chant's words (src/stages.ts).
  */
+import type { OpWavesInvolved } from "@intentius/chant/op";
+import { opWavesInvolvedProblems } from "@intentius/chant/op/op-waves";
 import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantApprovalSource, ChantGatePolicy, ChantQuorumNode, ChantQuorumRule } from "../chant-config";
 
@@ -192,9 +197,30 @@ export const APPROVAL_DEFS = {
   },
 };
 
+/** `approvals.involved` as the waves spec takes it, or undefined. */
+export function involvedOf(doc: RawConfig): OpWavesInvolved | undefined {
+  const involved = isObject(doc.approvals) ? doc.approvals.involved : undefined;
+  return isObject(involved) ? (structuredClone(involved) as OpWavesInvolved) : undefined;
+}
+
+/** Whether a rule somewhere counts approvers: `approval_rules`, or an environment's own. */
+function anyRules(doc: RawConfig): boolean {
+  return doc.approval_rules !== undefined || (isObject(doc.environments) && Object.values(doc.environments).some((e) => isObject(e) && e.approval_rules !== undefined));
+}
+
+function involvedProblems(doc: RawConfig): ConfigProblem[] {
+  if (doc.approvals === undefined) return [];
+  if (!isObject(doc.approvals)) return [error("approvals", "is a map with involved")];
+  const out = onlyKeys(doc.approvals, ["involved"], "approvals");
+  if (doc.approvals.involved === undefined) return out;
+  out.push(...opWavesInvolvedProblems(doc.approvals.involved).map((p) => error("approvals.involved", p.replace(/^`approvals\.involved(\.\w+)?` /, (_m, key: string | undefined) => (key ? `${key.slice(1)} ` : "")))));
+  if (!anyRules(doc)) out.push(error("approvals.involved", "decides who counts toward approval_rules, and plywood.yml sets none"));
+  return out;
+}
+
 export const approval: ConfigGroup = {
   name: "approval",
-  keys: ["gate", "approval", "approval_rules", "preview"],
+  keys: ["gate", "approval", "approval_rules", "approvals", "preview"],
   schema: {
     gate: { type: "string", enum: [...GATES], default: DEFAULT_GATE, description: "always, on-destructive or never." },
     approval: { type: "string", enum: [...APPROVALS], default: DEFAULT_APPROVAL, description: "ledger, sealed or pr-review. Default ledger, and pr-review when approval_rules are set, so the merged pull request's reviews prove the approvers the rules need." },
@@ -202,6 +228,21 @@ export const approval: ConfigGroup = {
       type: "boolean",
       default: DEFAULT_PREVIEW,
       description: "true (the default): plywood init sets approvals.preview in the waves spec, so a merged wave applies only the plans its pull request previewed, or exits 4. false leaves it out.",
+    },
+    approvals: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        involved: {
+          type: "object",
+          additionalProperties: false,
+          description: "Who else is behind a change, for approval_rules: each login a Requested-by: trailer names, and agents. Read at base.",
+          properties: {
+            agents: { type: "array", minItems: 1, items: { type: "string", pattern: "\\S" }, description: "The accounts an agent acts as, as logins or principals such as github:acme-bot." },
+            exclude: { type: "boolean", default: false, description: "true: an approval by anyone behind the change counts toward no rule." },
+          },
+        },
+      },
     },
     approval_rules: {
       description: "Approval rules, read at base: stack glob to { roles, count, not_author, proven, name }, or a label to a group with all or any of such rules, nested up to three deep. A list of rules covers every stack.",
@@ -211,6 +252,7 @@ export const approval: ConfigGroup = {
   check(doc) {
     const out: ConfigProblem[] = [...oneOf(doc.gate, GATES, "gate"), ...oneOf(doc.approval, APPROVALS, "approval")];
     if (doc.preview !== undefined && typeof doc.preview !== "boolean") out.push(error("preview", "must be true or false"));
+    out.push(...involvedProblems(doc));
     const rules = doc.approval_rules;
     if (rules === undefined) return out;
     // plywood#156: a rule no approver can prove is chant's finding (chant#5349), which `plywood check` and `plywood ci` print in chant's words.

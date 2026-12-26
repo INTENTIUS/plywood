@@ -234,6 +234,33 @@
       "default": true,
       "description": "true (the default): plywood init sets approvals.preview in the waves spec, so a merged wave applies only the plans its pull request previewed, or exits 4. false leaves it out."
     },
+    "approvals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "involved": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Who else is behind a change, for approval_rules: each login a Requested-by: trailer names, and agents. Read at base.",
+          "properties": {
+            "agents": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "description": "The accounts an agent acts as, as logins or principals such as github:acme-bot."
+            },
+            "exclude": {
+              "type": "boolean",
+              "default": false,
+              "description": "true: an approval by anyone behind the change counts toward no rule."
+            }
+          }
+        }
+      }
+    },
     "approval_rules": {
       "description": "Approval rules, read at base: stack glob to { roles, count, not_author, proven, name }, or a label to a group with all or any of such rules, nested up to three deep. A list of rules covers every stack.",
       "anyOf": [

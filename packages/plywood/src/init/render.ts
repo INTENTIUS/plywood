@@ -16,6 +16,7 @@
  */
 import { emitYAMLEntry } from "@intentius/chant/yaml";
 import type { GateApprovalSource, GateQuorumNode, NotifyConfig, OpWavesSpec } from "@intentius/chant/product/api";
+import type { OpWavesInvolved } from "@intentius/chant/op";
 import { isOneRunner, type ChantCiSettings, type ChantGatePolicy, type ChantRunner, type ChantRunnerSpec } from "../chant-config";
 import type { PolicyPack } from "../config/policy";
 import type { RawConfig } from "../config/types";
@@ -249,6 +250,8 @@ export interface WavesSpecInput {
   approval?: GateApprovalSource;
   /** `apply.resume`: the schedule of the job that starts an approved wave again (chant#3683). */
   resume?: { schedule: string };
+  /** `approvals.involved`: who else is behind a change, for the quorum's rules (chant#4333). */
+  involved?: OpWavesInvolved;
   /** `apply.point`: the decision point each wave's gate asks (chant#3836). */
   point?: string;
 }
@@ -268,7 +271,7 @@ export function wavesSpec(input: WavesSpecInput): OpWavesSpec {
     branches: [input.branch],
     ...(input.runner !== undefined ? { runner: input.runner } : {}),
     step: { kind: "pulumi-up" },
-    ...(input.quorum && input.quorum.length > 0 ? { approvals: { quorum: input.quorum } } : {}),
+    ...(input.quorum?.length || input.involved ? { approvals: { ...(input.quorum?.length ? { quorum: input.quorum } : {}), ...(input.involved ? { involved: input.involved } : {}) } } : {}),
     ...(input.notify ? { notify: input.notify } : {}),
     ...(input.resume ? { resume: input.resume } : {}),
     ...(input.point !== undefined ? { point: input.point } : {}),

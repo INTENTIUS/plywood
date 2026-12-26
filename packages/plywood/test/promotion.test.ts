@@ -245,6 +245,11 @@ describe.runIf(hasPulumi)("a release carried dev, staging, prod on the installed
       spawnSync("git", ["init", "-q", "--bare", join(root, "origin.git")]);
       git("init", "-q", "-b", "main");
       git("remote", "add", "origin", join(root, "origin.git"));
+      // The project has plywood installed, as `npx --no-install plywood` in a generated command expects; here it is this source.
+      const bin = join(dir, "node_modules", ".bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, "plywood"), `#!/bin/sh\nexec "${process.execPath}" "${join(was, "node_modules", "tsx", "dist", "cli.mjs")}" "${join(was, "packages", "plywood", "src", "bin.ts")}" "$@"\n`, { mode: 0o755 });
+      writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
       writeFileSync(join(dir, "Pulumi.yaml"), `name: shop\nruntime: yaml\nbackend:\n  url: file://${state}\noutputs:\n  where: \${pulumi.stack}\n`);
       for (const s of ["dev", "staging", "prod"]) {
         writeFileSync(join(dir, `Pulumi.${s}.yaml`), "config: {}\n");
@@ -292,9 +297,17 @@ describe.runIf(hasPulumi)("a release carried dev, staging, prod on the installed
       const release = spawnSync(process.execPath, [join(was, "node_modules", ".bin", "chant"), "release", "cut", "r1", "--yes"], { cwd: dir, encoding: "utf8", env: process.env });
       expect(release.status, release.stderr).toBe(0);
       git("push", "-q", "origin", "--tags");
-      // chant run waits at the component's gate in dev too; bo approves it with chant's own line, as the merge's stand-in.
+      // chant run waits at dev's gates too: the stage's gate of .chant/pipeline.ts
+      // (plywood#156), then the component's, which bo approves with chant's own line.
       const deploy = ["run", "--components", "all", "--env", "dev", "--release", "r1", "--yes", "--actor", "ana"];
-      expect((await plywood(...deploy)).code).toBe(T.waiting);
+      const atStage = await plywood(...deploy);
+      expect(atStage.code, atStage.text).toBe(T.waiting);
+      const planned = /approve dev --plan ((?:jcs1-)?sha256:[0-9a-f]{64})/.exec(atStage.text)?.[1];
+      expect(planned, atStage.text).toBeDefined();
+      const stageApproval = await plywood("approve", "dev", "--plan", planned!, "--approver", "bo", "--yes");
+      expect(stageApproval.code, stageApproval.text).toBe(0);
+      const atComponent = await plywood(...deploy);
+      expect(atComponent.code, atComponent.text).toBe(T.waiting);
       const devApproval = spawnSync(process.execPath, [join(was, "node_modules", ".bin", "chant"), "approve", "shop", RELEASE_GATE, "--env", "dev", "--approver", "bo", "--yes"], { cwd: dir, encoding: "utf8", env: process.env });
       expect(devApproval.status, devApproval.stderr).toBe(0);
       const dev = await plywood(...deploy);

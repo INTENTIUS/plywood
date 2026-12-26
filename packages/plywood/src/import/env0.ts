@@ -6,18 +6,17 @@
  *                       stack (its `project/stack`, stack or project name)
  *                       is that stack, and `needs` becomes waves.after
  *   env0.yml            custom flow hooks (`deploy.steps.<step>.before` and
- *                       `after`, the same under `destroy`): listed as not
- *                       carried, each by step
+ *                       `after`, `deploy.onSuccess`, the same under
+ *                       `destroy`): listed as not carried, each by name
  *
+ * chant reads both files (`@intentius/chant/product/import/env0`).
  * Templates, environment variables and approval policies live in env0
  * itself, so they are not here to read.
  */
-import { isObject, type RawConfig } from "../config/types";
+import { ENV0_FLOW_FILES, ENV0_WORKFLOW_FILES, env0FilesOf, readEnv0 } from "@intentius/chant/product/import/env0";
+import type { RawConfig } from "../config/types";
 import type { Detected } from "../init/detect";
-import { firstPresent, readDoc, type Importer, type Unsupported } from "./types";
-
-export const ENV0_WORKFLOW_FILES = ["env0.workflow.yml", "env0.workflow.yaml"];
-export const ENV0_FLOW_FILES = ["env0.yml", "env0.yaml"];
+import { unreadFiles, type Importer, type Unsupported } from "./types";
 
 /** The stack an env0 environment names, if exactly one matches. */
 function stackFor(detected: Detected, names: readonly string[]): string | undefined {
@@ -32,62 +31,52 @@ export const importEnv0: Importer = (root, detected, named) => {
   const keys: RawConfig = {};
   const unsupported: Unsupported[] = [];
   const notes: string[] = [];
-  const files: string[] = [];
-  const pick = (choices: readonly string[]): string | undefined => named.find((f) => choices.some((c) => f.endsWith(c))) ?? (named.length ? undefined : firstPresent(root, choices));
-  for (const f of named.filter((x) => ![...ENV0_WORKFLOW_FILES, ...ENV0_FLOW_FILES].some((c) => x.endsWith(c)))) {
-    unsupported.push({ file: f, setting: "(file)", why: `is neither ${ENV0_WORKFLOW_FILES[0]} nor ${ENV0_FLOW_FILES[0]}` });
+  const given = env0FilesOf(named);
+  for (const f of [...(given.discovery ? [given.discovery] : []), ...given.other]) {
+    unsupported.push({ file: f, setting: "(file)", why: `is neither the ${ENV0_WORKFLOW_FILES[0]} nor the ${ENV0_FLOW_FILES[0]} plywood reads` });
   }
+  const read = readEnv0(root, {
+    discovery: false,
+    ...(named.length ? { workflow: given.workflow ?? (false as const), flows: given.flow ? [given.flow] : [] } : { flows: "root" as const }),
+    resources: false,
+  });
+  unsupported.push(...unreadFiles(read.problems));
 
-  const workflow = pick(ENV0_WORKFLOW_FILES);
-  if (workflow) {
-    files.push(workflow);
-    const doc = readDoc(root, workflow);
-    const envs = isObject(doc) && isObject(doc.environments) ? doc.environments : {};
+  if (read.workflow) {
+    const { file, doc } = read.workflow;
     const stackOf = new Map<string, string>();
-    for (const [id, raw] of Object.entries(envs)) {
-      const e = isObject(raw) ? raw : {};
-      const names = [id, ...(typeof e.name === "string" ? [e.name] : []), ...(typeof e.templateName === "string" ? [e.templateName] : [])];
+    for (const { names, workflow } of read.environments) {
+      const { key: id, entry } = workflow!;
       const key = stackFor(detected, names);
       if (key) stackOf.set(id, key);
-      else unsupported.push({ file: workflow, setting: `environments.${id}`, why: `names no stack of this repository (${names.join(", ")}); list it under stacks and waves.after by hand` });
-      for (const k of Object.keys(e).filter((x) => !["name", "templateName", "needs"].includes(x))) {
-        unsupported.push({ file: workflow, setting: `environments.${id}.${k}`, why: "plywood has no setting for it" });
+      else unsupported.push({ file, setting: `environments.${id}`, why: `names no stack of this repository (${names.join(", ")}); list it under stacks and waves.after by hand` });
+      for (const k of Object.keys(entry).filter((x) => !["name", "templateName", "needs"].includes(x))) {
+        unsupported.push({ file, setting: `environments.${id}.${k}`, why: "plywood has no setting for it" });
       }
     }
     const after: Record<string, string[]> = {};
-    for (const [id, raw] of Object.entries(envs)) {
-      const reader = stackOf.get(id);
-      const needs = isObject(raw) && Array.isArray(raw.needs) ? raw.needs.map(String) : [];
+    for (const { from, on } of read.needs) {
+      const reader = stackOf.get(from);
       if (!reader) continue;
-      for (const n of needs) {
-        const up = stackOf.get(n);
-        if (up) (after[reader] ??= []).push(up);
-        else unsupported.push({ file: workflow, setting: `environments.${id}.needs`, why: `${n} names no stack of this repository` });
-      }
+      const up = stackOf.get(on);
+      if (up) (after[reader] ??= []).push(up);
+      else unsupported.push({ file, setting: `environments.${from}.needs`, why: `${on} names no stack of this repository` });
     }
     if (Object.keys(after).length) keys.waves = { after };
-    for (const k of Object.keys(isObject(doc) ? doc : {}).filter((x) => x !== "environments")) {
-      unsupported.push({ file: workflow, setting: k, why: "plywood has no setting for it" });
+    for (const k of Object.keys(doc).filter((x) => x !== "environments")) {
+      unsupported.push({ file, setting: k, why: "plywood has no setting for it" });
     }
   }
 
-  const flow = pick(ENV0_FLOW_FILES);
-  if (flow) {
-    files.push(flow);
-    const doc = readDoc(root, flow);
-    for (const phase of ["deploy", "destroy"]) {
-      const steps = isObject(doc) && isObject(doc[phase]) && isObject((doc[phase] as Record<string, unknown>).steps) ? ((doc[phase] as Record<string, unknown>).steps as Record<string, unknown>) : {};
-      for (const [step, hooks] of Object.entries(steps)) {
-        for (const when of Object.keys(isObject(hooks) ? hooks : {})) {
-          unsupported.push({ file: flow, setting: `${phase}.steps.${step}.${when}`, why: "plywood runs no hook around chant's stages; put the commands in the job's image or the stack's program" });
-        }
-      }
-    }
-    for (const k of Object.keys(isObject(doc) ? doc : {}).filter((x) => !["version", "deploy", "destroy"].includes(x))) {
-      unsupported.push({ file: flow, setting: k, why: "plywood has no setting for it" });
+  for (const { file, key } of read.hooks) {
+    unsupported.push({ file, setting: key, why: "plywood runs no hook around chant's stages; put the commands in the job's image or the stack's program" });
+  }
+  for (const { file, doc } of read.flows) {
+    for (const k of Object.keys(doc).filter((x) => !["version", "deploy", "destroy"].includes(x))) {
+      unsupported.push({ file, setting: k, why: "plywood has no setting for it" });
     }
   }
-  if (!files.length) notes.push(`no ${ENV0_WORKFLOW_FILES[0]} or ${ENV0_FLOW_FILES[0]} in the repository`);
+  if (!read.files.length) notes.push(`no ${ENV0_WORKFLOW_FILES[0]} or ${ENV0_FLOW_FILES[0]} in the repository`);
   else notes.push("templates, variables and approval policies are env0 settings outside the repository; set stacks, gate and approval_rules in plywood.yml");
-  return { source: "env0", files, keys, unsupported, notes };
+  return { source: "env0", files: read.files, keys, unsupported, notes };
 };

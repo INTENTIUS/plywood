@@ -4,8 +4,9 @@
  * Importers read files in the repository and nothing else: no API call,
  * no engine, no git.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import type { ReadProblem } from "@intentius/chant/product/import/files";
 import { parseYAML } from "@intentius/chant/yaml";
 import type { Detected, DetectedProject } from "../init/detect";
 import { isObject, type RawConfig } from "../config/types";
@@ -42,9 +43,9 @@ export function readDoc(root: string, file: string): unknown {
   return parseYAML(readFileSync(join(root, file), "utf8"));
 }
 
-/** The first of `names` present under `root`. */
-export function firstPresent(root: string, names: readonly string[]): string | undefined {
-  return names.find((n) => existsSync(join(root, n)));
+/** Each file chant's readers could not read, as a setting not carried. */
+export function unreadFiles(problems: readonly ReadProblem[]): Unsupported[] {
+  return problems.map(({ file, message }) => ({ file, setting: "(file)", why: message.startsWith(`${file} `) ? message.slice(file.length + 1) : message }));
 }
 
 /** A path joined and normalized as plywood.yml spells paths (`.` for the root). */

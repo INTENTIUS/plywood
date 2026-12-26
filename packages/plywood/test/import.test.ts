@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -64,6 +64,13 @@ describe("importers", () => {
     const why = Object.fromEntries(r.unsupported.map((u) => [u.setting, u.why]));
     expect(why["operationContext.environmentVariables"]).toContain("AWS_REGION, LOG_LEVEL");
     expect(why["operationContext.oidc.aws"]).toContain("identity.stacks.shop/prod.up.aws: arn:aws:iam::000000000000:role/deploy");
+  });
+
+  it("lists a flow's whole-phase hook, and a file that is no settings", () => {
+    const root = mkdtempSync(join(tmpdir(), "plywood-from-"));
+    writeFileSync(join(root, "env0.yml"), "deploy:\n  onSuccess:\n    - echo done\n");
+    expect(IMPORTERS.env0(root, detectedAt(root), []).unsupported.map((u) => u.setting)).toEqual(["deploy.onSuccess"]);
+    expect(IMPORTERS.spacelift(root, detectedAt(root), ["missing.yml"]).unsupported).toEqual([{ file: "missing.yml", setting: "(file)", why: "is not in the repository" }]);
   });
 });
 

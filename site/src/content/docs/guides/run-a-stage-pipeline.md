@@ -3,7 +3,7 @@ title: 'Run the environments as a stage pipeline'
 description: 'Give each environment of promotion settings of its own, and let plywood write the pipeline chant runs.'
 ---
 
-With `promotion` in `plywood.yml`, each environment is a stage. The merge updates the first environment's stacks and cuts a release, and `plywood promote` carries that release into each later environment through its gate. The keys on this page sit under `environments.<name>` beside `targets`, and each is off by default.
+With `promotion` in `plywood.yml`, each environment is a stage. The merge updates the first environment's stacks and cuts a release, and `plywood promote` carries that release into each later environment through its gate. The keys on this page sit under `environments.<name>` beside `targets`, and each is off by default. With [`apply.when: release`](/plywood/guides/deliver-by-release/) the merge cuts the release alone, and `plywood promote` carries it into the first environment as well.
 
 ## Write the pipeline
 
@@ -77,8 +77,10 @@ risk:
 | `risk.approve_above` | none | the score above which a change needs an approval of its own digest; the preview note shows the score and its reasons |
 | `risk.questions[]` | none | questions the review agent answers from 0 to 1, each with `id`, `text`, `weight` and its own `approve_above` |
 | `replan_dependents` | none | for every stage, and for the waves on merge without `promotion` |
-| `release.cut` | `true` | the merge cuts a release once the first stage updated |
+| `release.cut` | `true` | the merge cuts a release: once the first stage updated, or with `apply.when: release` once the merge commit's checks passed |
 | `release.label` | `auto` | the release's label, or `auto` for the next version |
+| `release.first` | `0.1.0` | the version of the first release under `auto` |
+| `promote.approval` | none | with `apply.when: release`, the plans one approval covers: `per-wave`, `pull-request` or `promotion` |
 | `recheck.schedule` | none | a five-field cron line on which a promotion a soak holds is tried again |
 | `control.release` | `false` | the `plywood-applied` dispatch carries the release digest, so the control repo reads that release's artifacts |
 | `agent.verify-failed` | off | `true`, or a map with `window` and `relay_key_secret`: an agent opens a pull request when a stage's verify or soak check fails, within `agent.max_runs` |

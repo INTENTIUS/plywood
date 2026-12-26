@@ -9,7 +9,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 |---|---|---|
 | `check` | every push | the check report |
 | `preview` | every pull request push and `/plywood preview` | the note, the status, the change set |
-| `up` | merge, or `/plywood up` | the update, its ledger row and the snapshot |
+| `up` | merge, `/plywood up`, or `plywood promote` | the update, its ledger row and the snapshot |
 | `drift` | the schedule | one issue per drifted stack |
 
 Your own commands run around `preview` and `up` too: hooks under `ci.hooks` in `chant.workspace.json`, before and after the preview and before and after the update, read at the base commit. A failing hook stops the stage, or with `onFailure: "approve"` holds the wave for an approval. [Run your commands around a preview and an update](/plywood/guides/run-hooks/) lists the moments.

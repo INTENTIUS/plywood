@@ -27,7 +27,8 @@ drift: { schedule: "0 6 * * *" }
 | `approval` | `ledger`, or `pr-review` when `approval_rules` are set | `ledger`, `sealed` or `pr-review` |
 | `preview` | `true` | `plywood init` sets `approvals.preview` in the waves spec, so a merged wave applies only the plans its pull request previewed, or exits 4. `false` leaves it out. It was off by default in 0.3.1 and 0.3.2 |
 | `approval_rules` | none | per stack glob, `roles` from `.chant/trust.json` and a `count` of distinct approvers (default 1); read at base |
-| `apply.when` | `merge` | `merge`, or `pull-request` for `/plywood up` before merge |
+| `apply.when` | `merge` | `merge`, `pull-request` for `/plywood up` before merge, or `release` to [update every environment of `promotion` from a release](/plywood/guides/deliver-by-release/) |
+| `promote.approval` | none | with `when: release`, the plans one approval covers: `per-wave`, `pull-request` or `promotion`; a plan that moved since its approval exits 4. When absent, each wave waits at its own gate with exit 3 |
 | `apply.requires` | all four | with `when: pull-request`, the conditions an open pull request meets before `/plywood up` updates it: `approved`, `mergeable`, `undiverged`, `checks` |
 | `locks.when` | `preview` | `preview`, from the first preview, or `up`, from an update before merge or a `/plywood lock` comment. On GitLab an update takes the locks while it runs, and `preview` is refused |
 | `locks.grain` | `resource` on plunge, `stack` on stock Pulumi | `resource` or `stack` |

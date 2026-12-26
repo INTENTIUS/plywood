@@ -3,7 +3,7 @@ title: 'Promote a release through environments'
 description: 'Name the order of the environments, then carry a release into each one behind its gate.'
 ---
 
-With `promotion` in `plywood.yml`, the merge updates the first environment's stacks. `plywood promote` then carries a release on to the next environment in the list.
+With `promotion` in `plywood.yml`, the merge updates the first environment's stacks. `plywood promote` then carries a release on to the next environment in the list. Set [`apply.when: release`](/plywood/guides/deliver-by-release/) and the first environment takes its updates the same way.
 
 ## Name the order
 

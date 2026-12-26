@@ -225,7 +225,7 @@ describe("each stage's waves", () => {
 });
 
 describe(".chant/pipeline.ts", () => {
-  const doc = parseConfig(STAGED).doc;
+  const doc = parseConfig(`${STAGED}apply: { when: merge }\n`).doc;
   const spec = { name: "pulumi-up", op: "pulumi-up", step: { kind: "pulumi-up" }, approvals: { preview: true, quorum: [{ count: 1 }] }, waves: [] };
   const waves = { dev: [wave("canary", ["shop/dev"], { canary: true })], staging: [wave("canary", ["shop/staging"], { canary: true })], prod: [wave("canary", ["shop/prod"], { canary: true })] };
 
@@ -242,6 +242,11 @@ describe(".chant/pipeline.ts", () => {
     expect(input.defaults).toMatchObject({ op: "pulumi-up", approvals: { preview: true } });
     expect(input).toMatchObject({ replanDependents: ["shop/dev"], risk: { approve_above: 0.6 } });
     expect(input.defaults).not.toHaveProperty("approvals.quorum");
+    expect(input).not.toHaveProperty("promote");
+    // By default every environment takes a release, whose promote plans again.
+    const byRelease = pipelineInput({ doc: parseConfig(STAGED).doc, waves, spec });
+    expect(byRelease.promote).toEqual({ through: "waves", first: true });
+    expect(byRelease.defaults).not.toHaveProperty("approvals");
   });
 
   it("hands chant each stage's risk and replan_dependents, and chant puts them on the declaration (chant#5425)", async () => {
@@ -271,7 +276,7 @@ describe(".chant/pipeline.ts", () => {
     expect(checkPipelineFile(dir, text, { command: "plywood ci" }).status).toBe("missing");
     writeFileSync(join(dir, ".chant/pipeline.ts"), text);
     expect(checkPipelineFile(dir, text, { command: "plywood ci" }).status).toBe("current");
-    const changed = await pipelineFile({ doc: parseConfig(STAGED.replace("queue: replace", "queue: replace\n    pause_after_rollback: false")).doc, waves, spec });
+    const changed = await pipelineFile({ doc: parseConfig(`${STAGED.replace("queue: replace", "queue: replace\n    pause_after_rollback: false")}apply: { when: merge }\n`).doc, waves, spec });
     expect(checkPipelineFile(dir, changed.text, { command: "plywood ci" }).status).toBe("stale");
   });
 
@@ -423,7 +428,7 @@ describe("the merge's waves under approval rules", () => {
   }, 120_000);
 });
 
-describe("the stale marking under promotion (chant#5709)", () => {
+describe("the stale marking under promotion with updates on merge (chant#5709)", () => {
   for (const [forge, pr, first] of [
     ["github", ".github/workflows/plywood.yml", ".github/workflows/plywood-dev.yml"],
     ["forgejo", ".forgejo/workflows/plywood.yml", ".forgejo/workflows/plywood-dev.yml"],
@@ -435,7 +440,7 @@ describe("the stale marking under promotion (chant#5709)", () => {
       mkdirSync(join(dir, ".git"));
       writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: yaml\n");
       for (const s of ["dev", "prod"]) writeFileSync(join(dir, `Pulumi.${s}.yaml`), "config: {}\n");
-      writeFileSync(join(dir, "plywood.yml"), `stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\nforge: ${forge}\npromotion: [dev, prod]\n`);
+      writeFileSync(join(dir, "plywood.yml"), `stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\nforge: ${forge}\npromotion: [dev, prod]\napply: { when: merge }\n`);
       const was = process.cwd();
       process.chdir(dir);
       try {
@@ -456,7 +461,7 @@ describe("the stale marking under promotion (chant#5709)", () => {
   }
 });
 
-describe("plywood init under promotion, on a repository it set up before", () => {
+describe("plywood init under promotion with updates on merge, on a repository it set up before", () => {
   it("writes the first stage's spec the plans job reads, and removes the waves workflow the stage replaces", async () => {
     setChantProductForTests("reset");
     const dir = mkdtempSync(join(tmpdir(), "plywood-stage-spec-"));
@@ -473,7 +478,7 @@ describe("plywood init under promotion, on a repository it set up before", () =>
       const workflows = join(dir, ".forgejo", "workflows");
       expect(readdirSync(workflows)).toEqual(expect.arrayContaining(["pulumi-up.yml", "pulumi-up-plans.yml"]));
 
-      writeFileSync(join(dir, "plywood.yml"), `${yml}promotion: [dev, staging, prod]\n`);
+      writeFileSync(join(dir, "plywood.yml"), `${yml}promotion: [dev, staging, prod]\napply: { when: merge }\n`);
       const after = await init();
       expect(after.ok, after.notes.join("\n")).toBe(true);
       const files = readdirSync(workflows);

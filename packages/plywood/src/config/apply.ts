@@ -1,9 +1,10 @@
 /**
- * `apply`: when a change updates its stacks. `when: merge` (the default)
- * updates after the merge; `when: pull-request` updates an open pull request
- * on `/plywood up`, and `requires` lists what it needs first (all four by
- * default); `when: release` updates from a release, which `plywood promote`
- * carries into each environment of `promotion`, the first one included.
+ * `apply`: when a change updates its stacks. `when: release` (the default
+ * with `promotion`) updates from a release, which `plywood promote` carries
+ * into each environment of `promotion`, the first one included; `when: merge`
+ * (the default without `promotion`) updates after the merge; `when:
+ * pull-request` updates an open pull request on `/plywood up`, and `requires`
+ * lists what it needs first (all four by default).
  * Values follow terragucci's `apply` key.
  *
  *   apply.when merge         ci.workflow trunk-curated+apply-on-merge
@@ -23,8 +24,10 @@ import type { ChantCiWorkflow } from "../chant-config";
 
 export const APPLY_WHEN = ["merge", "pull-request", "release"] as const;
 export type ApplyWhen = (typeof APPLY_WHEN)[number];
-/** When a change updates its stacks where plywood.yml does not say. The one place this default is written. */
-export const DEFAULT_APPLY_WHEN: ApplyWhen = "merge";
+/** When a change updates its stacks where plywood.yml sets `promotion` and does not say. The one place this default is written. */
+export const DEFAULT_APPLY_WHEN: ApplyWhen = "release";
+/** The same with no `promotion`: a release moves through the environments it lists, so there is none to deliver by. */
+export const APPLY_WHEN_WITHOUT_PROMOTION: ApplyWhen = "merge";
 
 /** What an open pull request needs before `/plywood up`: an approval of its head, a forge that says it can merge, a head containing the default branch, and every check passed. */
 export const APPLY_REQUIRES = ["approved", "mergeable", "undiverged", "checks"] as const;
@@ -47,15 +50,10 @@ export const WORKFLOW_OF: Readonly<Record<ApplyWhen, ChantCiWorkflow>> = {
   release: "trunk-curated",
 };
 
-/**
- * When `doc` updates its stacks: `apply.when`, else `fallback`. A release
- * moves through `promotion`, so a repository that sets neither updates on
- * merge whatever the default is.
- */
-export function applyWhenOf(doc: RawConfig, fallback: ApplyWhen = DEFAULT_APPLY_WHEN): ApplyWhen {
+/** When `doc` updates its stacks: `apply.when`, else the default for a repository with `promotion` or without. */
+export function applyWhenOf(doc: RawConfig): ApplyWhen {
   const a = isObject(doc.apply) ? doc.apply : {};
-  const set = APPLY_WHEN.find((w) => w === a.when);
-  return set ?? (fallback === "release" && doc.promotion === undefined ? "merge" : fallback);
+  return APPLY_WHEN.find((w) => w === a.when) ?? (doc.promotion === undefined ? APPLY_WHEN_WITHOUT_PROMOTION : DEFAULT_APPLY_WHEN);
 }
 
 /** The checks apply.requires lists, in plywood.yml's order; all four when it lists none. */
@@ -72,7 +70,7 @@ export const apply: ConfigGroup = {
       type: "object",
       additionalProperties: false,
       properties: {
-        when: { type: "string", enum: [...APPLY_WHEN], default: DEFAULT_APPLY_WHEN, description: "merge, pull-request for /plywood up before merge, or release for plywood promote into every environment of promotion." },
+        when: { type: "string", enum: [...APPLY_WHEN], default: DEFAULT_APPLY_WHEN, description: "release for plywood promote into every environment of promotion, merge for updates after the merge, or pull-request for /plywood up before it. merge when plywood.yml has no promotion." },
         requires: {
           type: "array",
           items: { type: "string", enum: [...APPLY_REQUIRES] },

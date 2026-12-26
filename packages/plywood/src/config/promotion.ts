@@ -145,7 +145,7 @@ export const promotion: ConfigGroup = {
       uniqueItems: true,
       items: { type: "string", pattern: ENVIRONMENT_NAME.source },
       description:
-        "The order a release moves through the environments, first to last. The merge updates the first environment's stacks, and plywood promote carries a release to each next one behind its gate; with apply.when: release, plywood promote carries it into the first one too. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent.",
+        "The order a release moves through the environments, first to last. A merge cuts a release, and plywood promote carries it into each one behind its gate; with apply.when: merge, the merge updates the first one's stacks. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent.",
     },
   },
   check(doc) {

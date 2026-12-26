@@ -2,12 +2,14 @@
  * `plywood config check`: reads the nearest plywood.yml (or `--file`),
  * prints each problem, and for a clean config the settings in force: the
  * engine plywood.yml names, when an update runs, the gate, the approval mode,
- * and when locks are taken at which grain. `--json` prints the chant
+ * and when locks are taken at which grain, and whether the next `plywood ci`
+ * changes how the repository delivers (src/delivery.ts). `--json` prints the chant
  * settings plywood would hand chant as well.
  */
 import { dirname } from "node:path";
 import { toChantSettings } from "./chant-config";
 import { applyWhenOf } from "./config/apply";
+import { deliveryChange } from "./delivery";
 import { approvalOf, gateOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
@@ -61,18 +63,27 @@ export function configCheck(cwd: string, file?: string): ConfigCheckResult {
     locksWhen: taken.when,
     lockGrain: lockGrainFor(doc, engine?.engine),
   };
+  // plywood#192: the workflows `plywood ci` writes next would deliver otherwise than the committed ones.
+  const change = deliveryChange(dirname(path), doc);
   lines.push(
     `${path}: ok`,
     `  engine       ${engine ? `${engine.engine} (${engine.because})` : "not set here; chant reads PULUMI_BACKEND_URL, then Pulumi.yaml"}`,
-    `  apply.when   ${settings.applyWhen}`,
+    `  apply.when   ${settings.applyWhen}${whyWhen(doc)}`,
     `  gate         ${settings.gate}`,
     `  approval     ${settings.approval}`,
     `  locks.when   ${taken.why ? `${taken.when}: ${taken.why}` : `${taken.when} (ci.locks ${CI_LOCKS_OF[taken.when]})`}`,
     `  locks.grain  ${locks.grain ? `${locks.grain} (ci.lockGrain ${LOCK_GRAIN_OF[locks.grain]})` : LOCK_GRAIN_WORDS.perEngine(engine?.engine)}`,
     `  policy       ${policyLine(doc)}`,
     ...(later.length ? [`  read as written, not yet passed to chant: ${later.join(", ")}`] : []),
+    ...(change ? [`the next '${PRODUCT} ci' changes how this repository delivers`, ...change.lines] : []),
   );
-  return { ok: true, lines, envelope: { file: path, problems, settings, chant: toChantSettings(config) } };
+  return { ok: true, lines, envelope: { file: path, problems, settings, ...(change ? { delivery: change } : {}), chant: toChantSettings(config) } };
+}
+
+/** Why `apply.when` has its value where plywood.yml leaves it out. */
+function whyWhen(doc: RawConfig): string {
+  if (isObject(doc.apply) && doc.apply.when !== undefined) return "";
+  return doc.promotion === undefined ? " (the default without promotion)" : " (the default with promotion)";
 }
 
 /** The forge plywood.yml names, else the one the repository's origin or CI files name. */

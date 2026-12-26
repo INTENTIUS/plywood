@@ -145,7 +145,7 @@ function repo(yml: string): string {
 }
 
 describe("plywood promote", () => {
-  const YML = `${STACKS}promotion: [dev, staging, prod]\n`;
+  const YML = `${STACKS}promotion: [dev, staging, prod]\napply: { when: merge }\n`;
 
   it("runs chant's components promote with the flags it passes on", async () => {
     const chant = fakeChant(T.waiting);
@@ -252,7 +252,7 @@ describe.runIf(hasPulumi)("a release carried dev, staging, prod on the installed
         expect(made.status, made.stderr).toBe(0);
       }
       // Every environment's gate asks, so each deploy waits at the release gate until someone other than its author approves.
-      writeFileSync(join(dir, "plywood.yml"), "stacks:\n  shop/dev: { dir: . }\n  shop/staging: { dir: . }\n  shop/prod: { dir: . }\npromotion: [dev, staging, prod]\nforge: { kind: forgejo }\n");
+      writeFileSync(join(dir, "plywood.yml"), "stacks:\n  shop/dev: { dir: . }\n  shop/staging: { dir: . }\n  shop/prod: { dir: . }\npromotion: [dev, staging, prod]\napply: { when: merge }\nforge: { kind: forgejo }\n");
       process.chdir(dir);
       const init = await runInit({ bucketCheck: false, dryRun: false, yes: true }, T, { cwd: dir, env: {}, out: () => {}, err: () => {} });
       expect(init.ok, init.notes.join("\n")).toBe(true);

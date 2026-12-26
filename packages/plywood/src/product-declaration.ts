@@ -78,6 +78,8 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...gap(197, "command.config check --config", "command.config identities --config", "command.forge check --default-branch", "command.approve ephemeral"),
 
   ...configSupport("plywood"),
+  // plywood delivers by release under `promotion`, and the contract records `merge` as every product's default.
+  ...gap(192, "config.apply.when"),
   ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
   ...gap(197, "config.image base"),
   // Hooks per environment, and an approver who is or is not counted by the change's authorship.
@@ -137,13 +139,15 @@ function plywoodConfig(scenario: ProductScenario): Record<string, unknown> {
   const { locks, ephemeral, apply, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
   const word: Readonly<Record<string, string>> = WORDS.stages;
   const fromRelease = scenario.applyMode === "release";
+  // Named in every scenario, since `promotion` alone delivers by release.
+  const when = fromRelease ? "release" : "merge";
   const covers = fromRelease ? scenario.rulings[APPROVAL_COVERAGE] : undefined;
   return {
     forge: scenario.forge,
     stacks: { "shop/dev": {}, "shop/prod": {} },
     identity: { [word.plan!]: { aws: PLAN_ROLE }, [word.apply!]: { aws: APPLY_ROLE } },
     ...rest,
-    ...(apply || fromRelease ? { apply: { ...apply, ...(fromRelease ? { when: "release" } : {}) } } : {}),
+    apply: { when, ...apply },
     ...(covers !== undefined ? { promote: { approval: covers } } : {}),
     ...(locks ? { locks: { ...locks, ...(typeof locks.when === "string" ? { when: word[locks.when] ?? locks.when } : {}) } } : {}),
     ...(ephemeral ? { ephemeral: { template: "shop/dev", ...ephemeral } } : {}),

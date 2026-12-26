@@ -134,8 +134,8 @@
             "pull-request",
             "release"
           ],
-          "default": "merge",
-          "description": "merge, pull-request for /plywood up before merge, or release for plywood promote into every environment of promotion."
+          "default": "release",
+          "description": "release for plywood promote into every environment of promotion, merge for updates after the merge, or pull-request for /plywood up before it. merge when plywood.yml has no promotion."
         },
         "requires": {
           "type": "array",
@@ -2051,7 +2051,7 @@
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
       },
-      "description": "The order a release moves through the environments, first to last. The merge updates the first environment's stacks, and plywood promote carries a release to each next one behind its gate; with apply.when: release, plywood promote carries it into the first one too. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
+      "description": "The order a release moves through the environments, first to last. A merge cuts a release, and plywood promote carries it into each one behind its gate; with apply.when: merge, the merge updates the first one's stacks. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
     },
     "risk": {
       "type": "object",

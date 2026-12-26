@@ -31,6 +31,7 @@ import { chantProduct, type ChantProduct, type ForgeKind, type ProductPipelineJo
 import { toChantSettings, type ChantWaveSummary } from "./chant-config";
 import { approvalOf } from "./config/approval";
 import { configCheck } from "./config-check";
+import { deliveryChange } from "./delivery";
 import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
@@ -383,6 +384,9 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         stacks: await repositoryStacks(io.cwd, config.doc, settings),
       }, table, io);
     };
+    // plywood#192: the files written here may deliver otherwise than the committed ones, which is read before any is written.
+    const change = deliveryChange(io.cwd, config.doc);
+    for (const line of change?.lines ?? []) io.err(`${PRODUCT} ci: ${line}`);
     if (checkOnly) {
       if (!promoted) {
         io.err(`${PRODUCT} ci --check: plywood.yml sets no promotion, so there is no .chant/pipeline.ts to check`);
@@ -401,6 +405,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       comments: jobs.comments,
       ...(jobs.waves && !jobs.record ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
       ...(controlled.repo !== undefined ? { control: controlled.repo } : {}),
+      ...(change ? { delivery: { from: change.from, to: change.to } } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };
     if (json && dryRun) io.out(jsonLine("ci", table.done, { dryRun, ...summary }));

@@ -1,5 +1,5 @@
 /**
- * `apply.when: release` (plywood#192): the keys in plywood.yml, the pipeline
+ * `apply.when: release`, the default with `promotion` (plywood#192): the keys in plywood.yml, the pipeline
  * chant folds, and the workflows `plywood init` and `plywood ci` write on
  * each forge. test/release-delivery.test.ts runs the result with pulumi.
  */
@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { foldPipelineSource, type PipelineSpec } from "@intentius/chant/pipeline";
 import { parseYAML } from "@intentius/chant/yaml";
 import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
+import { configCheck } from "../src/config-check";
 import { applyWhenOf } from "../src/config/apply";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
@@ -19,6 +20,7 @@ import { ci, type StageIo } from "../src/stages";
 import { up } from "../src/up";
 import { CHANT_DEFAULTS } from "./chant-defaults";
 
+/** `promotion` with no `apply.when`, which delivers by release. */
 const YML = `stacks:
   shop/dev: { dir: . }
   shop/prod: { dir: ., gate: always }
@@ -41,7 +43,7 @@ describe("the keys", () => {
 
   it("refuse a release with no promotion, an approval binding outside a release, and a value neither takes", () => {
     expect(errors("stacks:\n  shop/dev: {}\napply: { when: release }\n").join("\n")).toContain("plywood.yml has no promotion");
-    expect(errors(`${YML}promote: { approval: promotion }\n`).join("\n")).toContain("set apply.when: release");
+    expect(errors(`${MERGE}promote: { approval: promotion }\n`).join("\n")).toContain("set apply.when: release");
     expect(errors(`${RELEASE}promote: { approval: each }\n`).join("\n")).toContain("per-wave, pull-request, promotion");
     expect(errors(`${RELEASE}promote: { first: true }\n`).join("\n")).toContain("promote");
     expect(errors(`${RELEASE}release: { first: soon }\n`).join("\n")).toContain("is a version such as 0.1.0");
@@ -49,11 +51,13 @@ describe("the keys", () => {
     expect(errors(`${RELEASE.replace("when: release", "when: release, requires: [approval]")}`).join("\n")).toContain("apply.requires");
   });
 
-  it("updates on merge where plywood.yml does not say, and a default of release would reach a repository with promotion alone", () => {
-    expect(applyWhenOf(parseConfig(YML).doc)).toBe("merge");
-    expect(applyWhenOf(parseConfig(YML).doc, "release")).toBe("release");
-    expect(applyWhenOf(parseConfig("stacks:\n  shop/dev: {}\n").doc, "release")).toBe("merge");
-    expect(applyWhenOf(parseConfig(`${YML}apply: { when: merge }\n`).doc, "release")).toBe("merge");
+  it("update from a release where plywood.yml sets promotion and does not say, and on merge where it has none", () => {
+    expect(applyWhenOf(parseConfig(YML).doc)).toBe("release");
+    expect(applyWhenOf(parseConfig("stacks:\n  shop/dev: {}\n").doc)).toBe("merge");
+    expect(applyWhenOf(parseConfig(MERGE).doc)).toBe("merge");
+    expect(applyWhenOf(parseConfig(`${YML}apply: { merge: manual }\n`).doc)).toBe("release");
+    // The approval binding goes with the default as with the key.
+    expect(findings(`${YML}promote: { approval: promotion }\n`)).toEqual([]);
   });
 });
 
@@ -109,8 +113,8 @@ async function repo(forge: Forge, yml: string, stacks: readonly string[] = ["dev
 
 for (const forge of ["github", "forgejo", "gitlab"] as const) {
   describe(`release delivery on ${forge}`, () => {
-    it("writes a promote job for every environment and a job that cuts on merge, and the merge updates nothing", async () => {
-      const r = await repo(forge, RELEASE);
+    it.each([["by default", YML], ["with the key", RELEASE]])("writes a promote job for every environment and a job that cuts on merge, and the merge updates nothing, %s", async (_how, yml) => {
+      const r = await repo(forge, yml);
       const promote = r.read("promote");
       for (const env of ["dev", "prod"]) {
         expect(promote).toContain(`promote-${env}:`);
@@ -165,7 +169,7 @@ for (const forge of ["github", "forgejo", "gitlab"] as const) {
     }, 60_000);
 
     it("changes from merge to release and back, each time removing the files the other mode wrote", async () => {
-      const r = await repo(forge, YML);
+      const r = await repo(forge, MERGE);
       const stageSpec = join(r.dir, ".chant", "op-waves", "plywood-dev.spec.json");
       expect([r.has("dev"), r.has("release"), existsSync(stageSpec)]).toEqual([true, false, true]);
       expect(r.spec().promote).toBeUndefined();
@@ -177,7 +181,7 @@ for (const forge of ["github", "forgejo", "gitlab"] as const) {
       expect(r.ignore()).toEqual(expect.arrayContaining([".chant/op-waves/*/", ".chant/op-waves/plywood-*.spec.json"]));
       expect(r.said.join("\n")).toContain("a merge cuts a release and updates nothing");
 
-      await r.init(YML);
+      await r.init(MERGE);
       expect([r.has("dev"), r.has("release"), existsSync(stageSpec)]).toEqual([true, false, true]);
       expect(r.ignore()).toContain(".chant/op-waves/*/");
       expect(r.ignore()).not.toContain(".chant/op-waves/plywood-*.spec.json");
@@ -199,6 +203,66 @@ it.each(["github", "forgejo", "gitlab"] as const)("tells the control repo after 
   expect(await r.ci()).toBe(EXIT.done);
   expect(r.said.join("\n")).toContain("after the first environment's promote, tells");
   expect(r.read("promote")).toContain("control-dispatch:");
+}, 60_000);
+
+describe.each(["github", "forgejo", "gitlab"] as const)("a repository on %s whose workflows update on merge and whose plywood.yml leaves apply.when out", (forge) => {
+  const change = [
+    "delivery changes from merge to release: the committed workflows update dev on merge, and plywood.yml now updates each environment from a release",
+    "a merge then cuts a release and updates nothing, and 'plywood promote --to dev --release <version>' updates dev",
+    "apply.when is not set, and with promotion it is release; to keep updates on merge, set apply: { when: merge } in plywood.yml",
+    "let the running waves finish before you merge the new workflows",
+  ];
+  /** The workflows a merge updates with, then plywood.yml without the key that wrote them. */
+  const before = async () => {
+    const r = await repo(forge, MERGE);
+    writeFileSync(join(r.dir, "plywood.yml"), `forge: ${forge}\n${YML}`);
+    r.said.length = 0;
+    return r;
+  };
+
+  it("is told by config check, by ci --check, which finds the file stale, and by the ci that writes release delivery", async () => {
+    const r = await before();
+    const config = configCheck(r.dir);
+    expect(config.ok).toBe(true);
+    for (const line of ["apply.when   release (the default with promotion)", "the next 'plywood ci' changes how this repository delivers", ...change]) expect(config.lines.join("\n")).toContain(line);
+    expect(config.envelope.delivery).toMatchObject({ from: "merge", to: "release" });
+
+    expect(await r.ci("--check")).toBe(EXIT.failed);
+    for (const line of change) expect(r.said.join("\n")).toContain(line);
+    expect([r.has("dev"), r.has("release")]).toEqual([true, false]);
+
+    r.said.length = 0;
+    expect(await r.ci()).toBe(EXIT.done);
+    for (const line of change) expect(r.said.join("\n")).toContain(line);
+    expect([r.has("dev"), r.has("release")]).toEqual([false, true]);
+
+    // Once written, nothing is left to say.
+    r.said.length = 0;
+    expect(await r.ci("--check")).toBe(EXIT.done);
+    expect(await r.ci()).toBe(EXIT.done);
+    expect(`${r.said.join("\n")}\n${configCheck(r.dir).lines.join("\n")}`).not.toContain("delivery changes");
+  }, 60_000);
+
+  it("keeps its workflows byte for byte with apply: { when: merge }", async () => {
+    const r = await before();
+    const files = () => readdirSync(join(r.dir, FILES[forge].dir), { withFileTypes: true }).filter((f) => f.isFile()).map((f) => [f.name, readFileSync(join(r.dir, FILES[forge].dir, f.name), "utf8")]).filter(([f]) => f !== "plywood.yml");
+    const was = files();
+    writeFileSync(join(r.dir, "plywood.yml"), `forge: ${forge}\n${MERGE}`);
+    expect(await r.ci()).toBe(EXIT.done);
+    expect(files()).toEqual(was);
+    expect(r.said.join("\n")).not.toContain("delivery changes");
+  }, 60_000);
+});
+
+it("says a change back to merge, and one from waves that update every stack", async () => {
+  const r = await repo("github", YML);
+  writeFileSync(join(r.dir, "plywood.yml"), `forge: github\n${MERGE}`);
+  expect(configCheck(r.dir).lines.join("\n")).toContain("delivery changes from release to merge");
+  const plain = await repo("github", "stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\n");
+  expect(configCheck(plain.dir).lines.join("\n")).toContain("apply.when   merge (the default without promotion)");
+  expect(configCheck(plain.dir).envelope).not.toHaveProperty("delivery");
+  writeFileSync(join(plain.dir, "plywood.yml"), `forge: github\n${YML}`);
+  expect(configCheck(plain.dir).lines.join("\n")).toContain("the committed workflows update the stacks on merge");
 }, 60_000);
 
 describe.each(["github", "forgejo", "gitlab"] as const)("plywood init with a control repo on %s", (forge) => {
@@ -240,7 +304,7 @@ describe("the scopes a release cut reads the commit's checks with on GitHub", ()
 
 it("keeps the first stage's workflow when an environment is named release", async () => {
   const stacks = "stacks:\n  shop/release: { dir: . }\n  shop/prod: { dir: . }\npromotion: [release, prod]\n";
-  const r = await repo("github", stacks, ["release", "prod"]);
+  const r = await repo("github", `${stacks}apply: { when: merge }\n`, ["release", "prod"]);
   expect(r.read("release")).toContain("run wave");
   await r.init(`${stacks}apply: { when: release }\n`);
   expect(r.read("release")).toContain("release cut");

@@ -5,6 +5,7 @@
  * wave job reads at the merge's first parent. Every hook command here is a
  * fake exec, and every git repository a temp one.
  */
+import type { OpWavesSpec } from "@intentius/chant/op";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -106,7 +107,7 @@ describe("the waves spec's hooks from ci.hooks", () => {
 
   it("keeps the spec's hooks.apply.runBy, drops hooks no longer declared, and leaves a spec alone without a declaration", () => {
     const root = mkdtempSync(join(tmpdir(), "plywood-hooks-"));
-    const old = { ...SPEC, hooks: { before: { plan: [hook("gone")] }, apply: { runBy: "apply" } } };
+    const old: OpWavesSpec = { ...SPEC, hooks: { before: { plan: [hook("gone")] }, apply: { runBy: "apply" } } };
     expect(withDeclarationHooks(old, { text: declaration({ check: [] }), file: "chant.workspace.json" }, root)).toEqual({ ...SPEC, hooks: { apply: { runBy: "apply" } } });
     expect(withDeclarationHooks({ ...SPEC, hooks: { before: { plan: [hook("gone")] } } }, { text: declaration({}), file: "chant.workspace.json" }, root)).toEqual(SPEC);
     expect(withDeclarationHooks(old, undefined, root)).toBe(old);

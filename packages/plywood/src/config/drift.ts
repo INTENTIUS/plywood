@@ -40,6 +40,7 @@
  * Pulumi, `plunge drift --resource <urn> --stream` on plunge, over the
  * export the last update stored under refs/chant/snapshots (chant#4546).
  */
+import type { CiResponses } from "@intentius/chant/ci-product";
 import { globMatches } from "./images";
 import { stacksOf } from "./stacks";
 import { error, isObject, oneOf, onlyKeys, stringList, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
@@ -67,7 +68,7 @@ function respondValue(r: Record<string, unknown>, k: EventKey): unknown {
 export const DECIDE_KEYS = ["backend", "model"] as const;
 
 /** The responses plywood.yml sets, by chant's event name; an event left out takes chant's default. */
-export function eventResponsesOf(doc: RawConfig): Record<string, string> {
+export function eventResponsesOf(doc: RawConfig): CiResponses {
   const r = isObject(doc.respond) ? doc.respond : {};
   const out: Record<string, string> = {};
   for (const k of EVENT_KEYS) {

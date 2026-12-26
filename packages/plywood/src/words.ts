@@ -4,6 +4,7 @@
  * holds words only; chant runs every stage in process with them.
  */
 import type { DriftIssueWords } from "@intentius/chant/drift-issue";
+import type { CiProductCommand, CiProductWordsInput } from "@intentius/chant/product/api";
 
 export const PRODUCT = "plywood";
 
@@ -35,7 +36,7 @@ export const VERBS: readonly VerbWords[] = [
 export const BIN = "npx --no-install plywood";
 
 /** chant's comment commands, by the word typed after `/plywood` (chant `CiProductCommand`). */
-export type ChantCommand = "plan" | "apply" | "lock" | "unlock" | "agent" | "action" | "reject";
+export type ChantCommand = CiProductCommand;
 
 /**
  * plywood's words in the shape chant's `assertProductWords` takes
@@ -43,33 +44,12 @@ export type ChantCommand = "plan" | "apply" | "lock" | "unlock" | "agent" | "act
  * sentences: the status `plywood/preview/<stack>`, the note heading, the
  * "may register at up" rows (chant#4548), and the approve and override lines.
  */
-export interface ProductWordsInput {
-  product: string;
-  stages: { plan: string; apply: string };
-  verbs: { plan: [string, string]; apply: [string, string] };
-  noun: [string, string];
-  commands: Record<string, ChantCommand>;
-  approve: string;
-  override: string;
-  /** The line that rejects the release a stage's gate waits on (chant#5354 `reject`). */
-  reject?: string;
-  op: string;
-  prGate: string;
-  gateName: string;
-  approval: "pull-request" | "per-wave";
-  bin: string;
-  /**
-   * What chant's notify sends under these words (chant#4610): the event's
-   * `source`, the wave label in its summary and the signed webhook's header
-   * prefix.
-   */
-  notify?: { source: string; wave: string; headers: string };
-}
+export type ProductWordsInput = CiProductWordsInput;
 
 /** plywood's notify words: receivers route on `plywood` and verify `x-plywood-*` headers. */
 export const NOTIFY_WORDS = Object.freeze({ source: PRODUCT, wave: "wave {k} ({name}) of {spec}", headers: `x-${PRODUCT}` });
 
-export const PRODUCT_WORDS: Readonly<ProductWordsInput> = Object.freeze({
+export const PRODUCT_WORDS = Object.freeze({
   product: PRODUCT,
   stages: { plan: "preview", apply: "up" },
   verbs: { plan: ["preview", "previewed"], apply: ["update", "updated"] },
@@ -107,7 +87,7 @@ export const ACTION_COMMAND: Readonly<Record<string, ChantCommand>> = Object.fre
 export const REJECT_COMMAND: Readonly<Record<string, ChantCommand>> = Object.freeze({ reject: "reject" });
 
 /** plywood's words with the reject command, for the jobs that answer comments. */
-export const COMMENT_WORDS: Readonly<ProductWordsInput> = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...REJECT_COMMAND } });
+export const COMMENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...REJECT_COMMAND } });
 
 /**
  * The words for a pipeline that has jobs for `jobs` only. chant refuses a

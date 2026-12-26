@@ -20,6 +20,7 @@ import { EXIT } from "../src/exit-codes";
 import { setChantStackOpsForTests } from "../src/stack-ops";
 import { ACTIONS_NOT_ON_GITLAB, ci, workflowPlan, type StageIo } from "../src/stages";
 import { PRODUCT_WORDS, wordsForJobs } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 const T = EXIT;
 const ROTATE = "urn:pulumi:prod-us::shop::command:local:Command::rotate";
@@ -77,7 +78,7 @@ function fakeLexicon(preview: Array<{ op: string; urn: string }> = [{ op: "repla
 function fakeChant() {
   const pipelines: ProductPipelineOptions[] = [];
   const calls: string[][] = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: (_forge, _env, options) => {
       pipelines.push(options);
@@ -109,7 +110,7 @@ function fakeChant() {
       }
       return env.CHANT_ACTION_MEMBER && env.CHANT_ACTION ? { kind: "action", member: env.CHANT_ACTION_MEMBER, address: env.CHANT_ACTION, from: "dispatch" } : { kind: "refused", reason: "a dispatched action names a stack and an action" };
     },
-  };
+  });
   return { api, pipelines, calls };
 }
 

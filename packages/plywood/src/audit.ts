@@ -27,7 +27,7 @@
  * workspace member `plywood init` names after the project, since the ledger
  * keeps rows per member.
  */
-import { chantReportStore, readAuditText, type AuditLineView } from "./audit-record";
+import { chantReportStore, readAuditText, type AuditLine } from "./audit-record";
 import { toChantSettings } from "./chant-config";
 import { checkConfig, ConfigError, findConfig, loadConfig } from "./config/index";
 import { chantEstate } from "./estate";
@@ -124,7 +124,7 @@ export async function auditRecord(args: string[], json: boolean, table: ExitTabl
   const read = await readAuditText(text);
   const from = since.value ? Date.parse(since.value) : undefined;
   if (since.value && Number.isNaN(from)) return usage(`--since takes a time, such as 2026-11-01T00:00:00Z`, table, io);
-  const lines: AuditLineView[] = read.lines.filter((l) => from === undefined || Date.parse(l.at) >= from);
+  const lines: AuditLine[] = read.lines.filter((l) => from === undefined || Date.parse(l.at) >= from);
   if (json) {
     for (const l of lines) io.out(JSON.stringify(l));
     return table.done;

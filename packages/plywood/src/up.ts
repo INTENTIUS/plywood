@@ -31,6 +31,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { OpWavesSpec } from "@intentius/chant/op";
 import { applyMergeOf, applyWhenOf } from "./config/apply";
 import type { RawConfig } from "./config/types";
 import { checkConfig, findConfig, loadConfig } from "./config/index";
@@ -166,12 +167,12 @@ export async function approve(args: string[], json: boolean, table: ExitTable, i
 }
 
 /** The waves spec at `cwd` as JSON, or undefined when it is missing or does not parse. */
-function wavesSpecAt(cwd: string, file = WAVES_SPEC_FILE): Record<string, unknown> | undefined {
+function wavesSpecAt(cwd: string, file = WAVES_SPEC_FILE): OpWavesSpec | undefined {
   const path = join(cwd, file);
   if (!existsSync(path)) return undefined;
   try {
     const spec: unknown = unwrapWavesSpec(JSON.parse(readFileSync(path, "utf8")));
-    return spec && typeof spec === "object" && !Array.isArray(spec) ? (spec as Record<string, unknown>) : undefined;
+    return spec && typeof spec === "object" && !Array.isArray(spec) ? (spec as OpWavesSpec) : undefined;
   } catch {
     return undefined;
   }
@@ -184,10 +185,9 @@ function wavesSpecAt(cwd: string, file = WAVES_SPEC_FILE): Record<string, unknow
  * Such a wave reads that approval under the spec's op, pulumi-up, and never
  * under pr-<n>, so `plywood approve up` records it under both.
  */
-export function wavesTakePullRequestApproval(spec: Record<string, unknown>): boolean {
-  const gate = (spec.approvals as { pullRequest?: { gate?: unknown } } | undefined)?.pullRequest?.gate;
-  const waves = Array.isArray(spec.waves) ? (spec.waves as Array<{ approval?: unknown } | null>) : [];
-  return gate === PR_GATE && waves.some((w) => w?.approval === "pull-request");
+export function wavesTakePullRequestApproval(spec: Pick<OpWavesSpec, "approvals" | "waves">): boolean {
+  const waves = Array.isArray(spec.waves) ? spec.waves : [];
+  return spec.approvals?.pullRequest?.gate === PR_GATE && waves.some((w) => w?.approval === "pull-request");
 }
 
 /**
@@ -220,7 +220,7 @@ export function approvalStatusTarget(opts: { forge?: string; branch?: string }, 
  * cannot run or fails is a line on stderr and leaves the approval's exit
  * code alone.
  */
-async function refreshApprovalStatus(chant: ChantProduct, spec: Record<string, unknown>, opts: { forge?: string; branch?: string; json: boolean }, io: StageIo): Promise<void> {
+async function refreshApprovalStatus(chant: ChantProduct, spec: OpWavesSpec, opts: { forge?: string; branch?: string; json: boolean }, io: StageIo): Promise<void> {
   const posts = chant.opWavesPostsApprovalStatus(spec);
   if (!posts) return;
   const path = findConfig(io.cwd);

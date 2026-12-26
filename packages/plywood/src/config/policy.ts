@@ -32,6 +32,8 @@
  */
 import { posix } from "node:path";
 import { assertGatePolicySource } from "@intentius/chant/policy-source";
+import type { GatePolicySettings, GatePolicySource } from "@intentius/chant/product/api";
+import type { PulumiPolicyPack } from "@intentius/chant-lexicon-pulumi/product";
 import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 
 /** chant's result shapes (`GATE_POLICY_ENGINES`, @intentius/chant/gate-policy). */
@@ -47,30 +49,9 @@ const NO_SUCH_KEY: Readonly<Record<string, string>> = {
   outcomes: "a Rego rule's name sets its outcome: deny_* denies, hold_* holds, warn_* is a note line",
 };
 
-/** chant's `ci.policy.source` (`GatePolicySource`, chant#4613). */
-export interface ChantPolicySource {
-  repo: string;
-  ref: string;
-  path?: string;
-}
-
-/** chant's `ci.policy` (`GatePolicySettings`). */
-export interface ChantPolicySettings {
-  engine?: PolicyEngine;
-  path?: string;
-  namespace?: string;
-  command?: string[];
-  /** The shared source, read at the ref the base names (chant#4613). */
-  source?: ChantPolicySource;
-  /** CrossGuard packs every preview runs, read at base or from `source` (chant#4613). */
-  packs?: PolicyPack[];
-}
-
-/** One CrossGuard pack, as the pulumi-up step takes it (chant `PulumiPolicyPack`). */
-export interface PolicyPack {
-  dir: string;
-  config?: string;
-}
+/** chant's `ci.policy` and its `source`, and one CrossGuard pack as the pulumi-up step takes it. */
+export type { GatePolicySettings as ChantPolicySettings, GatePolicySource as ChantPolicySource } from "@intentius/chant/product/api";
+export type { PulumiPolicyPack as PolicyPack } from "@intentius/chant-lexicon-pulumi/product";
 
 /** A path inside the repository, relative to its root: no leading `/`, no `..`, not a flag. */
 function repoPath(v: unknown, key: string): ConfigProblem[] {
@@ -86,9 +67,9 @@ export function cleanPath(p: string): string {
 }
 
 /** The packs plywood.yml lists, each as `{ dir, config? }`. */
-export function policyPacksOf(doc: RawConfig): PolicyPack[] {
+export function policyPacksOf(doc: RawConfig): PulumiPolicyPack[] {
   const packs = isObject(doc.policy) && Array.isArray(doc.policy.packs) ? doc.policy.packs : [];
-  return packs.flatMap((p): PolicyPack[] => {
+  return packs.flatMap((p): PulumiPolicyPack[] => {
     if (typeof p === "string") return [{ dir: cleanPath(p) }];
     if (isObject(p) && typeof p.dir === "string") return [{ dir: cleanPath(p.dir), ...(typeof p.config === "string" ? { config: cleanPath(p.config) } : {}) }];
     return [];
@@ -100,7 +81,7 @@ export function policyPacksOf(doc: RawConfig): PolicyPack[] {
  * the engine runs there: `policy/guard` for a stack in `infra` is
  * `../policy/guard`.
  */
-export function packsForStack(packs: readonly PolicyPack[], stackDir: string): PolicyPack[] {
+export function packsForStack(packs: readonly PulumiPolicyPack[], stackDir: string): PulumiPolicyPack[] {
   const from = cleanPath(stackDir);
   const rel = (p: string): string => {
     const r = posix.relative(from === "." ? "" : from, p);
@@ -117,14 +98,14 @@ export function policyProvidersOf(doc: RawConfig): string[] | undefined {
 }
 
 /** plywood.yml's `policy.source` as chant's, or undefined. */
-export function policySourceOf(doc: RawConfig): ChantPolicySource | undefined {
+export function policySourceOf(doc: RawConfig): GatePolicySource | undefined {
   const src = isObject(doc.policy) ? doc.policy.source : undefined;
   if (!isObject(src) || typeof src.repo !== "string" || typeof src.ref !== "string") return undefined;
   return { repo: src.repo, ref: src.ref, ...(typeof src.path === "string" ? { path: cleanPath(src.path) } : {}) };
 }
 
 /** chant's `ci.policy` for plywood.yml's policy keys, or undefined when it sets none: `source`, and the packs in `packs`. */
-export function chantPolicyOf(doc: RawConfig): ChantPolicySettings | undefined {
+export function chantPolicyOf(doc: RawConfig): GatePolicySettings | undefined {
   const p = doc.policy;
   if (!isObject(p)) return undefined;
   const rego = typeof p.rego === "string" ? cleanPath(p.rego) : undefined;
@@ -148,7 +129,7 @@ export function chantPolicyOf(doc: RawConfig): ChantPolicySettings | undefined {
  * alone; otherwise the step carries them too (chant reads a pack listed in
  * both once, from base).
  */
-export function stepPolicyPacksOf(doc: RawConfig): PolicyPack[] {
+export function stepPolicyPacksOf(doc: RawConfig): PulumiPolicyPack[] {
   return policySourceOf(doc) ? [] : policyPacksOf(doc);
 }
 

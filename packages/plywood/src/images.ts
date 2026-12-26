@@ -53,6 +53,7 @@ const digests: Record<string, string> = typeof __PLYWOOD_IMAGE_DIGESTS__ !== "un
 import * as ciImage from "@intentius/chant/ci-image";
 import { ciToolInstallLine, derivedImageDockerfile, productImageDockerfile, type ProductImageSpec } from "@intentius/chant/ci-image";
 import { plungeInstallLine, pulumiInstallLine } from "@intentius/chant-lexicon-pulumi/ci-setup";
+import type { ComponentPipelineOptions } from "@intentius/chant/product/api";
 import type { ChantRunner } from "./chant-config";
 
 export type EngineName = "pulumi" | "plunge";
@@ -422,15 +423,12 @@ function pluginSteps(engine: EngineName, plugins: readonly PluginPin[]): string 
 // ---------------------------------------------------------------------------
 // Handing the image and the lines to chant.
 
-/** The subset of chant's pipeline options the image and setup lines fill. */
-export interface ChantEngineOptions {
-  /** `ComponentPipelineOptions.image`. Absent: chant's default image. */
-  image?: string;
-  /** `ComponentPipelineOptions.beforeScript`: lines every job runs first, in any image. */
-  beforeScript?: string[];
-  /** `runners`, as plywood.yml gives it; the waves spec takes the `up` stage's (src/init/render.ts `waveRunner`). */
-  runner?: ChantRunner;
-}
+/**
+ * chant's pipeline options the image and setup lines fill. `runner` is
+ * plywood.yml's `runners`; the waves spec takes the `up` stage's
+ * (src/init/render.ts `waveRunner`).
+ */
+export type ChantEngineOptions = Pick<ComponentPipelineOptions, "image" | "beforeScript"> & { runner?: ChantRunner };
 
 /**
  * chant's build line for the image and the lines (`chant build --image`,

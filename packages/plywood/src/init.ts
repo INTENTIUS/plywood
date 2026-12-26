@@ -47,6 +47,8 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
 import { emitYAMLEntry } from "@intentius/chant/yaml";
+import type { OpWavesSpec } from "@intentius/chant/op";
+import type { PulumiCostHold } from "@intentius/chant-lexicon-pulumi/cost-hold";
 import { join, posix, relative, sep } from "node:path";
 import { dependencies as PLYWOOD_DEPENDENCIES } from "../package.json";
 import { chantProduct, type ChantProduct, type ForgeKind } from "./chant-product";
@@ -422,7 +424,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   // The waves spec and the workflow come from chant's product pipeline.
   const chant = await chantProduct();
   {
-    let spec: Record<string, unknown> | undefined = await wavesSpecStep(chant, stacks, doc, settings, detected.defaultBranch, waves, forge.kind);
+    let spec: OpWavesSpec | undefined = await wavesSpecStep(chant, stacks, doc, settings, detected.defaultBranch, waves, forge.kind);
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
       const declared = declaration.doc ? { text: JSON.stringify(declaration.doc), file: DECLARATION_FILE } : readDeclarationText(root);
@@ -611,13 +613,13 @@ async function preCommitStep(root: string, config: string, dryRun: boolean): Pro
 }
 
 /** The wave's cost hold from the pulumi lexicon's preset, which checks the command and builds chant's `holds.cost`. */
-export async function costHold(cost: NonNullable<ChantSettings["pipeline"]["cost"]>): Promise<Record<string, unknown>> {
+export async function costHold(cost: NonNullable<ChantSettings["pipeline"]["cost"]>): Promise<PulumiCostHold> {
   const { pulumiCostHold } = await import("@intentius/chant-lexicon-pulumi/cost-hold");
-  return { ...pulumiCostHold({ approveAbove: cost.approveAbove!, command: cost.command, ...(cost.format ? { format: cost.format } : {}), ...(cost.currency ? { currency: cost.currency } : {}) }) };
+  return pulumiCostHold({ approveAbove: cost.approveAbove!, command: cost.command, ...(cost.format ? { format: cost.format } : {}), ...(cost.currency ? { currency: cost.currency } : {}) });
 }
 
 /** The waves spec with chant's names filled (chant `productWavesSpec`). */
-async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], doc: RawConfig, settings: ChantSettings, branch: string, ordered: ReadonlyArray<{ name: string; stacks: InitStack[] }>, forge: ForgeKind): Promise<Record<string, unknown>> {
+async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], doc: RawConfig, settings: ChantSettings, branch: string, ordered: ReadonlyArray<{ name: string; stacks: InitStack[] }>, forge: ForgeKind): Promise<OpWavesSpec> {
   const runner = waveRunner(chantPipelineOptions(settings.pipeline).runner);
   const rego = isObject(doc.policy) && (typeof doc.policy.rego === "string" || doc.policy.source !== undefined || doc.policy.command !== undefined);
   const hold = settings.pipeline.cost ? await costHold(settings.pipeline.cost) : undefined;
@@ -655,7 +657,7 @@ async function workflowStep(
   settings: ChantSettings,
   forge: ForgeKind,
   opts: InitOptions,
-  spec: unknown,
+  spec: OpWavesSpec | undefined,
   table: ExitTable,
   io: InitIo,
 ): Promise<InitFile[]> {
@@ -686,7 +688,7 @@ async function workflowStep(
     // plywood#156: under promotion, .chant/pipeline.ts and chant's pipeline workflows, as plywood ci writes them.
     const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
     const stageIo = { ...io, cwd: root };
-    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: plan.jobs.waves.spec as Record<string, unknown>, words: plan.words, env: opts.env ?? planEnvironment(doc), check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
+    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: plan.jobs.waves.spec, words: plan.words, env: opts.env ?? planEnvironment(doc), check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
     if (code !== table.done) out.push({ file: ".chant/pipeline.ts", status: "failed", note: `the pipeline: exit ${code}` });
   } else if (plan.jobs.waves) {
     const code = await writeWaveJobs(chant, forge, plan.jobs.waves, plan.words, table, { ...io, cwd: root }, wavesEngine(settings.pipeline));

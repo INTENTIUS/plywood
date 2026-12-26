@@ -23,6 +23,7 @@ import { contractPipelines, forgeCheck, setChantForgeCheckForTests, upRunner, ty
 import { notify } from "../src/notify";
 import type { StageIo } from "../src/stages";
 import { NOTIFY_WORDS, PRODUCT_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 const errors = (text: string) => checkConfig(parseConfig(text)).filter((p) => p.severity === "error");
 
@@ -59,23 +60,24 @@ const IDENTITY_YML = [
 /** A chant forge check that records what plywood passed it. */
 function fakeForgeCheck() {
   const calls: { contract?: unknown; words?: unknown; file?: string; target?: unknown; resolved: Array<[unknown, string, string | undefined]> } = { resolved: [] };
-  const fc: ChantForgeCheck = {
+  const fc: ChantForgeCheck = fakeOf<ChantForgeCheck>({
     forgeCheckTarget: (_env, opts) => ({ kind: opts?.kind ?? "github", host: "github.com", repo: opts?.repo ?? "acme/infra" }),
     resolveCloudIdentity: (decl, env, member) => {
       calls.resolved.push([decl, env, member]);
       return { plan: { pulumi: { token: "team:previewers" } }, apply: { pulumi: { token: "team:deployers" } } };
     },
-    pipelineContract: (input) => ({ contract: input }),
+    // The input itself is the contract the assertions read.
+    pipelineContract: (input) => ({ contract: input }) as never,
     forgeCheck: async (input) => {
       calls.target = input.target;
       calls.words = input.words;
       calls.file = input.file;
-      calls.contract = input.contract({ defaultBranch: "trunk", path: "acme/infra" });
+      calls.contract = (input.contract as (live: unknown) => unknown)({ defaultBranch: "trunk", path: "acme/infra" });
       return { ok: false, rows: [{ status: "mismatch", where: "pulumi" }] };
     },
     forgeCheckExit: (r) => (r.ok ? 0 : 1),
     describeForgeCheck: () => "plywood forge check: 1 mismatch",
-  };
+  });
   return { fc, calls };
 }
 
@@ -181,7 +183,7 @@ describe("plywood estate on chant#4612", () => {
 
   function fakeEstate(overdue: Array<{ op: string; member: string; message: string }> = []) {
     const calls: { built?: Record<string, unknown>; written?: Record<string, unknown>; url?: string } = {};
-    const fake: ChantEstate = {
+    const fake: ChantEstate = fakeOf<ChantEstate>({
       readEstateLedger: async () => ({ data: {} }),
       buildLedgerEstate: (input) => {
         calls.built = input as unknown as Record<string, unknown>;
@@ -197,7 +199,7 @@ describe("plywood estate on chant#4612", () => {
       },
       reportPut: () => async () => undefined,
       reportGet: () => async () => null,
-    };
+    });
     return { fake, calls };
   }
 

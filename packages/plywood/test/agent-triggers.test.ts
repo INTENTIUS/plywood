@@ -15,6 +15,7 @@ import { wavesEngine, wavesSpecText } from "../src/waves-workflow";
 import { PRODUCT_WORDS } from "../src/words";
 import { CHANT_DEFAULTS } from "./chant-defaults";
 import type { ChantProduct } from "../src/chant-product";
+import { fakeOf } from "./fake-of";
 
 const YML = [
   "stacks: { shop/dev: { dir: infra } }",
@@ -33,7 +34,7 @@ function io(cwd: string): StageIo & { stderr: string[] } {
 }
 
 function fake(calls: string[][]): ChantProduct {
-  return { ...CHANT_DEFAULTS, assertProductWords: (w) => w as never, productPipelineJobs: () => ({}) as never, approveLine: () => "", runChantInProcess: async (argv) => (calls.push(argv), 0) };
+  return fakeOf<ChantProduct>({ ...CHANT_DEFAULTS, assertProductWords: (w) => w as never, productPipelineJobs: () => ({}) as never, approveLine: () => "", runChantInProcess: async (argv) => (calls.push(argv), 0) });
 }
 
 describe("agent.alert, agent.apply-failed and agent.schedule", () => {
@@ -116,7 +117,7 @@ describe("agent.apply-failed on the update before merge (chant#5399)", () => {
       mkdirSync(join(dir, ".git"));
       writeFileSync(join(dir, "plywood.yml"), `stacks:\n  shop/dev: {}\nagent: { apply-failed: true, max_runs: 1 }\napply: { when: ${applyWhen} }\n`);
       const calls: string[][] = [];
-      setChantProductForTests({ ...fake(calls), productPipelineJobs: (_f, _e, o) => ({ words: { ...(o.words as object), prGate: "up" }, plan: { jobName: "plan", command: "" }, post: { command: "" }, comments: {} }) as never });
+      setChantProductForTests(fakeOf<ChantProduct>({ ...fake(calls), productPipelineJobs: (_f, _e, o) => ({ words: { ...(o.words as object), prGate: "up" }, plan: { jobName: "plan", command: "" }, post: { command: "" }, comments: {} }) as never }));
       await ci(["--forge", "github"], false, EXIT, io(dir));
       setChantProductForTests("reset");
       return calls.find((c) => c[0] === "build") ?? [];

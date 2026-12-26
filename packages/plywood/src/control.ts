@@ -37,111 +37,51 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { OpWavesSpec } from "@intentius/chant/op";
 import { emitYAMLEntry, parseYAML } from "@intentius/chant/yaml";
-import type { ChantControlSettings } from "./chant-config";
 import { checkConfig, CONFIG_NAMES, findConfig, loadConfig, parseConfig, type RawConfig } from "./config/index";
 import { controlOf } from "./config/control";
 import { FORGES } from "./config/routing";
 import { isObject } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { repoName } from "./init/detect";
-import { positionals, takeFlag, usage, type StageIo } from "./stages";
-import { PRODUCT, PRODUCT_WORDS } from "./words";
 import type { ForgeKind } from "./chant-product";
+import { positionals, takeFlag, usage, type StageIo } from "./stages";
+import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
+import type { CiControlModule, ControlFileChange, ControlSettingsValidator, ControlTarget, ControlWriteOptions, ReconcileTarget } from "@intentius/chant/product/api";
+
+export type { CiControlModule as ChantControl } from "@intentius/chant/product/api";
 
 /** The plywood.yml keys a control repo sets for a repository. */
 export const CONTROLLED_KEYS = ["gate", "approval", "approval_rules", "pulumi", "plunge", "image"] as const;
 
 type Settings = Record<string, unknown>;
-interface Entry {
-  id: string;
-  entry: "project" | "defaults";
-  project?: string;
-  settings: Settings;
-  estates: string[];
-  digest: string;
-  at: string;
-  by?: string;
-}
-interface Port {
-  read(): Promise<string | null>;
-  append(line: string, message: string): Promise<string>;
-}
-type Validator = (entry: "project" | "defaults", project: string | undefined, settings: Settings) => string[];
-interface WriteOptions {
-  product: string;
-  by?: string;
-  validate?: Validator;
-  expect?: string;
-  dryRun?: boolean;
-}
-interface PutResult {
-  id: string;
-  status: "created" | "updated" | "unchanged" | "retired";
-  commit?: string;
-}
-interface FileChange {
-  path: string;
-  status: "created" | "updated" | "unchanged" | "removed";
-}
-interface ReconcileTarget {
-  key: string;
-  name: string;
-  forge: ForgeKind;
-  settings: Settings;
-  dryRun: boolean;
-}
-interface Outcome {
-  key: string;
-  status: "unchanged" | "would-change" | "pull-request" | "failed";
-  changes: FileChange[];
-  pullRequest?: string;
-  error?: string;
-}
-interface Target {
-  repo: string;
-  forge: ForgeKind;
-  member: string;
-  op: string;
-  tokenSecret: string;
-}
-
-/** What plywood calls from `@intentius/chant/ci-control`. */
-export interface ChantControl {
-  controlSettingsProblems(input: unknown, where?: string): string[];
-  resolveControlTarget(input: ChantControlSettings, fallbackMember: string): Target;
-  dispatchControl(target: Target, d: { member: string; op: string; sha: string }, opts?: { env?: Record<string, string | undefined>; words?: unknown }): Promise<{ status: number }>;
-  controlPipelinePath(forge: ForgeKind, words?: unknown): string;
-  gitControlLedger(opts?: { cwd?: string }): Port;
-  readControlEntries(port: Port, opts?: { validate?: Validator; lenient?: boolean }): Promise<Entry[]>;
-  putControlEntry(port: Port, want: { entry: "project" | "defaults"; project?: string; settings: Settings; estates?: string[] }, opts: WriteOptions): Promise<PutResult>;
-  retireControlEntry(port: Port, project: string, opts: WriteOptions): Promise<PutResult>;
-  importControlConfig(port: Port, config: { defaults?: Settings; projects: Record<string, Settings>; estates?: Record<string, string[]> }, opts: WriteOptions): Promise<Array<PutResult & { entry: string }>>;
-  controlConfig(entries: readonly Entry[]): { defaults?: Settings; projects: Record<string, Settings> };
-  reconcileProjects(
-    projects: ReadonlyArray<{ key: string; settings: Settings }>,
-    options: { mode: "dry-run" | "apply"; project?: string; words?: unknown; generate: (dir: string, target: ReconcileTarget) => Promise<FileChange[]>; env?: Record<string, string | undefined> },
-  ): Promise<Outcome[]>;
-  describeReconcile(outcomes: readonly Outcome[], mode: "dry-run" | "apply"): string;
-}
-
-/** The `ControlSettingsInput` keys an op waves spec's `control` carries, with `member`. */
-const WAVES_CONTROL_KEYS = ["repo", "op", "forge", "member", "tokenSecret", "readTokenSecret", "ref", "apiBase", "release"] as const;
 
 /**
  * plywood.yml's `control` as the waves spec's `control` (chant#4617): its
  * settings with `member` resolved, since a spec has no repository name to
  * default it to. `none` when plywood.yml has no control key.
  */
-export async function wavesControl(cwd: string): Promise<{ control: Record<string, unknown>; repo: string } | { none: true } | { error: string }> {
+export async function wavesControl(cwd: string): Promise<{ control: NonNullable<OpWavesSpec["control"]>; repo: string } | { none: true } | { error: string }> {
   const file = findConfig(cwd);
-  if (!file || controlOf(loadConfig(file).doc) === undefined) return { none: true };
+  const settings = file ? controlOf(loadConfig(file).doc) : undefined;
+  if (settings === undefined) return { none: true };
   const chant = await chantControl();
   const target = await controlTarget(chant, cwd);
   if ("error" in target) return target;
-  const settings: Record<string, unknown> = { ...(controlOf(loadConfig(file).doc) as unknown as Record<string, unknown>), member: target.member };
-  const control: Record<string, unknown> = {};
-  for (const key of WAVES_CONTROL_KEYS) if (settings[key] !== undefined) control[key] = settings[key];
+  // The order the spec file has always had, so a rewrite leaves a committed one as it is.
+  const { repo, op, forge, tokenSecret, readTokenSecret, ref, apiBase, release } = settings;
+  const control = {
+    repo,
+    op,
+    ...(forge !== undefined ? { forge } : {}),
+    member: target.member,
+    ...(tokenSecret !== undefined ? { tokenSecret } : {}),
+    ...(readTokenSecret !== undefined ? { readTokenSecret } : {}),
+    ...(ref !== undefined ? { ref } : {}),
+    ...(apiBase !== undefined ? { apiBase } : {}),
+    ...(release !== undefined ? { release } : {}),
+  };
   return { control, repo: target.repo };
 }
 
@@ -151,7 +91,7 @@ export async function wavesControl(cwd: string): Promise<{ control: Record<strin
  * none or the settings do not check. `plywood ci` and `plywood init` pass it to productPipelineJobs,
  * which hands back the note job's read step as `post.control`.
  */
-export async function noteControlTarget(doc: RawConfig, root: string): Promise<Target | undefined> {
+export async function noteControlTarget(doc: RawConfig, root: string): Promise<ControlTarget | undefined> {
   const settings = controlOf(doc);
   if (!settings) return undefined;
   const chant = await chantControl();
@@ -163,21 +103,21 @@ export async function noteControlTarget(doc: RawConfig, root: string): Promise<T
   }
 }
 
-let cached: Promise<ChantControl> | undefined;
+let cached: Promise<CiControlModule> | undefined;
 
 /** chant's control repo (`@intentius/chant/ci-control`, chant#4568). */
-export function chantControl(): Promise<ChantControl> {
-  cached ??= import("@intentius/chant/ci-control").then((m) => m as unknown as ChantControl);
+export function chantControl(): Promise<CiControlModule> {
+  cached ??= import("@intentius/chant/ci-control");
   return cached;
 }
 
 /** Tests stand in a fake chant. `reset` goes back to the real import. */
-export function setChantControlForTests(fake: ChantControl | "reset"): void {
+export function setChantControlForTests(fake: CiControlModule | "reset"): void {
   cached = fake === "reset" ? undefined : Promise.resolve(fake);
 }
 
 /** The problems with an entry's settings, as plywood.yml's checks see those keys. */
-export const validateControlSettings: Validator = (_entry, _project, settings) => {
+export const validateControlSettings: ControlSettingsValidator = (_entry, _project, settings) => {
   const out: string[] = [];
   for (const key of Object.keys(settings)) {
     if (!(CONTROLLED_KEYS as readonly string[]).includes(key)) out.push(`${key} is not a key a control repo sets; it sets ${CONTROLLED_KEYS.join(", ")}`);
@@ -262,18 +202,18 @@ export async function control(args: string[], json: boolean, table: ExitTable, i
 type Emit = (envelope: Record<string, unknown>, lines: string[]) => void;
 
 /** The forge lexicon's generateControlPipeline, at the chant release plywood pins. */
-async function forgeControlPipeline(forge: ForgeKind): Promise<(options: { words: unknown }) => { path: string; content: string; notes: string[] }> {
+async function forgeControlPipeline(forge: ForgeKind): Promise<(options: { words: ProductWordsInput }) => { path: string; content: string; notes: readonly string[] }> {
   switch (forge) {
     case "github":
-      return (await import("@intentius/chant-lexicon-github/components/control-pipeline")).generateControlPipeline as never;
+      return (await import("@intentius/chant-lexicon-github/components/control-pipeline")).generateControlPipeline;
     case "gitlab":
-      return (await import("@intentius/chant-lexicon-gitlab/components/control-pipeline")).generateControlPipeline as never;
+      return (await import("@intentius/chant-lexicon-gitlab/components/control-pipeline")).generateControlPipeline;
     case "forgejo":
-      return (await import("@intentius/chant-lexicon-forgejo/components/control-pipeline")).generateControlPipeline as never;
+      return (await import("@intentius/chant-lexicon-forgejo/components/control-pipeline")).generateControlPipeline;
   }
 }
 
-async function controlInit(chant: ChantControl, args: string[], emit: Emit, table: ExitTable, io: StageIo): Promise<number> {
+async function controlInit(chant: CiControlModule, args: string[], emit: Emit, table: ExitTable, io: StageIo): Promise<number> {
   const forgeFlag = takeFlag(args, "--forge");
   if (forgeFlag.missing) return usage("--forge takes github, gitlab or forgejo", table, io);
   const extra = forgeFlag.rest.filter((a) => a !== "--dry-run");
@@ -298,7 +238,7 @@ async function controlInit(chant: ChantControl, args: string[], emit: Emit, tabl
   return table.done;
 }
 
-async function controlDispatch(chant: ChantControl, args: string[], emit: Emit, table: ExitTable, io: StageIo): Promise<number> {
+async function controlDispatch(chant: CiControlModule, args: string[], emit: Emit, table: ExitTable, io: StageIo): Promise<number> {
   const shaFlag = takeFlag(args, "--sha");
   if (shaFlag.missing || shaFlag.rest.length) return usage("control dispatch takes only --sha <commit>", table, io);
   const sha = shaFlag.value ?? io.env.GITHUB_SHA ?? io.env.CI_COMMIT_SHA;
@@ -313,7 +253,7 @@ async function controlDispatch(chant: ChantControl, args: string[], emit: Emit, 
 }
 
 /** plywood.yml's control repo, resolved and checked by chant. */
-export async function controlTarget(chant: ChantControl, cwd: string): Promise<Target | { error: string }> {
+export async function controlTarget(chant: CiControlModule, cwd: string): Promise<ControlTarget | { error: string }> {
   const file = findConfig(cwd);
   if (!file) return { error: `no plywood.yml in ${cwd} or above it` };
   const settings = controlOf(loadConfig(file).doc);
@@ -323,12 +263,12 @@ export async function controlTarget(chant: ChantControl, cwd: string): Promise<T
   return chant.resolveControlTarget(settings, repoName(dirname(file)));
 }
 
-async function controlEntries(chant: ChantControl, sub: string, args: string[], emit: Emit, table: ExitTable, io: StageIo): Promise<number> {
+async function controlEntries(chant: CiControlModule, sub: string, args: string[], emit: Emit, table: ExitTable, io: StageIo): Promise<number> {
   const port = chant.gitControlLedger({ cwd: io.cwd });
   const byFlag = takeFlag(args, "--by");
   if (byFlag.missing) return usage("--by takes a name", table, io);
   const dryRun = byFlag.rest.includes("--dry-run");
-  const opts: WriteOptions = { product: PRODUCT, validate: validateControlSettings, ...(byFlag.value ? { by: byFlag.value } : {}), ...(dryRun ? { dryRun } : {}) };
+  const opts: ControlWriteOptions = { product: PRODUCT, validate: validateControlSettings, ...(byFlag.value ? { by: byFlag.value } : {}), ...(dryRun ? { dryRun } : {}) };
   const pushLine = dryRun ? [] : [`  push it: git push origin chant/lifecycle (the control repo's ledger)`];
   let rest = byFlag.rest.filter((a) => a !== "--dry-run");
 
@@ -392,19 +332,19 @@ export function controlledConfigText(existing: string | undefined, settings: Set
   return (
     Object.entries(next)
       .filter(([, v]) => v !== undefined)
-      .map(([k, v]) => emitYAMLEntry(k, v as never))
+      .map(([k, v]) => emitYAMLEntry(k, v))
       .join("\n") + "\n"
   );
 }
 
 /** reconcile's generator: the repository's plywood.yml from its entry, then plywood init over it. */
-export function controlGenerator(table: ExitTable, env: NodeJS.ProcessEnv): (dir: string, target: ReconcileTarget) => Promise<FileChange[]> {
+export function controlGenerator(table: ExitTable, env: NodeJS.ProcessEnv): (dir: string, target: ReconcileTarget) => Promise<ControlFileChange[]> {
   return async (dir, target) => {
     const name = CONFIG_NAMES.find((n) => existsSync(join(dir, n))) ?? "plywood.yml";
     const path = join(dir, name);
     const existing = existsSync(path) ? readFileSync(path, "utf8") : undefined;
     const text = controlledConfigText(existing, target.settings);
-    const changes: FileChange[] = [];
+    const changes: ControlFileChange[] = [];
     if (text !== undefined) {
       changes.push({ path: name, status: existing === undefined ? "created" : "updated" });
       if (!target.dryRun) writeFileSync(path, text);
@@ -422,7 +362,7 @@ export function controlGenerator(table: ExitTable, env: NodeJS.ProcessEnv): (dir
   };
 }
 
-async function controlReconcile(chant: ChantControl, args: string[], emit: Emit, table: ExitTable, io: StageIo): Promise<number> {
+async function controlReconcile(chant: CiControlModule, args: string[], emit: Emit, table: ExitTable, io: StageIo): Promise<number> {
   const projectFlag = takeFlag(args, "--project");
   if (projectFlag.missing) return usage("--project takes host/owner/name", table, io);
   const extra = projectFlag.rest.filter((a) => a !== "--apply");

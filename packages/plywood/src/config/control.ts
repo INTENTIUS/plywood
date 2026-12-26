@@ -57,13 +57,15 @@ export function controlOf(doc: RawConfig): ChantControlSettings | undefined {
   const c = doc.control;
   if (typeof c === "string") return { repo: controlRepoKey(c), op: OP_NAME };
   if (!isObject(c) || typeof c.repo !== "string") return undefined;
-  const out: Record<string, unknown> = { repo: controlRepoKey(c.repo), op: typeof c.op === "string" ? c.op : OP_NAME };
-  for (const [key, chant] of Object.entries(CONTROL_KEYS)) {
-    if (key === "repo" || key === "op") continue;
-    if (typeof c[key] === "string") out[chant] = c[key];
+  const out: ChantControlSettings = { repo: controlRepoKey(c.repo), op: typeof c.op === "string" ? c.op : OP_NAME };
+  // chant's controlSettingsProblems refuses a forge it does not know.
+  if (typeof c.forge === "string") out.forge = c.forge as ChantControlSettings["forge"];
+  for (const key of ["member", "token_secret", "read_token_secret", "ref", "api_base"] as const) {
+    const v = c[key];
+    if (typeof v === "string") out[CONTROL_KEYS[key]] = v;
   }
   if (c.release === true) out.release = true;
-  return out as unknown as ChantControlSettings;
+  return out;
 }
 
 /**
@@ -74,12 +76,12 @@ export function controlOf(doc: RawConfig): ChantControlSettings | undefined {
  * the cross-stack edges (plywood#28).
  */
 export function controlBuildArgv(doc: RawConfig, member: string): string[] {
-  const all = controlOf(doc) as unknown as Record<string, unknown> | undefined;
+  const all = controlOf(doc);
   if (!all) return [];
   // `release` is the dispatch's after an update, not a setting of the note job's read.
   const { release: _release, ...settings } = all;
-  const { repo, ...rest } = { member, ...settings } as Record<string, string>;
-  return ["--control", repo!, ...Object.entries(rest).flatMap(([k, v]) => ["--control-setting", `${k}=${v}`])];
+  const { repo, ...rest } = { member, ...settings };
+  return ["--control", repo, ...Object.entries(rest).flatMap(([k, v]) => ["--control-setting", `${k}=${v}`])];
 }
 
 export const control: ConfigGroup = {

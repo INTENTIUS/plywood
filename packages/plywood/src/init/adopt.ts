@@ -17,6 +17,7 @@
  * digest, and `plunge stack adopt --json --yes`. `chant run plywood-adopt`
  * stops at each gate and `chant approve plywood-adopt <gate>` opens it.
  */
+import type { PlungeAdoptView } from "@intentius/chant-lexicon-pulumi/product";
 import type { PlungeStack } from "./engine";
 import { slug } from "./detect";
 
@@ -24,14 +25,7 @@ import { slug } from "./detect";
 export const ADOPT_OP = "plywood-adopt";
 export const ADOPT_OP_FILE = "plywood.adopt.op.ts";
 
-/** The parts of plunge's adopt document (chant `PlungeAdoptView`) init prints. */
-export interface AdoptView {
-  stack: string;
-  status: "would-adopt" | "adopted" | "already-adopted" | "refused";
-  checkpoint: { source?: string; digest?: string };
-  resources: Array<{ urn: string; type: string; id: string; fate: string }>;
-  refusals: Array<{ code: string; urn?: string; reason: string }>;
-}
+export type { PlungeAdoptView as AdoptView } from "@intentius/chant-lexicon-pulumi/product";
 
 /** One stack's preview as init reports it. */
 export interface AdoptPreview {
@@ -39,7 +33,7 @@ export interface AdoptPreview {
   backend: string;
   /** The command, for the person to run by hand. */
   command: string;
-  view?: AdoptView;
+  view?: PlungeAdoptView;
   /** Why there is no document: plunge missing, a failed run. */
   error?: string;
 }
@@ -47,7 +41,7 @@ export interface AdoptPreview {
 /** What plywood calls from chant's pulumi lexicon. */
 export interface ChantAdopt {
   /** `plunge stack adopt --json --stack <stack>` in `dir` with PULUMI_BACKEND_URL=`backend`, through chant's allowlist. */
-  preview(input: { dir: string; stack: string; backend: string }): Promise<AdoptView>;
+  preview(input: { dir: string; stack: string; backend: string }): Promise<PlungeAdoptView>;
 }
 
 let cached: Promise<ChantAdopt> | undefined;
@@ -57,17 +51,16 @@ export function chantAdopt(): Promise<ChantAdopt> {
   cached ??= (async () => {
     const { plungeAdoptArgs, runAllowedPlunge, defaultPlungeRunner, pulumiRunFailure } = await import("@intentius/chant-lexicon-pulumi/run");
     const { parsePlungeAdoptView } = await import("@intentius/chant-lexicon-pulumi");
-    const parse = (t: string | undefined): AdoptView | undefined => parsePlungeAdoptView(t) as AdoptView | undefined;
     return {
       async preview({ dir, stack, backend }) {
         try {
           const { stdout } = await runAllowedPlunge(defaultPlungeRunner, plungeAdoptArgs({ stack }), dir, { PULUMI_BACKEND_URL: backend });
-          const view = parse(stdout);
+          const view = parsePlungeAdoptView(stdout);
           if (!view) throw new Error("plunge printed no adopt document");
           return view;
         } catch (err) {
-          const f = pulumiRunFailure(err) as { stdout?: string; stderr?: string; message: string; missingBinary?: boolean };
-          const view = parse(f.stdout);
+          const f = pulumiRunFailure(err);
+          const view = parsePlungeAdoptView(f.stdout);
           if (view) return view;
           if (f.missingBinary) throw new Error("the plunge binary was not found on PATH");
           throw new Error((f.stderr?.trim() || f.message).split("\n").slice(-3).join("\n"));
@@ -109,7 +102,7 @@ export async function adoptPreviews(
 }
 
 /** Counts by fate, as `record 10, marker 2`. */
-function fates(view: AdoptView): string {
+function fates(view: PlungeAdoptView): string {
   const n: Record<string, number> = {};
   for (const r of view.resources) n[r.fate] = (n[r.fate] ?? 0) + 1;
   return Object.entries(n)

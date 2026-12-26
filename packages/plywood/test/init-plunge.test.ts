@@ -11,6 +11,8 @@ import { initLines, runInit, type InitIo, type InitOptions } from "../src/init";
 import { ADOPT_OP_FILE, adoptCommand, adoptGate, adoptLines, adoptOpFile, setChantAdoptForTests, stacksToAdopt, type AdoptPreview, type AdoptView, type ChantAdopt } from "../src/init/adopt";
 import { setBucketCheckForTests, type BucketReport } from "../src/init/backend";
 import { MOVE_A_STACK_GUIDE, plungeKeys, plungeUrlOf } from "../src/init/engine";
+import { fakeOf } from "./fake-of";
+import type { BucketCheckModule, BucketTarget } from "@intentius/chant/product/api";
 
 function io(cwd: string, env: NodeJS.ProcessEnv = {}): InitIo {
   return { cwd, env, out: () => undefined, err: () => undefined };
@@ -136,8 +138,8 @@ describe("plywood init --engine plunge", () => {
       correct: false,
       settings: [{ setting: "lifecycle", verdict: "fail", found: "no rule expires noncurrent versions", unwaivable: false, fix: "aws s3api put-bucket-lifecycle-configuration --bucket state" }],
     };
-    const asked: Array<Record<string, unknown>> = [];
-    setBucketCheckForTests({ checkBucket: async (t) => (asked.push(t), report) });
+    const asked: BucketTarget[] = [];
+    setBucketCheckForTests(fakeOf<BucketCheckModule>({ checkBucket: async (t) => (asked.push(t), report) }));
     const root = repo(ON_FLOCI);
     const r = await runInit(OPTS, EXIT, io(root, FLOCI_ENV));
     expect(parseConfig(readFileSync(join(root, "plywood.yml"), "utf8")).doc).toMatchObject({ engine: "plunge", backend: `plunge+${FLOCI}` });

@@ -16,6 +16,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import type { OpWavesSpec } from "@intentius/chant/op";
+import type { PipelineGenerateOptions } from "@intentius/chant/pipeline/generate";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
 import { agentOf } from "./config/agents";
@@ -37,10 +39,10 @@ export interface PipelineJobsInput {
   settings: ChantSettings;
   forge: ForgeKind;
   /** The waves spec, with the hooks and the job settings on it, as `plywood ci` hands the waves generator. */
-  spec: Record<string, unknown>;
+  spec: OpWavesSpec;
   words: ProductWordsInput;
   /** The waves spec's `control`, from src/control.ts `wavesControl`. */
-  control?: Record<string, unknown>;
+  control?: OpWavesSpec["control"];
   /** `--check`: compare the committed file and write nothing. */
   check: boolean;
   /** The pull request workflow's environment (`--env`), which the reject comment job takes. Default the first stage. */
@@ -54,10 +56,10 @@ export function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings" | "f
   const byKey = new Map(i.stacks.map((s) => [s.key, s]));
   const staged = stagesByEnv(i.doc, i.stacks, (key) => stepInput(byKey.get(key)!));
   if (staged.problems.length) return { waves: {}, problems: staged.problems };
-  const first = withCanaryWave(Array.isArray(i.spec.waves) ? (i.spec.waves as SpecWave[]) : [], i.doc);
+  const first = withCanaryWave(i.spec.waves ?? [], i.doc);
   const { waves, problems } = stageWaves(first, [...staged.byEnv.keys()], staged.byEnv);
   const jobs = i.settings.pipeline.jobs;
-  if (jobs) for (const [env, w] of Object.entries(waves)) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge).waves as SpecWave[];
+  if (jobs) for (const [env, w] of Object.entries(waves)) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge).waves;
   return { waves, problems };
 }
 
@@ -107,7 +109,7 @@ export async function writePipelineJobs(chant: ChantProduct, i: PipelineJobsInpu
  * promote job (chant#5425), and the failed-verify facts for
  * agent.verify-failed.
  */
-export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "settings" | "words">): Record<string, unknown> {
+export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "settings" | "words">): PipelineGenerateOptions {
   const facts = verifyFailedFacts(agentOf(i.doc));
   const evidence = i.settings.pipeline.evidence;
   const engine = chantPipelineOptions(i.settings.pipeline);
@@ -132,7 +134,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
     ...pipelineGenerateOptions(i),
     ...(identity ? { identity } : {}),
     ...(environmentSets ? { environmentSets } : {}),
-  } as never);
+  });
   if (!result.success) {
     io.err(`${PRODUCT} ci: chant's pipeline generator: ${result.error ?? "it wrote nothing"}`);
     return table.failed;

@@ -15,6 +15,7 @@ import { driftNotifyVariables } from "../src/drift";
 import { driftRunFingerprint } from "@intentius/chant/drift-issue";
 import { chantDriftNotify, notifiesDrift, sendDriftNotice, type ChantDriftNotify, type DriftNoticeStack } from "../src/drift-notify";
 import { PRODUCT_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 const KEY = "loopback-signing-key";
 const received: Array<{ headers: IncomingHttpHeaders; body: string }> = [];
@@ -34,7 +35,7 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
 /** The pinned chant's drift fields and notify, in plywood's words. */
-const chant: ChantDriftNotify = { ...(await chantDriftNotify()), words: assertProductWords(PRODUCT_WORDS) };
+const chant: ChantDriftNotify = fakeOf<ChantDriftNotify>({ ...(await chantDriftNotify()), words: assertProductWords(PRODUCT_WORDS) });
 
 const record = { member: "shop", address: "urn:pulumi:dev::shop::aws:s3/bucket:Bucket::assets", status: "drifted" as const, attributes: [{ path: "tags" }] };
 const results = (issue?: string): DriftNoticeStack[] => [

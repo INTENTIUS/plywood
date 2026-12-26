@@ -15,7 +15,8 @@
  * second run gives the same bytes and writes nothing.
  */
 import { emitYAMLEntry } from "@intentius/chant/yaml";
-import type { ChantCiSettings, ChantGatePolicy, ChantRunner, ChantRunnerSpec } from "../chant-config";
+import type { GateApprovalSource, GateQuorumNode, NotifyConfig, OpWavesSpec } from "@intentius/chant/product/api";
+import { isOneRunner, type ChantCiSettings, type ChantGatePolicy, type ChantRunner, type ChantRunnerSpec } from "../chant-config";
 import type { PolicyPack } from "../config/policy";
 import type { RawConfig } from "../config/types";
 import { fill, template } from "../templates";
@@ -220,9 +221,7 @@ export function wavesOf(stacks: readonly InitStack[], configured?: string[][]): 
 /** OpWavesSpec's runner (a label, labels, or a GitHub group) from plywood's `runners`: the `up` stage's, else the default. */
 export function waveRunner(runner: ChantRunner | undefined): ChantRunnerSpec | undefined {
   if (runner === undefined) return undefined;
-  if (typeof runner === "string" || Array.isArray(runner) || "group" in runner) return runner as ChantRunnerSpec;
-  const staged = runner as Partial<Record<string, ChantRunnerSpec>>;
-  return staged.up ?? staged.default;
+  return isOneRunner(runner) ? runner : (runner.up ?? runner.default);
 }
 
 export interface WavesSpecInput {
@@ -233,13 +232,13 @@ export interface WavesSpecInput {
   gate: ChantGatePolicy;
   branch: string;
   runner?: ChantRunnerSpec;
-  quorum?: unknown[];
+  quorum?: GateQuorumNode[];
   /** chant's `NotifyConfig` (plywood.yml `notify`): who hears when a wave waits or fails. */
-  notify?: Record<string, unknown>;
+  notify?: NotifyConfig;
   /** Rego rules are configured: each wave runs them on its plans and holds a denied run (plywood#65). */
   policy?: boolean;
   /** The wave cost hold (chant `holds.cost`, from the pulumi lexicon's `pulumiCostHold`). */
-  cost?: Record<string, unknown>;
+  cost?: NonNullable<OpWavesSpec["holds"]>["cost"];
   /** `waves.canary` is set: the first wave, named `canary`, is marked chant's canary (chant#5327), whose soak holds the waves after it. */
   canary?: boolean;
   /** `risk.approve_above`: over the score a wave waits whatever its gate says (chant#5325 `holds.risk`). */
@@ -247,7 +246,7 @@ export interface WavesSpecInput {
   /** `replan_dependents`: the stacks whose dependents are previewed again after an update (chant#5345). */
   replanDependents?: string[];
   /** The approval each wave names (src/config/approval.ts `wavesApprovalOf`); without it chant gives each wave the pull request's. */
-  approval?: string;
+  approval?: GateApprovalSource;
 }
 
 /**
@@ -256,7 +255,7 @@ export interface WavesSpecInput {
  * pulumi lexicon's capability (chant#4541, #4545), and each wave's gate the
  * strictest of its stacks'.
  */
-export function wavesSpec(input: WavesSpecInput): Record<string, unknown> {
+export function wavesSpec(input: WavesSpecInput): OpWavesSpec {
   const waves = (input.ordered ?? wavesOf(input.stacks, input.waves)).filter((w) => w.stacks.length > 0);
   return {
     name: OP_NAME,

@@ -13,12 +13,13 @@ import { driftOpSpec } from "../src/drift";
 import { EXIT } from "../src/exit-codes";
 import type { StageIo } from "../src/stages";
 import { PRODUCT_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 /** A fake chant with the agent job (chant#4616). */
 function fakeChant() {
   const calls: Array<{ argv: string[] }> = [];
   const options: ProductPipelineOptions[] = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: (_forge, _env, o) => {
       options.push(o);
@@ -35,7 +36,7 @@ function fakeChant() {
     approveLine: () => "",
     ...CHANT_DEFAULTS,
     runChantInProcess: async (argv) => (calls.push({ argv }), 0),
-  };
+  });
   return { api, calls, options };
 }
 

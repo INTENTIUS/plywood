@@ -36,23 +36,13 @@
  *
  * Every secret is named by its variable, never written in plywood.yml.
  */
+import type { NotifyConfig, NotifyEventKind } from "@intentius/chant/product/api";
 import { error, isObject, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 
 /** plywood's notify event words and chant's (`NOTIFY_EVENTS`). */
-export const NOTIFY_EVENTS = { "wave-waiting": "waiting", "up-refused": "refused", "up-failed": "failed", drift: "drift" } as const;
+export const NOTIFY_EVENTS = { "wave-waiting": "waiting", "up-refused": "refused", "up-failed": "failed", drift: "drift" } as const satisfies Record<string, NotifyEventKind>;
 export type NotifyWord = keyof typeof NOTIFY_EVENTS;
-export type ChantNotifyEvent = (typeof NOTIFY_EVENTS)[NotifyWord];
-
-/** chant's `NotifyConfig`: every value names a variable. */
-export interface ChantNotifyConfig {
-  webhook?: string;
-  key?: string;
-  slack?: string;
-  teams?: string;
-  events?: ChantNotifyEvent[];
-  /** The variable holding the relay key (chant#4611). */
-  relay?: string;
-}
+export type { NotifyConfig as ChantNotifyConfig, NotifyEventKind as ChantNotifyEvent } from "@intentius/chant/product/api";
 
 export interface TelemetrySettings {
   endpoint?: string;
@@ -73,14 +63,14 @@ function variable(v: unknown, key: string): ConfigProblem[] {
 }
 
 /** chant's notify config for plywood.yml, or undefined when it sets none. */
-export function chantNotifyOf(doc: RawConfig): ChantNotifyConfig | undefined {
+export function chantNotifyOf(doc: RawConfig): NotifyConfig | undefined {
   const n = doc.notify;
   if (!isObject(n)) return undefined;
   const slack = isObject(n.slack) ? n.slack.webhook : undefined;
   const teams = isObject(n.teams) ? n.teams.webhook : undefined;
   const hook = isObject(n.webhook) ? n.webhook : {};
   const on = Array.isArray(n.on) ? (n.on as string[]).filter((w): w is NotifyWord => w in NOTIFY_EVENTS) : undefined;
-  const out: ChantNotifyConfig = {
+  const out: NotifyConfig = {
     ...(typeof hook.url === "string" ? { webhook: hook.url } : {}),
     ...(typeof hook.key === "string" ? { key: hook.key } : {}),
     ...(typeof slack === "string" ? { slack } : {}),

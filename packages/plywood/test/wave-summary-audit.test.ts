@@ -4,6 +4,8 @@
  * `waveSummary` (chant#5335), and writes `audit.jsonl` and the neutral
  * estate files in chant's formats (chant#5336).
  */
+import type { GateLedgerPort } from "../src/audit-record";
+import type { GateResolutionRecord, PendingGateRecord } from "@intentius/chant/lifecycle/gate-ledger";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +22,8 @@ import { estate, setChantEstateForTests } from "../src/estate";
 import { EXIT } from "../src/exit-codes";
 import { ci, respondArgv, respondOptions, waveSummaryArgv, type StageIo } from "../src/stages";
 import { CHANT_DEFAULTS } from "./chant-defaults";
+import { fakeOf } from "./fake-of";
+import type { ChantProduct } from "../src/chant-product";
 
 const problems = (yml: string) => checkConfig(parseConfig(yml)).map((p) => `${p.severity} ${p.key}`);
 // The vocabulary's spelling of the key; plywood.yml reads wave_refused too.
@@ -84,7 +88,7 @@ describe("respond.wave_refused: summary and agent.wave-refused", () => {
   it("hands chant waveSummary and --respond wave-refused=summary, and chant's jobs carry the model's variables", async () => {
     const seen: ProductPipelineOptions[] = [];
     const calls: string[][] = [];
-    setChantProductForTests({
+    setChantProductForTests(fakeOf<ChantProduct>({
       assertProductWords: (w) => w as never,
       productPipelineJobs: (_f, _e, options) => {
         seen.push(options);
@@ -101,7 +105,7 @@ describe("respond.wave_refused: summary and agent.wave-refused", () => {
         }
         return 0;
       },
-    });
+    }));
     const yml = `stacks:\n  shop/dev: {}\n${SUMMARY}agent:\n  wave-refused: { key_secret: SUMMARY_KEY, max_runs: 4 }\n`;
     const t = io(dir({ "plywood.yml": yml }));
     expect(await ci(["--forge", "github"], false, EXIT, t.stageIo)).toBe(0);
@@ -136,8 +140,8 @@ describe("reports.bucket", () => {
 });
 
 const D = "sha256:" + "a".repeat(64);
-const pending = { version: 1, kind: "pending", op: "pulumi-up", gate: "wave-1", timestamp: "2026-11-01T09:00:00.000Z", expiresAt: "2026-11-08T09:00:00.000Z", planDigest: D, runId: "7" };
-const approval = { version: 1, op: "pulumi-up", gate: "wave-1", resolvedBy: "alex", timestamp: "2026-11-01T10:00:00.000Z", planDigest: D };
+const pending: PendingGateRecord = { version: 1, kind: "pending", op: "pulumi-up", gate: "wave-1", timestamp: "2026-11-01T09:00:00.000Z", expiresAt: "2026-11-08T09:00:00.000Z", planDigest: D, runId: "7" };
+const approval: GateResolutionRecord = { version: 1, op: "pulumi-up", gate: "wave-1", resolvedBy: "alex", timestamp: "2026-11-01T10:00:00.000Z", planDigest: D };
 
 function stubGateAudit() {
   setChantAuditRecordForTests({
@@ -145,7 +149,7 @@ function stubGateAudit() {
     gate: {
       deriveGateAudit: gateAudit.deriveGateAudit as never,
       readGateAuditLedgers: gateAudit.readGateAuditLedgers as never,
-      gitGateLedgerPort: () => ({ read: async () => ({ pending: [pending], resolutions: [approval] }) }),
+      gitGateLedgerPort: () => fakeOf<GateLedgerPort>({ read: async () => ({ pending: [pending], resolutions: [approval] }) }),
     },
   });
 }

@@ -19,6 +19,7 @@
  * The subpath is imported on first use.
  */
 import { basename, dirname, resolve } from "node:path";
+import type { CiEstateModule, DriftSchedule } from "@intentius/chant/product/api";
 import { auditLinesOf, chantReportStore, gateOpsOf } from "./audit-record";
 import { chantProduct } from "./chant-product";
 import { toChantSettings } from "./chant-config";
@@ -27,48 +28,27 @@ import type { ExitTable } from "./exit-codes";
 import { takeFlag, usage, type StageIo } from "./stages";
 import { driftOpName, PRODUCT, PRODUCT_WORDS } from "./words";
 
-/** One schedule chant judges (`DriftSchedule`). */
-export interface EstateSchedule {
-  op: string;
-  cron: string;
-}
+export type { CiEstateModule as ChantEstate, DriftSchedule as EstateSchedule, LedgerEstate as ChantLedgerEstate } from "@intentius/chant/product/api";
 
-/** The part of chant's `LedgerEstate` plywood reads. */
-export interface ChantLedgerEstate {
-  estate: { totals?: Record<string, number> } & Record<string, unknown>;
-  dora: Record<string, unknown>;
-  overdue: Array<{ op: string; member: string; message: string }>;
-}
-
-/** What plywood calls from `@intentius/chant/ci-estate` and the report store. */
-export interface ChantEstate {
-  readEstateLedger(cwd: string, members?: readonly string[]): Promise<unknown>;
-  buildLedgerEstate(input: { load: unknown; words?: unknown; schemas?: "neutral" | "product"; schedules?: readonly EstateSchedule[]; driftOps?: readonly string[] }): ChantLedgerEstate;
-  writeEstate(e: ChantLedgerEstate, options: { put: unknown; prefix?: string; words?: unknown; env?: NodeJS.ProcessEnv }): Promise<{ keys: string[]; metrics?: unknown }>;
-  parseReportUrl(raw: string, name?: string): unknown;
-  reportPut(target: unknown): unknown;
-  reportGet(target: unknown): unknown;
-}
-
-let estateModule: Promise<ChantEstate> | undefined;
+let estateModule: Promise<CiEstateModule> | undefined;
 
 /** chant's estate (`@intentius/chant/ci-estate`, chant#4612) and report store, imported on first use. */
-export function chantEstate(): Promise<ChantEstate> {
+export function chantEstate(): Promise<CiEstateModule> {
   estateModule ??= (async () => {
     const m = await import("@intentius/chant/ci-estate");
     const r = await import("@intentius/chant/pr-report-url");
-    return { readEstateLedger: m.readEstateLedger, buildLedgerEstate: m.buildLedgerEstate, writeEstate: m.writeEstate, parseReportUrl: r.parseReportUrl, reportPut: r.reportPut, reportGet: r.reportGet } as unknown as ChantEstate;
+    return { readEstateLedger: m.readEstateLedger, buildLedgerEstate: m.buildLedgerEstate, writeEstate: m.writeEstate, parseReportUrl: r.parseReportUrl, reportPut: r.reportPut, reportGet: r.reportGet };
   })();
   return estateModule;
 }
 
 /** Tests stand in a fake chant estate. `reset` goes back to the real import. */
-export function setChantEstateForTests(fake: ChantEstate | "reset"): void {
+export function setChantEstateForTests(fake: CiEstateModule | "reset"): void {
   estateModule = fake === "reset" ? undefined : Promise.resolve(fake);
 }
 
 /** The drift Ops plywood ci writes, and their schedule, for chant to judge. */
-export function estateSchedules(config: PlywoodConfig): { schedules: EstateSchedule[]; driftOps: string[] } {
+export function estateSchedules(config: PlywoodConfig): { schedules: DriftSchedule[]; driftOps: string[] } {
   const drift = toChantSettings(config).pipeline.drift;
   const driftOps = (drift?.stacks ?? []).map(driftOpName);
   const schedules = drift?.schedule ? driftOps.map((op) => ({ op, cron: drift.schedule! })) : [];

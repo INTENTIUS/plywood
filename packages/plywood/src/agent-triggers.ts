@@ -29,6 +29,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentOpSpec, agentWords, chantAgentOptions, writeIfChanged, OP_OUTPUT_DIR } from "./agent-jobs";
+import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import { agentOf, type AgentSettings } from "./config/agents";
 import type { RawConfig } from "./config/index";
@@ -87,7 +88,7 @@ export function triggerOpFileText(t: FactTrigger): string {
 }
 
 /** chant's Op spec for one trigger, from plywood.yml's `agent`. */
-export function triggerSpec(chant: ChantProduct, t: FactTrigger, a: AgentSettings, doc: RawConfig, words: ProductWordsInput): Record<string, unknown> {
+export function triggerSpec(chant: ChantProduct, t: FactTrigger, a: AgentSettings, doc: RawConfig, words: ProductWordsInput): ScheduledOpSpec {
   const base = { name: TRIGGER_OPS[t].op, ...chantAgentOptions(a, doc) };
   if (t === "schedule") {
     const s = a.schedule!;
@@ -111,7 +112,7 @@ export async function writeTriggerAgentJobs(chant: ChantProduct, forge: ForgeKin
   const forAgent = agentWords(words);
   const outDir = OP_OUTPUT_DIR[forge];
   for (const t of triggers) {
-    let spec: Record<string, unknown>;
+    let spec: ScheduledOpSpec;
     try {
       spec = triggerSpec(chant, t, a, doc, forAgent);
     } catch (e) {

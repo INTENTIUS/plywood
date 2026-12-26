@@ -18,8 +18,8 @@
  *
  * A failed delivery is a line on stderr and never changes the exit code.
  */
-import type { DriftIssueRecord } from "@intentius/chant/drift-issue";
-import type { ChantNotifyConfig } from "./config/observe";
+import type { SendNotifyOptions } from "@intentius/chant/notify";
+import type { CiProductWords, DriftIssueRecord, DriftNotifyModule, NotifyConfig } from "@intentius/chant/product/api";
 
 /** One stack's read, as the notice reads it. */
 export interface DriftNoticeStack {
@@ -31,18 +31,8 @@ export interface DriftNoticeStack {
   issue?: { action: string };
 }
 
-/** The part of chant plywood calls to send the event. */
-export interface ChantDriftNotify {
-  driftNotifyFields(
-    words: unknown,
-    input: { changed?: string[]; failed?: string[]; fingerprint?: string; stacks?: ReadonlyArray<{ stack: string; records: readonly DriftIssueRecord[] }>; project?: string; environment?: string },
-  ): { drift: { changed: string[]; fingerprint?: string } };
-  productSendOptions(words: unknown, options?: Record<string, unknown>): Record<string, unknown>;
-  makeNotifyEvent(fields: unknown, options?: { env?: NodeJS.ProcessEnv }): unknown;
-  sendNotify(config: unknown, event: unknown, options?: Record<string, unknown>): Promise<Array<{ target: string; ok: boolean; detail: string }>>;
-  /** chant's resolved words for plywood (`assertProductWords`). */
-  words: unknown;
-}
+/** The part of chant plywood calls to send the event, with chant's resolved words for plywood (`assertProductWords`). */
+export type ChantDriftNotify = DriftNotifyModule & { words: CiProductWords };
 
 /** What the run did about the event, for the output. */
 export interface DriftNotice {
@@ -54,20 +44,20 @@ export interface DriftNotice {
 }
 
 /** Whether `notify` takes the drift event. */
-export function notifiesDrift(notify: ChantNotifyConfig | undefined): boolean {
+export function notifiesDrift(notify: NotifyConfig | undefined): boolean {
   return notify !== undefined && (notify.events === undefined || notify.events.includes("drift"));
 }
 
 /** Send the run's drift event, or say why not. */
 export async function sendDriftNotice(input: {
-  notify: ChantNotifyConfig | undefined;
+  notify: NotifyConfig | undefined;
   results: readonly DriftNoticeStack[];
   chant: ChantDriftNotify;
   env: NodeJS.ProcessEnv;
   environment?: string;
   log: (line: string) => void;
   /** Tests pass a loopback fetch. */
-  fetch?: unknown;
+  fetch?: SendNotifyOptions["fetch"];
 }): Promise<DriftNotice | undefined> {
   if (!notifiesDrift(input.notify)) return undefined;
   const drifted = input.results.filter((r) => r.ok && r.drifted > 0);
@@ -79,7 +69,7 @@ export async function sendDriftNotice(input: {
     ...(failed.length ? { failed } : {}),
     ...(input.environment ? { environment: input.environment } : {}),
   });
-  const fingerprint = fields.drift.fingerprint;
+  const fingerprint = fields.drift?.fingerprint;
   if (drifted.every((r) => r.issue?.action === "unchanged")) {
     return { sent: false, reason: "no drift event was sent: every drifted stack's finding is the one its issue already holds", ...(fingerprint ? { fingerprint } : {}) };
   }
@@ -88,24 +78,24 @@ export async function sendDriftNotice(input: {
   return { sent: deliveries.some((d) => d.ok), ...(fingerprint ? { fingerprint } : {}), deliveries, ...(deliveries.some((d) => d.ok) ? {} : { reason: "no drift event was delivered" }) };
 }
 
-let loaded: Promise<Omit<ChantDriftNotify, "words">> | undefined;
+let loaded: Promise<DriftNotifyModule> | undefined;
 
 /** chant's drift fields and notify (chant#4610). */
-export function chantDriftNotify(): Promise<Omit<ChantDriftNotify, "words">> {
+export function chantDriftNotify(): Promise<DriftNotifyModule> {
   loaded ??= (async () => {
     const product = await import("@intentius/chant/ci-product");
     const notify = await import("@intentius/chant/notify");
     return {
-      driftNotifyFields: product.driftNotifyFields as unknown as ChantDriftNotify["driftNotifyFields"],
-      productSendOptions: product.productSendOptions as unknown as ChantDriftNotify["productSendOptions"],
-      makeNotifyEvent: notify.makeNotifyEvent as unknown as ChantDriftNotify["makeNotifyEvent"],
-      sendNotify: notify.sendNotify as unknown as ChantDriftNotify["sendNotify"],
+      driftNotifyFields: product.driftNotifyFields,
+      productSendOptions: product.productSendOptions,
+      makeNotifyEvent: notify.makeNotifyEvent,
+      sendNotify: notify.sendNotify,
     };
   })();
   return loaded;
 }
 
 /** Tests stand in chant's notify; `reset` goes back to the real imports. */
-export function setChantDriftNotifyForTests(fake: Omit<ChantDriftNotify, "words"> | "reset"): void {
+export function setChantDriftNotifyForTests(fake: DriftNotifyModule | "reset"): void {
   loaded = fake === "reset" ? undefined : Promise.resolve(fake);
 }

@@ -12,12 +12,13 @@ import { chantBuildFlags, chantPipelineOptions, imageFor, imageReference, instal
 import { check, ci, passthrough, pipelineShape, preview, type StageIo } from "../src/stages";
 import { TIPS } from "../src/tips";
 import { PRODUCT_WORDS, wordsForJobs } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 /** A fake chant: records each in-process call and answers with `code`. */
 function fakeChant(code = 0) {
   const calls: Array<{ argv: string[]; words: unknown }> = [];
   const pipelines: Array<{ forge: string; env: string; options: ProductPipelineOptions }> = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: (forge, env, options) => {
       pipelines.push({ forge, env, options });
@@ -42,7 +43,7 @@ function fakeChant(code = 0) {
       }
       return code;
     },
-  };
+  });
   return { api, calls, pipelines };
 }
 
@@ -115,7 +116,7 @@ describe("plywood preview", () => {
 
   it("passes each --target to pr-plan on a chant with chant#4620, beside a named stack (plywood#28)", async () => {
     const chant = fakeChant();
-    setChantProductForTests({ ...chant.api });
+    setChantProductForTests(fakeOf<ChantProduct>({ ...chant.api }));
     const urn = "urn:pulumi:prod::shop::aws:sqs/queue:Queue::events";
     expect(await preview(["shop/prod", "--base", "a", "--pr", "1", "--target", urn, "--target", "urn:y"], false, EXIT, io(repo()))).toBe(0);
     const argv = chant.calls[0]!.argv;
@@ -124,7 +125,7 @@ describe("plywood preview", () => {
   });
 
   it("refuses a --target with no value", async () => {
-    setChantProductForTests({ ...fakeChant().api });
+    setChantProductForTests(fakeOf<ChantProduct>({ ...fakeChant().api }));
     expect(await preview(["--base", "a", "--pr", "1", "--target"], false, EXIT, io(repo()))).toBe(1);
   });
 
@@ -248,13 +249,13 @@ describe("plywood run wave", () => {
   /** A chant whose run wave logs through stderr, as chant's op-wave job does, then exits with `code`. */
   function waveChant(code: number, lines: string[]): ChantProduct {
     const chant = fakeChant(code).api;
-    return {
+    return fakeOf<ChantProduct>({
       ...chant,
       runChantInProcess: async () => {
         for (const l of lines) process.stderr.write(`${l}\n`);
         return code;
       },
-    };
+    });
   }
 
   it("explains exit 4 with the approve line chant printed, and leaves the code as it is", async () => {

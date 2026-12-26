@@ -22,7 +22,8 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
+import type { ScheduledOpSpec } from "@intentius/chant/product/api";
+import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import { agentOf, type AgentSettings } from "./config/agents";
 import { CONFIG_NAMES, type RawConfig } from "./config/index";
@@ -44,7 +45,7 @@ export const AGENT_OP_FILE = "ops/plywood-agent.op.ts";
  * the pull request workflow.
  */
 export function agentWords(words: ProductWordsInput): ProductWordsInput {
-  const commands = Object.fromEntries(Object.entries(words.commands).filter(([, c]) => c === "plan" || c === "agent"));
+  const commands = Object.fromEntries(Object.entries(words.commands ?? {}).filter(([, c]) => c === "plan" || c === "agent"));
   return { ...words, commands: { ...commands, agent: "agent" } };
 }
 
@@ -73,9 +74,7 @@ export function agentOpFile(): string {
 /** A stage's runner from plywood's `runners`: one for all, or the stage's over the default. */
 export function stageRunner(runner: ChantRunner | undefined, stage: "preview" | "up" | "drift"): ChantRunnerSpec | undefined {
   if (runner === undefined) return undefined;
-  if (typeof runner === "string" || Array.isArray(runner) || "group" in runner) return runner as ChantRunnerSpec;
-  const staged = runner as Partial<Record<string, ChantRunnerSpec>>;
-  return staged[stage] ?? staged.default;
+  return isOneRunner(runner) ? runner : (runner[stage] ?? runner.default);
 }
 
 /** Paths the agent may not change beside chant's: plywood.yml and the Rego directory. */
@@ -112,7 +111,7 @@ export function driftOpFields(chant: ChantProduct, doc: RawConfig, op: string, r
 }
 
 /** The agent's spec file: productPipelineJobs' Op spec, with plywood's image and lines. */
-export function agentOpSpec(spec: Record<string, unknown>, doc: RawConfig): { ops: unknown[]; options: Record<string, unknown> } {
+export function agentOpSpec(spec: ScheduledOpSpec, doc: RawConfig): { ops: unknown[]; options: Record<string, unknown> } {
   const p = toChantSettings({ doc }).pipeline;
   const engine = chantPipelineOptions({ ...(p.image ? { image: p.image } : {}), ...(p.engineSetup ? { engineSetup: p.engineSetup } : {}) });
   const runner = stageRunner(p.runner, "preview");
@@ -144,7 +143,7 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   const a = agentOf(doc);
   if (!a?.comment) return table.done;
   const forAgent = agentWords(words);
-  let spec: Record<string, unknown> | undefined;
+  let spec: ScheduledOpSpec | undefined;
   try {
     spec = chant.productPipelineJobs(forge, env, { words: forAgent, agent: { name: AGENT_OP, ...chantAgentOptions(a, doc) } }).agent?.spec;
   } catch (e) {

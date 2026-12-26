@@ -36,38 +36,25 @@ import {
   resolveStack,
   STACK_OPS_OP,
   useBackend,
-  type StackOpCommon,
 } from "./stack-ops";
-import type { PulumiStackOpOutcome } from "@intentius/chant-lexicon-pulumi";
+import type { GatedStackAction } from "@intentius/chant-lexicon-pulumi/product";
 import { ACTION_COMMAND, PRODUCT, PRODUCT_WORDS, STACK_OP_WORDS } from "./words";
 
-/** What a finished action returns (`PulumiStackActionResult`). */
-export interface ActionResult {
-  urn: string;
-  engine: string;
-  preview: string;
-  exit: number;
-  tail: string;
-}
-
-/** chant's `gatedStackAction` (lexicons/pulumi/src/stack-ops.ts, chant#4654). */
-export type ChantStackAction = (
-  opts: StackOpCommon & { dir: string; stack: string; urn: string; name?: string; engine?: string; anew?: boolean },
-) => Promise<PulumiStackOpOutcome<ActionResult>>;
+export type { GatedStackAction as ChantStackAction, PulumiStackActionResult as ActionResult } from "@intentius/chant-lexicon-pulumi/product";
 
 /** The approval subject chant asks an action under (`stackActionSubject`). */
 export const actionSubject = (stack: string, name: string): string => `action:${stack}:${name}`;
 
-let cachedAction: Promise<ChantStackAction> | undefined;
+let cachedAction: Promise<GatedStackAction> | undefined;
 
 /** chant's gatedStackAction (chant#4654), loaded on first use. */
-export function chantStackAction(): Promise<ChantStackAction> {
-  cachedAction ??= import("@intentius/chant-lexicon-pulumi").then((m) => m.gatedStackAction as unknown as ChantStackAction);
+export function chantStackAction(): Promise<GatedStackAction> {
+  cachedAction ??= import("@intentius/chant-lexicon-pulumi").then((m) => m.gatedStackAction );
   return cachedAction;
 }
 
 /** Tests stand in a fake gatedStackAction. `reset` goes back to the real import. */
-export function setChantStackActionForTests(fake: ChantStackAction | "reset"): void {
+export function setChantStackActionForTests(fake: GatedStackAction | "reset"): void {
   cachedAction = fake === "reset" ? undefined : Promise.resolve(fake);
 }
 

@@ -25,6 +25,7 @@
  *
  * Nothing here runs pulumi, plunge or git.
  */
+import type { OpWavesSpec } from "@intentius/chant/op";
 import type { PipelineConfigInput, PipelineDeclaration, PipelineEnvironmentConfig } from "@intentius/chant/pipeline";
 import { approvalOf, approvalSet, gateOf, quorumOf, RULES_DEFAULT_APPROVAL, type ApprovalRulesSettings } from "./config/approval";
 import { promotionOf, promotionTargets, stageTargetsOf, type PromotionStack } from "./config/promotion";
@@ -49,13 +50,7 @@ const OWN_KEYS = new Set(["targets", "config", "secrets", "imports", "risk", "re
 const STRICTNESS: Record<ChantGatePolicy, number> = { never: 0, "on-destructive": 1, always: 2 };
 
 /** A wave as the waves spec holds it. */
-export interface SpecWave {
-  name: string;
-  gate?: ChantGatePolicy;
-  canary?: boolean;
-  runs: Array<{ target: string; input?: Record<string, unknown>; [k: string]: unknown }>;
-  [k: string]: unknown;
-}
+export type SpecWave = PipelineConfigInput["waves"][string][number];
 
 /** One stack as a later stage's run takes it: its key and the pulumi-up step's input there. */
 export interface StageStack {
@@ -93,7 +88,7 @@ export function canaryWhereItHolds(waves: Readonly<Record<string, readonly SpecW
     out[env] = list.map((w) => {
       if (w.canary !== true || (list.length > 1 && (soakChecks(w.soak) > 0 || soakChecks(stageSoak) > 0))) return w;
       const { canary: _canary, ...rest } = w;
-      return rest as SpecWave;
+      return rest;
     });
   }
   return out;
@@ -127,7 +122,7 @@ export function stageWaves(first: readonly SpecWave[], promotion: readonly strin
       });
       const own = Object.values(stacks).filter((s) => runs.some((r) => r.target === s.key) && s.gate !== undefined).map((s) => s.gate!);
       const strictest = own.reduce<ChantGatePolicy | undefined>((a, b) => (a === undefined || STRICTNESS[b] > STRICTNESS[a] ? b : a), undefined);
-      return { ...rest, ...(strictest ? { gate: strictest } : {}), runs } as SpecWave;
+      return { ...rest, ...(strictest ? { gate: strictest } : {}), runs };
     });
   }
   return { waves: out, problems };
@@ -189,19 +184,19 @@ export function chantEnvironment(entry: Record<string, unknown> | undefined, doc
 }
 
 /** The op-waves settings every stage shares, from the waves spec: chant's `defaults`. */
-export function pipelineDefaults(spec: Record<string, unknown>, doc: RawConfig): NonNullable<PipelineConfigInput["defaults"]> {
-  const out: Record<string, unknown> = {};
-  for (const k of ["op", "step", "runner", "notify", "hooks", "holds", "point"]) if (spec[k] !== undefined) out[k] = structuredClone(spec[k]);
-  if (isObject(spec.approvals)) {
+export function pipelineDefaults(spec: OpWavesSpec, doc: RawConfig): NonNullable<PipelineConfigInput["defaults"]> {
+  const { op, step, runner, notify, hooks, holds, point } = structuredClone(spec);
+  const out: NonNullable<PipelineConfigInput["defaults"]> = Object.fromEntries(Object.entries({ op, step, runner, notify, hooks, holds, point }).filter(([, v]) => v !== undefined));
+  if (spec.approvals) {
     const { quorum: _quorum, ...approvals } = spec.approvals;
     if (Object.keys(approvals).length) out.approvals = approvals;
   }
   // The risk score the first stage's waves make, which a promote into a later stage reads (chant#5387).
   const approveAbove = isObject(doc.risk) && typeof doc.risk.approve_above === "number" ? doc.risk.approve_above : undefined;
-  if (approveAbove !== undefined) out.holds = { ...(isObject(out.holds) ? out.holds : {}), risk: { ...(isObject((out.holds as Record<string, unknown> | undefined)?.risk) ? ((out.holds as Record<string, unknown>).risk as Record<string, unknown>) : {}), approveAbove } };
+  if (approveAbove !== undefined) out.holds = { ...out.holds, risk: { ...out.holds?.risk, approveAbove } };
   const replan = replanDependentsOf(doc.replan_dependents);
   if (replan) out.replanDependents = replan;
-  return out as NonNullable<PipelineConfigInput["defaults"]>;
+  return out;
 }
 
 /** What {@link pipelineInput} takes. */
@@ -210,9 +205,9 @@ export interface PipelineInputs {
   /** Each stage's waves (src/pipeline.ts {@link stageWaves}). */
   waves: Record<string, SpecWave[]>;
   /** The waves spec the first stage's waves come from, for the defaults. */
-  spec: Record<string, unknown>;
+  spec: OpWavesSpec;
   /** The waves spec's `control`, told once the first stage updated. */
-  control?: Record<string, unknown>;
+  control?: OpWavesSpec["control"];
 }
 
 /** chant's `pipelineFromConfig` input from plywood.yml. */
@@ -228,10 +223,10 @@ export function pipelineInput(i: PipelineInputs): PipelineConfigInput {
     ...(doc.approval_rules !== undefined ? { approvalRules: quorumOf(doc.approval_rules as ApprovalRulesSettings) as PipelineConfigInput["approvalRules"] } : {}),
     gate: gateOf(doc),
     approval: approvalOf(doc),
-    waves: canaryWhereItHolds(i.waves, doc) as unknown as PipelineConfigInput["waves"],
+    waves: canaryWhereItHolds(i.waves, doc),
     defaults: pipelineDefaults(i.spec, doc),
     release: { cut: release.cut !== false, label: typeof release.label === "string" ? release.label : "auto", bin: BIN.split(" ") },
-    ...(i.control ? { control: i.control as unknown as PipelineConfigInput["control"] } : {}),
+    ...(i.control ? { control: i.control } : {}),
     ...(isObject(doc.recheck) && typeof doc.recheck.schedule === "string" ? { recheck: { schedule: doc.recheck.schedule } } : {}),
   };
 }

@@ -22,7 +22,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { OpWaveHook, OpWaveHookMoment, OpWaveHooks } from "@intentius/chant/op";
+import type { OpWaveHook, OpWaveHookMoment, OpWaveHooks, OpWavesSpec } from "@intentius/chant/op";
 import { opWaveHookRuns } from "@intentius/chant/op";
 import { prLoopHooksOf } from "@intentius/chant/components/pr-hooks";
 import { parseDeclaration } from "@intentius/chant/workspace/declaration";
@@ -68,11 +68,6 @@ export function rootHooksOf(declaration: DeclarationText, root: string): Partial
   return prLoopHooksOf(parsed, memberAtCwd({ declaration: parsed, rootOnDisk: root }, root));
 }
 
-interface SpecLike {
-  hooks?: OpWaveHooks;
-  waves?: Array<{ runs?: Array<{ target?: unknown }> }>;
-}
-
 /**
  * One hook as a waves spec takes it: with `targets`, the stacks whose
  * component the patterns match. Undefined when they match none.
@@ -87,8 +82,8 @@ function waveHook(hook: OpWaveHook, stacks: readonly string[]): OpWaveHook | und
  * The waves spec's `hooks` for `hooks`, the pull request jobs' hooks by
  * moment, over the stacks `spec`'s waves update. Undefined when none is left.
  */
-export function specHooksOf(hooks: Partial<Record<OpWaveHookMoment, OpWaveHook[]>>, spec: SpecLike): OpWaveHooks | undefined {
-  const stacks = (spec.waves ?? []).flatMap((w) => (w.runs ?? []).map((r) => r.target)).filter((t): t is string => typeof t === "string");
+export function specHooksOf(hooks: Partial<Record<OpWaveHookMoment, OpWaveHook[]>>, spec: Pick<OpWavesSpec, "waves">): OpWaveHooks | undefined {
+  const stacks = (spec.waves ?? []).flatMap((w) => (w.runs ?? []).map((r) => r.target));
   const out: { before?: Record<string, OpWaveHook[]>; after?: Record<string, OpWaveHook[]> } = {};
   for (const [moment, [side, stage]] of Object.entries(SPEC_PLACE) as Array<[OpWaveHookMoment, readonly ["before" | "after", string]]>) {
     const list = (hooks[moment] ?? []).map((h) => waveHook(h, stacks)).filter((h): h is OpWaveHook => h !== undefined);
@@ -104,13 +99,12 @@ export function specHooksOf(hooks: Partial<Record<OpWaveHookMoment, OpWaveHook[]
  * The spec's `hooks.apply.runBy` and each wave's own hooks stay as they are.
  * Without a declaration, the spec comes back unchanged.
  */
-export function withDeclarationHooks<T>(spec: T, declaration: DeclarationText | undefined, root: string): T {
-  if (!declaration || !spec || typeof spec !== "object") return spec;
-  const s = spec as T & SpecLike;
-  const hooks = specHooksOf(rootHooksOf(declaration, root), s);
-  const runBy = (s.hooks as { apply?: { runBy?: unknown } } | undefined)?.apply;
-  const next: OpWaveHooks | undefined = hooks || runBy ? { ...(hooks ?? {}), ...(runBy ? { apply: structuredClone(runBy) as OpWaveHooks["apply"] } : {}) } : undefined;
-  const { hooks: _old, ...rest } = s as SpecLike & Record<string, unknown>;
+export function withDeclarationHooks<T extends OpWavesSpec | undefined>(spec: T, declaration: DeclarationText | undefined, root: string): T {
+  if (!declaration || !spec) return spec;
+  const hooks = specHooksOf(rootHooksOf(declaration, root), spec);
+  const runBy = spec.hooks?.apply;
+  const next: OpWaveHooks | undefined = hooks || runBy ? { ...hooks, ...(runBy ? { apply: structuredClone(runBy) } : {}) } : undefined;
+  const { hooks: _old, ...rest } = spec;
   // `hooks` goes before `waves`, where a person reading the file looks for it.
   if (!next) return rest as T;
   const out: Record<string, unknown> = {};

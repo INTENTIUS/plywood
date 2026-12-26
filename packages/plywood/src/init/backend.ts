@@ -13,27 +13,14 @@
  * chant#4558): versioning, a lifecycle rule that expires noncurrent
  * versions, and the public access block. The check only reads.
  */
+import type { BucketCheckModule, BucketReport, BucketTarget } from "@intentius/chant/product/api";
 import type { DetectedProject } from "./detect";
 
-export type BucketStore = "s3" | "gcs" | "azblob";
-
-/** The part of chant's `BucketReport` init prints. */
-export interface BucketReport {
-  store: BucketStore;
-  bucket: string;
-  namespaces: string[];
-  correct: boolean;
-  settings: Array<{ setting: string; verdict: "ok" | "fail" | "unreadable"; found: string; unwaivable: boolean; fix?: string }>;
-}
-
-/** What plywood calls from `@intentius/chant/bucket-check`. */
-export interface ChantBucketCheck {
-  checkBucket(target: Record<string, unknown>, options?: { namespaces?: readonly string[] }): Promise<BucketReport>;
-}
+export type { BucketCheckModule as ChantBucketCheck, BucketReport } from "@intentius/chant/product/api";
 
 /** A backend URL's bucket, as chant's check takes it, or why it cannot be checked. */
-export type BucketTarget =
-  | { ok: true; target: Record<string, unknown>; namespaces: string[]; label: string }
+export type BackendBucket =
+  | { ok: true; target: BucketTarget; namespaces: string[]; label: string }
   | { ok: false; reason: string; label: string };
 
 export interface StackBackend {
@@ -76,7 +63,7 @@ function namespaceOf(prefix: string): string {
  * needs taken from the environment. A real store's credentials come from
  * chant's default chains, never from here.
  */
-export function bucketTarget(url: string, env: NodeJS.ProcessEnv): BucketTarget | undefined {
+export function bucketTarget(url: string, env: NodeJS.ProcessEnv): BackendBucket | undefined {
   const stock = stockUrl(url);
   let u: URL;
   try {
@@ -89,7 +76,7 @@ export function bucketTarget(url: string, env: NodeJS.ProcessEnv): BucketTarget 
     const q = u.searchParams;
     const region = q.get("region") ?? env.AWS_REGION ?? env.AWS_DEFAULT_REGION ?? "us-east-1";
     const rawEndpoint = q.get("endpoint") ?? env.AWS_ENDPOINT_URL_S3 ?? env.AWS_ENDPOINT_URL;
-    const target: Record<string, unknown> = { store: "s3", bucket: u.hostname, region };
+    const target: Extract<BucketTarget, { store: "s3" }> = { store: "s3", bucket: u.hostname, region };
     if (rawEndpoint) {
       const endpoint = /^https?:\/\//.test(rawEndpoint) ? rawEndpoint : `${q.get("disableSSL") === "true" ? "http" : "https"}://${rawEndpoint}`;
       if (!env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
@@ -105,7 +92,7 @@ export function bucketTarget(url: string, env: NodeJS.ProcessEnv): BucketTarget 
     return { ok: true, target, namespaces: [namespaceOf(u.pathname)], label };
   }
   if (u.protocol === "gs:") {
-    const target: Record<string, unknown> = { store: "gcs", bucket: u.hostname };
+    const target: Extract<BucketTarget, { store: "gcs" }> = { store: "gcs", bucket: u.hostname };
     const emulator = env.STORAGE_EMULATOR_HOST;
     if (emulator) {
       target.endpoint = /^https?:\/\//.test(emulator) ? emulator : `http://${emulator}`;
@@ -120,7 +107,7 @@ export function bucketTarget(url: string, env: NodeJS.ProcessEnv): BucketTarget 
     if (!account || !subscriptionId || !resourceGroup) {
       return { ok: false, label, reason: "checking an Azure container needs its storage account (storage_account= in the URL, or AZURE_STORAGE_ACCOUNT), AZURE_SUBSCRIPTION_ID and AZURE_RESOURCE_GROUP" };
     }
-    const target: Record<string, unknown> = { store: "azblob", subscriptionId, resourceGroup, account, container: u.hostname };
+    const target: Extract<BucketTarget, { store: "azblob" }> = { store: "azblob", subscriptionId, resourceGroup, account, container: u.hostname };
     if (env.AZURE_ARM_ENDPOINT) {
       if (!env.AZURE_ARM_TOKEN) return { ok: false, label, reason: `the account is on ${env.AZURE_ARM_ENDPOINT}, and checking it needs AZURE_ARM_TOKEN` };
       target.endpoint = env.AZURE_ARM_ENDPOINT;
@@ -131,16 +118,16 @@ export function bucketTarget(url: string, env: NodeJS.ProcessEnv): BucketTarget 
   return undefined;
 }
 
-let cached: Promise<ChantBucketCheck> | undefined;
+let cached: Promise<BucketCheckModule> | undefined;
 
 /** chant's bucket check (chant#4558). */
-export function chantBucketCheck(): Promise<ChantBucketCheck> {
-  cached ??= import("@intentius/chant/bucket-check").then((m) => m as unknown as ChantBucketCheck);
+export function chantBucketCheck(): Promise<BucketCheckModule> {
+  cached ??= import("@intentius/chant/bucket-check");
   return cached;
 }
 
 /** Tests stand in a fake check. `reset` goes back to the real import. */
-export function setBucketCheckForTests(fake: ChantBucketCheck | "reset"): void {
+export function setBucketCheckForTests(fake: BucketCheckModule | "reset"): void {
   cached = fake === "reset" ? undefined : Promise.resolve(fake);
 }
 

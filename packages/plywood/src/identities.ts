@@ -22,15 +22,16 @@ import type { JobSettings } from "./config/jobs";
 import { environmentFor } from "./jobs";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { targetGlobMatch } from "@intentius/chant/ci-identity";
-import { toChantSettings } from "./chant-config";
+import { targetGlobMatch, type CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
+import { isOneRunner, toChantSettings, type ChantRunner } from "./chant-config";
 import { chantIdentityOf, IDENTITY_CLOUDS, pulumiCloudOf, stackIdentities, type IdentityCloud } from "./config/identity";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
 import { stacksOf } from "./config/stacks";
 import type { ExitTable } from "./exit-codes";
 import { takeFlag, usage, type StageIo } from "./stages";
 import { CLOUD_NAMES, NO_IDENTITY, PRODUCT, PRODUCT_WORDS } from "./words";
-import type { ChantRunner } from "./chant-config";
+import type { ContractPipeline, ForgeCheckModule, ForgeTarget } from "@intentius/chant/product/api";
+import type { ForgeKind } from "./chant-product";
 
 export interface StackIdentityRow {
   stack: string;
@@ -106,75 +107,25 @@ export function configIdentities(args: string[], json: boolean, table: ExitTable
   return table.done;
 }
 
-/** The forge plywood's jobs run on. */
-type Forge = "github" | "gitlab" | "forgejo";
-const FORGES: readonly Forge[] = ["github", "gitlab", "forgejo"];
+/** The forges plywood's jobs run on. */
+const FORGES: readonly ForgeKind[] = ["github", "gitlab", "forgejo"];
 
-/** The part of chant's `ForgeTarget` plywood reads. */
-export interface ChantForgeTarget {
-  kind: Forge;
-  host: string;
-  repo: string;
-}
+export type { ContractPipeline as ChantContractPipeline, ForgeCheckModule as ChantForgeCheck, ForgeCheckResult as ChantForgeCheckResult, ForgeTarget as ChantForgeTarget, LiveRepository as ChantLiveRepository } from "@intentius/chant/product/api";
 
-/** What the forge read adds to the contract (chant `LiveRepository`). */
-export interface ChantLiveRepository {
-  defaultBranch?: string;
-  path?: string;
-  ownerId?: string;
-  repoId?: string;
-}
-
-/** The part of chant's `ForgeCheckResult` plywood reads. */
-export interface ChantForgeCheckResult {
-  ok: boolean;
-  rows: Array<{ status: string; where?: string }>;
-}
-
-/** One pipeline of chant's `pipelineContract` (`ContractPipeline`). */
-export interface ChantContractPipeline {
-  name: string;
-  identity: unknown;
-  member?: string;
-  applyRunner?: { labels: string[]; group?: string };
-  /** The forge environment the up jobs run in (plywood.yml `environments`, plywood#29). */
-  forgeEnvironment?: string;
-}
-
-/** What plywood calls from `@intentius/chant/forge-check` and `resolveCloudIdentity` from ci-identity. */
-export interface ChantForgeCheck {
-  forgeCheck(
-    input: { target: ChantForgeTarget; contract: (live: ChantLiveRepository) => unknown; words?: unknown; file?: string; requireClouds?: boolean },
-    deps: { fetch: typeof fetch; env: NodeJS.ProcessEnv },
-  ): Promise<ChantForgeCheckResult>;
-  forgeCheckExit(r: ChantForgeCheckResult): number;
-  describeForgeCheck(r: ChantForgeCheckResult): string;
-  forgeCheckTarget(env: Record<string, string | undefined>, opts?: { kind?: Forge; repo?: string; tokenEnv?: string }): ChantForgeTarget;
-  pipelineContract(input: {
-    forge: Forge;
-    repository: { host: string; path: string; defaultBranch: string; ownerId?: string; repoId?: string };
-    pipelines: ChantContractPipeline[];
-    words?: unknown;
-    /** The ref gate's status, required on the default branch (chant#4913). */
-    refGateStatus?: string;
-  }): unknown;
-  resolveCloudIdentity(decl: unknown, env: string, member?: string): unknown;
-}
-
-let forgeCheckModule: Promise<ChantForgeCheck> | undefined;
+let forgeCheckModule: Promise<ForgeCheckModule> | undefined;
 
 /** chant's forge check (`@intentius/chant/forge-check`) with ci-identity's `resolveCloudIdentity`, loaded on first use. */
-export function chantForgeCheck(): Promise<ChantForgeCheck> {
+export function chantForgeCheck(): Promise<ForgeCheckModule> {
   forgeCheckModule ??= (async () => {
     const fc = await import("@intentius/chant/forge-check");
     const { resolveCloudIdentity } = await import("@intentius/chant/ci-identity");
-    return { ...fc, resolveCloudIdentity } as unknown as ChantForgeCheck;
+    return { ...fc, resolveCloudIdentity };
   })();
   return forgeCheckModule;
 }
 
 /** Tests stand in a fake chant forge check. `reset` goes back to the real import. */
-export function setChantForgeCheckForTests(fake: ChantForgeCheck | "reset"): void {
+export function setChantForgeCheckForTests(fake: ForgeCheckModule | "reset"): void {
   forgeCheckModule = fake === "reset" ? undefined : Promise.resolve(fake);
 }
 
@@ -193,24 +144,21 @@ export function workspaceMembers(root: string): string[] {
 /** The up jobs' runner as chant's contract names it, from plywood.yml's `runner`. */
 export function upRunner(runner: ChantRunner | undefined): { labels: string[]; group?: string } | undefined {
   if (runner === undefined) return undefined;
-  const staged = typeof runner === "object" && !Array.isArray(runner) && !("group" in runner);
-  const spec = staged ? ((runner as Record<string, unknown>).up ?? (runner as Record<string, unknown>).default) : runner;
+  const spec = isOneRunner(runner) ? runner : (runner.up ?? runner.default);
   if (spec === undefined) return undefined;
   if (typeof spec === "string") return { labels: [spec] };
-  if (Array.isArray(spec)) return { labels: spec.filter((l): l is string => typeof l === "string") };
-  const g = spec as { group?: unknown; labels?: unknown };
-  return typeof g.group === "string" ? { labels: Array.isArray(g.labels) ? (g.labels as string[]) : [], group: g.group } : undefined;
+  return "group" in spec ? { labels: [...(spec.labels ?? [])], group: spec.group } : { labels: [...spec] };
 }
 
 /** One pipeline per workspace member that some rule covers in `env`, as chant's generated pipelines name them. */
 export function contractPipelines(
-  fc: Pick<ChantForgeCheck, "resolveCloudIdentity">,
-  cloud: unknown,
+  fc: Pick<ForgeCheckModule, "resolveCloudIdentity">,
+  cloud: CloudIdentityDeclaration | undefined,
   env: string,
   members: readonly string[],
   runner?: ChantRunner,
   jobs?: Pick<JobSettings, "environments">,
-): ChantContractPipeline[] {
+): ContractPipeline[] {
   const applyRunner = upRunner(runner);
   const list: (string | undefined)[] = members.length ? [...members] : [undefined];
   return list.flatMap((member) => {
@@ -259,8 +207,8 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
     return table.failed;
   }
   const settings = toChantSettings(config);
-  const kind = (forgeFlag ?? settings.pipeline.forge?.kind) as Forge | undefined;
-  let target: ChantForgeTarget;
+  const kind = (forgeFlag ?? settings.pipeline.forge?.kind) as ForgeKind | undefined;
+  let target: ForgeTarget;
   try {
     target = fc.forgeCheckTarget(io.env, { ...(kind && (FORGES as readonly string[]).includes(kind) ? { kind } : {}), ...(flags["--repo"] ? { repo: flags["--repo"] } : {}) });
   } catch (e) {

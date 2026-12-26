@@ -18,11 +18,12 @@ import { EXIT } from "../src/exit-codes";
 import { DECIDE_LEFT_OFF, ci, preview, respondArgv, writtenNotes, type StageIo } from "../src/stages";
 import { up } from "../src/up";
 import { driftIssueWords, PRODUCT_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 function fakeChant(extra: Partial<ChantProduct> = {}, file = "jobs:\n  plan:\n    steps:\n      - run: npx --no-install plywood components pr-plan\n") {
   const calls: string[][] = [];
   const pipelines: ProductPipelineOptions[] = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: (_forge, _env, options) => {
       pipelines.push(options);
@@ -47,7 +48,7 @@ function fakeChant(extra: Partial<ChantProduct> = {}, file = "jobs:\n  plan:\n  
       return 0;
     },
     ...extra,
-  };
+  });
   return { api, calls, pipelines };
 }
 
@@ -233,14 +234,14 @@ describe("the drift jobs' identities (chant#4631)", () => {
 });
 
 describe("drift attribution (chant#4632)", () => {
-  const audit: ChantAudit = {
+  const audit: ChantAudit = fakeOf<ChantAudit>({
     parseAuditLogSetting: (t) => (t.startsWith("aws") ? { cloud: "aws", ...(t.includes(":") ? { region: t.split(":")[1]! } : {}) } : { error: "not aws" }),
     attributeDrift: async (doc, o) => ({
       attributions: (doc.records as Array<{ address: string }>).map((r) => ({ member: "shop/dev", address: r.address, path: "tags", actor: "human", source: "audit", detail: `PutTags by alice in ${JSON.stringify(o?.auditLogs)}` })),
       notes: [],
     }),
     routeAttributions: (a) => ({ lines: a.map((x) => `- human edit: \`${x.address}\` \`${x.path}\` (audit log: ${x.detail})`) }),
-  };
+  });
 
   it("names who changed each attribute from the stack's audit log", async () => {
     const lines = await attributeStack({ audit, logs: { "shop/*": "aws:eu-west-1" } }, "shop/dev", { records: [{ address: "urn:b", status: "drifted" }] });
@@ -266,7 +267,7 @@ describe("the bin passes chant's check-job and audit-log through (chant#4624, #4
   });
 
   it("leaves with check-job's 9 when the guard refuses the job (chant#4624)", async () => {
-    setChantProductForTests({ ...fakeChant().api, runChantInProcess: async () => 9 });
+    setChantProductForTests(fakeOf<ChantProduct>({ ...fakeChant().api, runChantInProcess: async () => 9 }));
     const c: Io = { out: () => {}, err: () => {} };
     expect(await main(["ci", "check-job"], c)).toBe(9);
   });

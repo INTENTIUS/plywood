@@ -18,6 +18,7 @@
  * and is named, as is a reference to a stack this repository does not list.
  */
 import { join } from "node:path";
+import type { StackReferenceModule } from "@intentius/chant-lexicon-pulumi/product";
 import type { InitStack } from "./init/render";
 
 /** One stack that updates after another: `reader` reads `upstream`'s outputs, or plywood.yml says so. */
@@ -33,42 +34,30 @@ export interface StackOrder {
   outside: Array<{ stack: string; reference: string; why: string }>;
 }
 
-/** What plywood calls from `@intentius/chant-lexicon-pulumi` (chant#4547) and its `/run` (chant#4546). */
-interface PulumiReferenceReader {
-  pulumiStackReferences(exported: unknown): Array<{ name: string; project?: string; stack: string }>;
-  stackReferenceOwner(
-    ref: { name: string; project?: string; stack: string },
-    reader: { component: string; project: string },
-    owners: ReadonlyArray<{ component: string; project: string; stack: string }>,
-  ): { owner: { component: string } } | { outside: string };
-  memberExportOf(dir: string, opts?: { stack?: string }): Promise<unknown>;
-  readMemberExport(dir: string): unknown;
-}
-
-let cached: Promise<PulumiReferenceReader> | undefined;
+let cached: Promise<StackReferenceModule> | undefined;
 
 /** chant's StackReference reader (chant#4547) and its export reads (chant#4546). */
-export function chantReferenceReader(): Promise<PulumiReferenceReader> {
+export function chantReferenceReader(): Promise<StackReferenceModule> {
   cached ??= (async () => {
     const lexicon = await import("@intentius/chant-lexicon-pulumi");
     const run = await import("@intentius/chant-lexicon-pulumi/run");
     return {
-      pulumiStackReferences: lexicon.pulumiStackReferences as unknown as PulumiReferenceReader["pulumiStackReferences"],
-      stackReferenceOwner: lexicon.stackReferenceOwner as unknown as PulumiReferenceReader["stackReferenceOwner"],
-      memberExportOf: run.memberExportOf as unknown as PulumiReferenceReader["memberExportOf"],
-      readMemberExport: lexicon.readMemberExport as unknown as PulumiReferenceReader["readMemberExport"],
+      pulumiStackReferences: lexicon.pulumiStackReferences,
+      stackReferenceOwner: lexicon.stackReferenceOwner,
+      memberExportOf: run.memberExportOf,
+      readMemberExport: lexicon.readMemberExport,
     };
   })();
   return cached;
 }
 
 /** Tests stand in a reader. `reset` goes back to the real import. */
-export function setReferenceReaderForTests(fake: PulumiReferenceReader | "reset"): void {
+export function setReferenceReaderForTests(fake: StackReferenceModule | "reset"): void {
   cached = fake === "reset" ? undefined : Promise.resolve(fake);
 }
 
 /** The stack's last export, as chant reads it for the stack's own reads. */
-async function exportOf(reader: PulumiReferenceReader, root: string, s: Pick<InitStack, "dir" | "stack">): Promise<unknown> {
+async function exportOf(reader: StackReferenceModule, root: string, s: Pick<InitStack, "dir" | "stack">): Promise<unknown> {
   const dir = join(root, s.dir);
   try {
     const found = await reader.memberExportOf(dir, { stack: s.stack });

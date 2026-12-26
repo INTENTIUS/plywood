@@ -13,11 +13,12 @@ import { approvalStatusTarget, approve, approveTarget, carryArgv, override, read
 import { parseConfig } from "../src/config/index";
 import { PRODUCT_WORDS } from "../src/words";
 import { unwrapWavesSpec } from "../src/waves-workflow";
+import { fakeOf } from "./fake-of";
 
 /** A fake chant: records each in-process call and answers from `codes` in turn (then 0). */
 function fakeChant(codes: number[] = [], onCall?: (argv: string[]) => void) {
   const calls: Array<{ argv: string[]; words: unknown }> = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: (_forge, _env, options) => {
       const words = options.words as typeof PRODUCT_WORDS;
@@ -46,7 +47,7 @@ function fakeChant(codes: number[] = [], onCall?: (argv: string[]) => void) {
       onCall?.(argv);
       return codes.shift() ?? 0;
     },
-  };
+  });
   return { api, calls };
 }
 
@@ -182,7 +183,7 @@ describe("plywood approve up on waves that take the pull request's approval (cha
 describe("plywood approve posts plywood/approval again (chant#4630 ruling)", () => {
   const withFloor = (codes: number[] = []) => {
     const chant = fakeChant(codes);
-    setChantProductForTests({ ...chant.api, opWavesPostsApprovalStatus });
+    setChantProductForTests(fakeOf<ChantProduct>({ ...chant.api, opWavesPostsApprovalStatus }));
     return chant;
   };
   const refresh = (branch: string, forge: string) => ["run", "wave", "--spec", WAVES_SPEC_FILE, "--approval-status", "--open", "--branch", branch, "--forge", forge];
@@ -351,7 +352,7 @@ describe("wave jobs in the generated workflow", () => {
 function chant4607(pending: PendingGateByPlan[] = [], codes: number[] = [], onCall?: (argv: string[]) => void) {
   const base = fakeChant(codes, onCall);
   const reads: Array<{ digest: string; options: unknown }> = [];
-  const order = ["approved", "mergeable", "undiverged", "checks"];
+  const order = ["approved", "mergeable", "undiverged", "checks"] as const;
   base.api.pendingGatesByPlan = async (digest, options) => {
     reads.push({ digest, options });
     return pending;
@@ -360,7 +361,7 @@ function chant4607(pending: PendingGateByPlan[] = [], codes: number[] = [], onCa
   return { ...base, reads };
 }
 
-const gate = (op: string, pr: number, member?: string): PendingGateByPlan => ({ op, gate: "up", pr, ...(member ? { member } : {}), matched: "planDigest", timestamp: "2026-10-27T10:00:00Z" });
+const gate = (op: string, pr: number, member?: string): PendingGateByPlan => ({ op, gate: "up", pr, ...(member ? { member } : {}), matched: "planDigest", timestamp: "2026-10-27T10:00:00Z", expiresAt: "2026-11-03T10:00:00Z" });
 
 describe("plywood approve up without --pr (plywood#26, chant#4607)", () => {
   it("finds the pull request from the digest and approves its op", async () => {

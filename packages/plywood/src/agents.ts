@@ -26,6 +26,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { McpToolContribution, ProductMcpContext, ProductMcpHook } from "@intentius/chant/product/api";
 import { toChantSettings } from "./chant-config";
 import { type ChantProduct, type ForgeKind } from "./chant-product";
 import { configCheck } from "./config-check";
@@ -38,32 +39,11 @@ import { takeFlag, usage, withChant, type StageIo } from "./stages";
 import { tipLines, TIPS } from "./tips";
 import { BIN, PR_GATE, PRODUCT, PRODUCT_WORDS, TAGLINE, TEMPLATE_REQUEST_WORDS, VERBS, type ProductWordsInput } from "./words";
 
-interface PlywoodMcpToolBase {
-  name: string;
-  description: string;
-  inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
-  handler: (params: Record<string, unknown>) => Promise<unknown>;
-}
-
 /** chant's `McpToolContribution`, as plywood fills it: a read tool, or a tool that opens a pull request (`forgeWrite`, served on `--propose` only, chant#4655). */
-export type PlywoodMcpTool = (PlywoodMcpToolBase & { readOnly: true; forgeWrite?: never }) | (PlywoodMcpToolBase & { forgeWrite: true; readOnly?: never });
-
-/** What chant hands the hook's `tools`. */
-export interface PlywoodMcpContext {
-  cwd: string;
-  readOnly: boolean;
-  propose?: boolean;
-}
+export type PlywoodMcpTool = McpToolContribution & ({ readOnly: true; forgeWrite?: never } | { forgeWrite: true; readOnly?: never });
 
 /** chant's `ProductMcpHook` (chant#4555), as plywood fills it; `propose` is chant#4655's tier. */
-export interface PlywoodMcpHook {
-  product: string;
-  tools(ctx: PlywoodMcpContext): PlywoodMcpTool[];
-  reportUrl?: string;
-  readOnly: true;
-  propose?: boolean;
-  instructions: string;
-}
+export type PlywoodMcpHook = ProductMcpHook & { tools(ctx: ProductMcpContext): PlywoodMcpTool[]; readOnly: true; instructions: string };
 
 /** The verbs that need a person, for `plywood:verbs`: an agent opens a pull request and leaves these to a person. */
 export const PERSON_VERBS = ["up", "approve", "override"] as const;

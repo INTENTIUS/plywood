@@ -23,6 +23,9 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { CiResponses } from "@intentius/chant/ci-product";
+import type { OpWavesSpec } from "@intentius/chant/op";
+import type { ControlTarget } from "@intentius/chant/product/api";
 import { chantProduct, type ChantProduct, type ForgeKind, type ProductPipelineJobs } from "./chant-product";
 import { toChantSettings, type ChantWaveSummary } from "./chant-config";
 import { DEFAULT_KEY_ENV } from "./config/agents";
@@ -46,6 +49,7 @@ import { writeReviewJobs } from "./agents";
 import { writeAgentJobs } from "./agent-jobs";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
 import type { AgentSettings } from "./config/agents";
+import type { PrLoopJobOptions } from "./jobs";
 import { COMMENT_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
 
 export interface StageIo {
@@ -175,15 +179,15 @@ export async function check(args: string[], json: boolean, table: ExitTable, io:
  * refusal on, and warns until then; plywood prints what chant says.
  */
 export async function quorumFindings(cwd: string): Promise<{ warnings: string[]; refusals: string[] }> {
-  let spec: unknown;
+  let spec: OpWavesSpec | undefined;
   try {
     spec = readWavesSpec(cwd);
   } catch {
     return { warnings: [], refusals: [] };
   }
-  if (!spec || typeof spec !== "object" || !Array.isArray((spec as { waves?: unknown }).waves)) return { warnings: [], refusals: [] };
+  if (!Array.isArray(spec?.waves)) return { warnings: [], refusals: [] };
   const op = await import("@intentius/chant/op");
-  return op.opWavesQuorumFindings(spec as Parameters<typeof op.opWavesQuorumFindings>[0], await op.opWavesProofSourcesAt(cwd));
+  return op.opWavesQuorumFindings(spec, await op.opWavesProofSourcesAt(cwd));
 }
 
 /**
@@ -247,9 +251,9 @@ export const WORKFLOW_FILE: Readonly<Record<ForgeKind, string>> = {
 };
 
 /** The waves spec the merge applies, `.chant/op-waves/pulumi-up.spec.json`, when the repository has one. */
-export function readWavesSpec(cwd: string): unknown {
+export function readWavesSpec(cwd: string): OpWavesSpec | undefined {
   const file = join(cwd, ".chant/op-waves", `${OP_NAME}.spec.json`);
-  return existsSync(file) ? unwrapWavesSpec(JSON.parse(readFileSync(file, "utf8"))) : undefined;
+  return existsSync(file) ? (unwrapWavesSpec(JSON.parse(readFileSync(file, "utf8"))) as OpWavesSpec) : undefined;
 }
 
 /** What the pipeline has jobs for, from plywood.yml and the forge. */
@@ -302,7 +306,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
   const output = outFlag.value ?? WORKFLOW_FILE[forge];
 
   return withChant(`${PRODUCT} ci`, table, io, async (chant) => {
-    let waves: unknown;
+    let waves: OpWavesSpec | undefined;
     try {
       waves = readWavesSpec(io.cwd);
     } catch (e) {
@@ -322,7 +326,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     for (const note of prJobs.notes) io.err(`${PRODUCT}: ${note}`);
     if (waves !== undefined && pipeline.jobs) {
       try {
-        waves = withJobSettings(waves as Record<string, unknown>, pipeline.jobs, forge);
+        waves = withJobSettings(waves, pipeline.jobs, forge);
       } catch (e) {
         io.err(`${PRODUCT}: ${(e as Error).message}`);
         return table.failed;
@@ -350,7 +354,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       io.err(`${PRODUCT}: control: ${control.error}`);
       return table.failed;
     }
-    const waveJobs = jobs.waves && "control" in control ? { ...jobs.waves, spec: { ...(jobs.waves.spec as Record<string, unknown>), control: control.control } } : jobs.waves;
+    const waveJobs = jobs.waves && "control" in control ? { ...jobs.waves, spec: { ...jobs.waves.spec, control: control.control } } : jobs.waves;
     // plywood#156: under promotion, .chant/pipeline.ts from plywood.yml, and chant's pipeline workflows in place of the waves workflow.
     const promoted = promotionOf(config.doc) !== undefined;
     const pipelineJobs = async (check: boolean): Promise<number> => {
@@ -364,7 +368,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         doc: config.doc,
         settings,
         forge,
-        spec: waveJobs.spec as Record<string, unknown>,
+        spec: waveJobs.spec,
         words: plan.words,
         env,
         ...("control" in control ? { control: control.control } : {}),
@@ -471,9 +475,9 @@ export function workflowPlan(
   doc: RawConfig,
   forge: ForgeKind,
   env: string,
-  waves: unknown,
+  waves: OpWavesSpec | undefined,
   extra: string[] = [],
-  opts: { control?: unknown; prJobs?: { options: Record<string, unknown>; flags: string[] } } = {},
+  opts: { control?: ControlTarget; prJobs?: { options: PrLoopJobOptions; flags: string[] } } = {},
 ): WorkflowPlan {
   const shape = pipelineShape(doc, forge, waves);
   const notes: string[] = [];
@@ -529,7 +533,7 @@ export function workflowPlan(
     // chant#4964: a member's pull request pipeline signs plan:<member> and policy:<member> in its note job.
     ...(pipeline.evidence ? evidenceBuildArgv(pipeline.evidence) : []),
     // chant#4772: the control repo, so the note job the build writes reads its records (plywood#28).
-    ...(opts.control !== undefined ? controlBuildArgv(doc, (opts.control as { member: string }).member) : []),
+    ...(opts.control !== undefined ? controlBuildArgv(doc, opts.control.member) : []),
     ...extra,
   ];
   return { jobs, words, prWords, argv, notes, ...(applyMerge ? { applyMerge } : {}) };
@@ -581,14 +585,13 @@ export const DECIDE_LEFT_OFF = "decide is set and respond.description is not che
  * config check warns.
  */
 export function respondOptions(
-  pipeline: { respond?: Record<string, string>; decide?: { backend: string; model: string }; waveSummary?: ChantWaveSummary },
+  pipeline: { respond?: CiResponses; decide?: { backend: string; model: string }; waveSummary?: ChantWaveSummary },
   notes: string[],
-): { options: { respond?: Record<string, string>; decide?: { backend: string; model: string }; waveSummary?: ChantWaveSummary }; argv: string[] } {
+): { options: { respond?: CiResponses; decide?: { backend: string; model: string }; waveSummary?: ChantWaveSummary }; argv: string[] } {
   const r = pipeline.respond;
   if (pipeline.decide && r?.description !== "check") notes.push(DECIDE_LEFT_OFF);
   if (!r || Object.keys(r).length === 0) return { options: {}, argv: [] };
-  const keys = Object.keys(r).map((e) => e.replace("-", "_"));
-  const responses = { ...r };
+  const responses: CiResponses = { ...r };
   const check = responses.description === "check";
   const decide = check ? pipeline.decide : undefined;
   if (check && !decide) {

@@ -11,10 +11,11 @@ import { EXIT } from "../src/exit-codes";
 import { guard } from "../src/guard";
 import type { StageIo } from "../src/stages";
 import { PRODUCT_WORDS, TEMPLATE_REQUEST_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 function fakeChant() {
   const calls: Array<{ argv: string[]; options?: { mcp?: unknown } }> = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: () => {
       throw new Error("not used");
@@ -25,7 +26,7 @@ function fakeChant() {
       calls.push({ argv, ...(options ? { options } : {}) });
       return 0;
     },
-  };
+  });
   return { api, calls };
 }
 
@@ -75,7 +76,7 @@ describe("plywood mcp", () => {
  * with a forgeWrite tool; the propose tier keeps both.
  */
 function listed(hook: ReturnType<typeof plywoodMcpHook>, cwd: string, propose: boolean): string[] {
-  const tools = hook.tools({ cwd, readOnly: true, propose });
+  const tools = hook.tools({ cwd, readOnly: true, propose, reports: async () => undefined });
   for (const t of tools) if (t.forgeWrite === true && !propose) throw new Error(`${t.name} is forgeWrite on a server without --propose`);
   return tools.map((t) => `${hook.product}:${t.name}`);
 }

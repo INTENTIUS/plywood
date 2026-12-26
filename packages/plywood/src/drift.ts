@@ -45,6 +45,8 @@
 import { resolveTargetCloudIdentity } from "@intentius/chant/ci-identity";
 import { ForgeFlagError, forgeTargetOptionsFromFlags, forgeTargetWith } from "@intentius/chant/forge-flags";
 import { forgeClient, type PrForge } from "@intentius/chant/pr-forge";
+import type { DriftRecord } from "@intentius/chant/drift-record";
+import type { SendNotifyOptions } from "@intentius/chant/notify";
 import { keepDriftIssue, type DriftIssueRecord } from "@intentius/chant/drift-issue";
 import { chantAudit, type ChantAudit } from "./chant-next";
 import { globMatches } from "./config/images";
@@ -289,10 +291,10 @@ async function driftNotice(chant: ChantProduct, doc: RawConfig, results: StackDr
   });
 }
 
-let notifyFetch: unknown;
+let notifyFetch: SendNotifyOptions["fetch"];
 
 /** Tests send the drift event to a loopback webhook through this fetch; `reset` goes back to the global one. */
-export function setDriftNotifyFetchForTests(fetch: unknown): void {
+export function setDriftNotifyFetchForTests(fetch: NonNullable<SendNotifyOptions["fetch"]> | "reset"): void {
   notifyFetch = fetch === "reset" ? undefined : fetch;
 }
 
@@ -394,7 +396,8 @@ export async function attributeStack(a: Attribute, stack: string, doc: DriftDoc)
   const setting = a.audit.parseAuditLogSetting(text);
   if ("error" in setting) return [`no attribution: ${setting.error}`];
   try {
-    const attributed = await a.audit.attributeDrift({ records: doc.records ?? [] }, { auditLogs: { "*": setting } });
+    // chant wrote the document and its records are whole; DriftDocRecord is the part plywood reads.
+    const attributed = await a.audit.attributeDrift({ records: (doc.records ?? []) as DriftRecord[] }, { auditLogs: { "*": setting } });
     return [...a.audit.routeAttributions(attributed.attributions).lines, ...attributed.notes];
   } catch (e) {
     return [`no attribution: ${(e as Error).message}`];
@@ -479,7 +482,7 @@ export function driftOpSpec(
 export function driftCloudFields(doc: RawConfig, forge: ForgeKind, stack: string, respond: DriftResponse, env: string): Record<string, unknown> {
   const settings = toChantSettings({ doc });
   const decl = settings.ci.identity?.cloud;
-  const ids = decl ? resolveTargetCloudIdentity(decl as never, env, stack, stack) : undefined;
+  const ids = decl ? resolveTargetCloudIdentity(decl, env, stack, stack) : undefined;
   const out: Record<string, unknown> = ids?.plan ? { cloud: ids.plan } : {};
   if (respond !== "up") return out;
   const waves = wavesHolding(doc, [stack]);

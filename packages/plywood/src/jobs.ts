@@ -14,8 +14,9 @@
  * (`${{ secrets.<name> }}` on GitHub and Forgejo, `$<name>` on GitLab),
  * never as a value.
  */
-import type { ChantRunner, ChantRunnerSpec } from "./chant-config";
-import type { ForgeKind } from "./chant-product";
+import type { OpWave, OpWavesSpec } from "@intentius/chant/op";
+import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
+import type { ForgeKind, ProductPipelineOptions } from "./chant-product";
 import type { ForgeEnvironment, JobSettings } from "./config/jobs";
 import { globMatches } from "./config/images";
 
@@ -52,14 +53,6 @@ export function groupName(environment: ForgeEnvironment | undefined, taken: Set<
   return name;
 }
 
-interface Wave {
-  name: string;
-  runs?: Array<{ target: string }>;
-  shares?: number;
-  jobs?: unknown[];
-  [k: string]: unknown;
-}
-
 /**
  * The waves spec with the jobs' settings on it. A wave whose stacks share
  * an environment runs in it; one whose stacks are in different environments
@@ -68,11 +61,11 @@ interface Wave {
  * shares cannot also split by environment, and is refused by name.
  * `parallelism` goes on the spec only with chant#4625.
  */
-export function withJobSettings(spec: Record<string, unknown>, s: JobSettings, forge: ForgeKind): Record<string, unknown> {
+export function withJobSettings(spec: OpWavesSpec, s: JobSettings, forge: ForgeKind): OpWavesSpec {
   const variables = jobVariables(forge, s);
-  const waves = (Array.isArray(spec.waves) ? (spec.waves as Wave[]) : []).map((wave) => {
-    const out: Wave = { ...wave };
-    if (Object.keys(variables).length) out.variables = { ...((wave.variables as Record<string, string> | undefined) ?? {}), ...variables };
+  const waves = (spec.waves ?? []).map((wave) => {
+    const out: OpWave = { ...wave };
+    if (Object.keys(variables).length) out.variables = { ...wave.variables, ...variables };
     if (s.environments.length === 0) return out;
     const runs = (wave.runs ?? []).map((r) => r.target);
     const byEnv = new Map<string, { environment: ForgeEnvironment | undefined; runs: string[] }>();
@@ -105,14 +98,17 @@ export function withJobSettings(spec: Record<string, unknown>, s: JobSettings, f
 /** chant#4625's runner stages from plywood's: preview is plan, up is apply. */
 export function prLoopRunners(runner: ChantRunner | undefined): { plan?: ChantRunnerSpec; apply?: ChantRunnerSpec; default?: ChantRunnerSpec } | undefined {
   if (runner === undefined) return undefined;
-  if (typeof runner === "string" || Array.isArray(runner) || "group" in runner) return { default: runner as ChantRunnerSpec };
-  const staged = runner as Partial<Record<"default" | "preview" | "up" | "drift", ChantRunnerSpec>>;
+  if (isOneRunner(runner)) return { default: runner };
+  const staged = runner;
   const out = { ...(staged.preview ? { plan: staged.preview } : {}), ...(staged.up ? { apply: staged.up } : {}), ...(staged.default ? { default: staged.default } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 
+/** The part of chant's options plywood.yml's `runners`, `env`, `pass` and `parallelism` fill. */
+export type PrLoopJobOptions = Pick<ProductPipelineOptions, "runners" | "variables" | "secrets" | "parallelism">;
+
 /** The pull request pipeline's options from chant#4625, for `productPipelineJobs`. */
-export function prLoopJobOptions(s: JobSettings | undefined, runner: ChantRunner | undefined): Record<string, unknown> {
+export function prLoopJobOptions(s: JobSettings | undefined, runner: ChantRunner | undefined): PrLoopJobOptions {
   const runners = prLoopRunners(runner);
   return {
     ...(runners ? { runners } : {}),
@@ -121,6 +117,8 @@ export function prLoopJobOptions(s: JobSettings | undefined, runner: ChantRunner
     ...(s?.parallelism !== undefined ? { parallelism: s.parallelism } : {}),
   };
 }
+
+const isLabels = (spec: ChantRunnerSpec): spec is readonly string[] => Array.isArray(spec);
 
 /**
  * The same as `chant build --pr-loop` flags (chant#4625). `--pr-runner` takes
@@ -132,8 +130,8 @@ export function prLoopJobFlags(s: JobSettings | undefined, runner: ChantRunner |
   const notes: string[] = [];
   for (const [stage, spec] of Object.entries(prLoopRunners(runner) ?? {})) {
     if (typeof spec === "string") flags.push("--pr-runner", `${stage}=${spec}`);
-    else if (Array.isArray(spec)) flags.push("--pr-runner", `${stage}=${spec.join(",")}`);
-    else notes.push(`runners: the ${stage === "plan" ? "preview" : stage === "apply" ? "up" : "default"} runner group ${spec.group} is GitHub's, and chant's pull request generator takes labels; its jobs keep the forge's default runner`);
+    else if (isLabels(spec)) flags.push("--pr-runner", `${stage}=${spec.join(",")}`);
+    else if ("group" in spec) notes.push(`runners: the ${stage === "plan" ? "preview" : stage === "apply" ? "up" : "default"} runner group ${spec.group} is GitHub's, and chant's pull request generator takes labels; its jobs keep the forge's default runner`);
   }
   for (const [name, value] of Object.entries(s?.variables ?? {})) flags.push("--pr-variable", `${name}=${value}`);
   for (const [name, secret] of Object.entries(s?.secrets ?? {})) flags.push("--pr-secret", `${name}=${secret}`);
@@ -147,7 +145,7 @@ export function wantsChant4625(s: JobSettings | undefined, runner: ChantRunner |
 }
 
 /** The pull request jobs' part of the settings, for `plywood init` and `plywood ci`: chant's options and build flags (chant#4625). */
-export async function prJobsFor(pipeline: { jobs?: JobSettings; runner?: ChantRunner }): Promise<{ options: Record<string, unknown>; flags: string[]; notes: string[] }> {
+export async function prJobsFor(pipeline: { jobs?: JobSettings; runner?: ChantRunner }): Promise<{ options: PrLoopJobOptions; flags: string[]; notes: string[] }> {
   if (!wantsChant4625(pipeline.jobs, pipeline.runner)) return { options: {}, flags: [], notes: [] };
   const { flags, notes } = prLoopJobFlags(pipeline.jobs, pipeline.runner);
   return { options: prLoopJobOptions(pipeline.jobs, pipeline.runner), flags, notes };

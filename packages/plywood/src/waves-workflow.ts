@@ -34,6 +34,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ChantProduct, ForgeKind, ProductPipelineJobs } from "./chant-product";
+import type { OpWavesSpec } from "@intentius/chant/op";
 import type { PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
 import { applyFailedFacts } from "./agent-triggers";
 import type { AgentSettings } from "./config/agents";
@@ -85,11 +86,6 @@ export function unwrapWavesSpec(doc: unknown): unknown {
   return inner && typeof inner === "object" && Array.isArray((inner as { waves?: unknown }).waves) ? inner : doc;
 }
 
-interface SpecRun {
-  target: string;
-  input?: { dir?: unknown; stack?: unknown; member?: unknown; engine?: unknown };
-}
-
 /** A step id from a wave and a run's target: lower case, `-` for anything else. */
 function stepId(wave: string, target: string): string {
   return `${wave}-${target}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -100,13 +96,12 @@ function stepId(wave: string, target: string): string {
  * per wave and in it a `pulumiPreview` of each run's stack, from the same
  * input the spec's `pulumi-up` step gets (member, dir, stack, engine).
  */
-export function upOpFile(spec: unknown): string {
-  const s = (spec ?? {}) as { op?: unknown; waves?: Array<{ name?: unknown; runs?: SpecRun[] }> };
-  const op = typeof s.op === "string" && s.op !== "" ? s.op : OP_NAME;
+export function upOpFile(spec: OpWavesSpec): string {
+  const op = spec.op || OP_NAME;
   const taken = new Set<string>();
   const phases: string[] = [];
-  for (const [i, w] of (s.waves ?? []).entries()) {
-    const name = typeof w.name === "string" && w.name !== "" ? w.name : `wave-${i + 1}`;
+  for (const [i, w] of (spec.waves ?? []).entries()) {
+    const name = w.name || `wave-${i + 1}`;
     const steps: string[] = [];
     for (const run of w.runs ?? []) {
       const input = run.input ?? {};
@@ -145,7 +140,7 @@ export function upOpFile(spec: unknown): string {
 }
 
 /** Write `ops/pulumi-up.op.ts` for `spec` under `cwd`; true when the file changed. */
-export function writeUpOp(cwd: string, spec: unknown): boolean {
+export function writeUpOp(cwd: string, spec: OpWavesSpec): boolean {
   const path = join(cwd, UP_OP_FILE);
   const text = upOpFile(spec);
   if (existsSync(path) && readFileSync(path, "utf8") === text) return false;

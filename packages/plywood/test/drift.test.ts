@@ -28,6 +28,7 @@ import { installLine, TOOL_VERSIONS } from "../src/images";
 import type { StageIo } from "../src/stages";
 import { driftIssueMarker } from "@intentius/chant/drift-issue";
 import { driftOpName, PRODUCT_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 const URN = "urn:pulumi:dev::shop::aws:sqs/queue:Queue::orders";
 
@@ -49,7 +50,7 @@ const CART_CLEAN: DriftDoc = { records: [{ address: "urn:pulumi:prod::cart::aws:
  */
 function fakeChant(docs: Record<string, DriftDoc | "fail">, declared: readonly string[] = ["shop", "cart"], stored: Record<string, readonly string[]> = {}) {
   const calls: string[][] = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: () => {
       throw new Error("not used");
@@ -75,7 +76,7 @@ function fakeChant(docs: Record<string, DriftDoc | "fail">, declared: readonly s
       }
       return 0;
     },
-  };
+  });
   return { api, calls };
 }
 

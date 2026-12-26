@@ -4,6 +4,7 @@
  * productPipelineJobs call and in the waves spec's options, and `plywood
  * init` writes `.chant/trust.json` from it. Without the key nothing changes.
  */
+import { fakeOf } from "./fake-of";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,7 +125,7 @@ describe("plywood init's .chant/trust.json", () => {
 
 /** A fake chant whose generators write a file, so init runs every step without the real build. */
 function fakeChant(root: () => string): ChantProduct {
-  return {
+  return fakeOf<ChantProduct>({
     ...CHANT_DEFAULTS,
     assertProductWords: (w) => w as never,
     productPipelineJobs: (_forge, _env, options) => {
@@ -146,7 +147,7 @@ function fakeChant(root: () => string): ChantProduct {
       writeFileSync(file, argv[0] === "run" ? `# chant run --generate --spec ${argv[argv.indexOf("--spec") + 1]}\njobs: {}\n` : "jobs: {}\n");
       return 0;
     },
-  } as ChantProduct;
+  });
 }
 
 /** A git repository with one project of two stacks, `origin` and `files`: chant's ref gate init needs a real checkout. */

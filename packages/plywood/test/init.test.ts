@@ -18,6 +18,8 @@ import { setupPrompt } from "../../../site/src/prompts";
 import { unwrapWavesSpec } from "../src/waves-workflow";
 import { imageFor, imageReference } from "../src/images";
 import { publishedImage } from "./published-image";
+import { fakeOf } from "./fake-of";
+import type { BucketCheckModule, BucketTarget } from "@intentius/chant/product/api";
 
 const GENERATED = [
   "name: plywood",
@@ -63,7 +65,7 @@ function writeAsChant(argv: string[], generated: string): void {
 function fakeChant(code = 0) {
   const calls: Array<{ argv: string[] }> = [];
   const pipelines: ProductPipelineOptions[] = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: (_forge, _env, options) => {
       pipelines.push(options);
@@ -93,7 +95,7 @@ function fakeChant(code = 0) {
       return code;
     },
     productWavesSpec: (spec) => ({ ...spec, gateName: "wave-{k}", approvals: { ...((spec.approvals as object) ?? {}), pullRequest: { gate: "up" } } }),
-  };
+  });
   return { api, calls, pipelines };
 }
 
@@ -436,8 +438,8 @@ describe("the bucket check", () => {
 
   it("prints the fix for a bucket with no noncurrent-version rule", async () => {
     setChantProductForTests(fakeChant().api);
-    const asked: Array<{ target: Record<string, unknown>; namespaces?: readonly string[] }> = [];
-    setBucketCheckForTests({ checkBucket: async (target, o) => (asked.push({ target, namespaces: o?.namespaces }), report) });
+    const asked: Array<{ target: BucketTarget; namespaces?: readonly string[] }> = [];
+    setBucketCheckForTests(fakeOf<BucketCheckModule>({ checkBucket: async (target, o) => (asked.push({ target, namespaces: o?.namespaces }), report) }));
     const root = repo("git@github.com:acme/shop.git", {
       ...ONE_PROJECT,
       "infra/Pulumi.yaml": "name: shop\nruntime: nodejs\nbackend:\n  url: s3://state/shop?region=us-east-1&endpoint=http://localhost:4566\n",

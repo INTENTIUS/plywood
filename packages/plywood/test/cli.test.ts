@@ -6,6 +6,8 @@ import { helpText, main, type Io } from "../src/cli";
 import { EXIT } from "../src/exit-codes";
 import { VERBS } from "../src/words";
 import { setChantProductForTests } from "../src/chant-product";
+import { fakeOf } from "./fake-of";
+import type { ChantProduct } from "../src/chant-product";
 
 const RULED = ["check", "preview", "up", "drift", "approve", "override"];
 
@@ -35,13 +37,13 @@ describe("plywood CLI", () => {
   it("lists resume in --help and runs chant run resume through plywood's words (plywood#26)", async () => {
     expect(helpText()).toMatch(/^  resume \[--op <op>\] \[--wave <k>\]/m);
     const calls: string[][] = [];
-    setChantProductForTests({
+    setChantProductForTests(fakeOf<ChantProduct>({
       assertProductWords: (w) => w as never,
       productPipelineJobs: () => ({}) as never,
       approveLine: () => "",
       ...CHANT_DEFAULTS,
       runChantInProcess: async (argv) => (calls.push(argv), 0),
-    });
+    }));
     try {
       expect(await main(["resume", "--wave", "1"], capture())).toBe(0);
       expect(calls).toEqual([["run", "resume", "--op", "pulumi-up", "--gate", "wave-1"]]);

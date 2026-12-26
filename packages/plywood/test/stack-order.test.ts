@@ -1,3 +1,5 @@
+import type { StackReferenceModule } from "@intentius/chant-lexicon-pulumi/product";
+import { fakeOf } from "./fake-of";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,7 +18,7 @@ const stack = (key: string, dir = "."): InitStack => {
 };
 
 /** A reader in the shape of chant#4547's, over the fixture exports. */
-const fixtureReader = {
+const fixtureReader = fakeOf<StackReferenceModule>({
   pulumiStackReferences(exported: unknown) {
     const resources = (exported as { deployment: { resources: Array<{ type: string; inputs?: { name?: string } }> } }).deployment.resources;
     return resources
@@ -30,10 +32,6 @@ const fixtureReader = {
     const found = owners.filter((o) => o.component !== reader.component && o.project === (ref.project ?? reader.project) && o.stack === ref.stack);
     return found.length === 1 ? { owner: found[0]! } : { outside: `no step in the project applies ${ref.name}` };
   },
-  // No index store in these tests: every read falls through to the checked-in export.
-  async memberExportOf() {
-    return undefined;
-  },
   readMemberExport(dir: string) {
     try {
       return JSON.parse(readFileSync(join(dir, "stack-export.json"), "utf8"));
@@ -41,7 +39,7 @@ const fixtureReader = {
       return undefined;
     }
   },
-};
+});
 
 afterEach(() => setReferenceReaderForTests("reset"));
 

@@ -24,6 +24,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CiResponses } from "@intentius/chant/ci-product";
+import { readDeclarationText, withDeclarationHooks } from "@intentius/chant/components/product-hooks";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import type { ControlTarget } from "@intentius/chant/product/api";
 import { chantProduct, type ChantProduct, type ForgeKind, type ProductPipelineJobs } from "./chant-product";
@@ -40,10 +41,10 @@ import { hasActions } from "./config/stacks";
 import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
 import { chantBuildFlags, chantPipelineOptions } from "./images";
+import { componentName } from "./init/render";
 import { writeWorkflow } from "./init/workflow";
 import { unwrapWavesSpec, wavesEngine, writeWaveJobs } from "./waves-workflow";
 import { writeDriftJobs } from "./drift";
-import { readDeclarationText, withDeclarationHooks } from "./stage-hooks";
 import { waveMovedLine } from "./refusals";
 import { writeReviewJobs } from "./agents";
 import { writeAgentJobs } from "./agent-jobs";
@@ -319,7 +320,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     }
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
-      waves = withDeclarationHooks(waves, readDeclarationText(io.cwd), io.cwd);
+      waves = withDeclarationHooks(waves, readDeclarationText(io.cwd), io.cwd, STACK_NAMES);
     } catch (e) {
       io.err(`${PRODUCT}: ci.hooks: ${(e as Error).message}`);
       return table.failed;
@@ -444,6 +445,9 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     return writeTriggerAgentJobs(chant, forge, config.doc, plan.words, table, io);
   });
 }
+
+/** How chant matches a hook's `targets` against a wave's stacks: by the component's name, `shop-dev` for `shop/dev`. */
+export const STACK_NAMES = Object.freeze({ nameOf: (stack: string): string => componentName({ key: stack }) });
 
 /** What a workflow is generated from: the jobs chant names for the words, and the build argv (without --output). */
 export interface WorkflowPlan {

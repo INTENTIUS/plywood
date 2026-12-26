@@ -16,8 +16,8 @@ import { prLoopHooksAt } from "@intentius/chant/components/pr-hooks";
 import { chantProduct, setChantProductForTests } from "../src/chant-product";
 import { EXIT } from "../src/exit-codes";
 import { runInit } from "../src/init";
-import { ci, type StageIo } from "../src/stages";
-import { readDeclarationText, rootHooksOf, specHooksOf, withDeclarationHooks } from "../src/stage-hooks";
+import { ci, STACK_NAMES, type StageIo } from "../src/stages";
+import { readDeclarationText, rootHooksOf, waveSpecHooksOf, withDeclarationHooks } from "@intentius/chant/components/product-hooks";
 import { unwrapWavesSpec } from "../src/waves-workflow";
 import { writingChant } from "./chant-defaults";
 
@@ -82,7 +82,7 @@ const MOMENTS: OpWaveHookMoment[] = ["before-observe", "before-plan", "after-pla
 describe("the waves spec's hooks from ci.hooks", () => {
   it("puts each moment where a waves spec takes it, and leaves the check hooks out", () => {
     const root = mkdtempSync(join(tmpdir(), "plywood-hooks-"));
-    const spec = withDeclarationHooks(SPEC, { text: declaration(CI_HOOKS), file: "chant.workspace.json" }, root) as Record<string, unknown>;
+    const spec = withDeclarationHooks(SPEC, { text: declaration(CI_HOOKS), file: "chant.workspace.json" }, root, STACK_NAMES) as Record<string, unknown>;
     expect(spec.hooks).toEqual({ before: CI_HOOKS.before, after: CI_HOOKS.after });
     expect(Object.keys(spec)).toEqual(["name", "op", "step", "hooks", "waves"]);
   });
@@ -98,9 +98,10 @@ describe("the waves spec's hooks from ci.hooks", () => {
   });
 
   it("names the stacks whose component a hook's targets match, and leaves out a hook that matches none", () => {
-    const out = specHooksOf(
+    const out = waveSpecHooksOf(
       { "before-plan": [hook("prod-only", { targets: ["*-prod"] }), hook("shop", { targets: ["shop-*"] }), hook("stack-keys", { targets: ["shop/*"] })] },
       SPEC,
+      STACK_NAMES,
     );
     expect(out).toEqual({ before: { plan: [hook("prod-only", { targets: ["shop/prod"] }), hook("shop", { targets: ["shop/dev", "shop/prod"] })] } });
   });
@@ -108,15 +109,15 @@ describe("the waves spec's hooks from ci.hooks", () => {
   it("keeps the spec's hooks.apply.runBy, drops hooks no longer declared, and leaves a spec alone without a declaration", () => {
     const root = mkdtempSync(join(tmpdir(), "plywood-hooks-"));
     const old: OpWavesSpec = { ...SPEC, hooks: { before: { plan: [hook("gone")] }, apply: { runBy: "apply" } } };
-    expect(withDeclarationHooks(old, { text: declaration({ check: [] }), file: "chant.workspace.json" }, root)).toEqual({ ...SPEC, hooks: { apply: { runBy: "apply" } } });
-    expect(withDeclarationHooks({ ...SPEC, hooks: { before: { plan: [hook("gone")] } } }, { text: declaration({}), file: "chant.workspace.json" }, root)).toEqual(SPEC);
-    expect(withDeclarationHooks(old, undefined, root)).toBe(old);
+    expect(withDeclarationHooks(old, { text: declaration({ check: [] }), file: "chant.workspace.json" }, root, STACK_NAMES)).toEqual({ ...SPEC, hooks: { apply: { runBy: "apply" } } });
+    expect(withDeclarationHooks({ ...SPEC, hooks: { before: { plan: [hook("gone")] } } }, { text: declaration({}), file: "chant.workspace.json" }, root, STACK_NAMES)).toEqual(SPEC);
+    expect(withDeclarationHooks(old, undefined, root, STACK_NAMES)).toBe(old);
   });
 
   it("refuses with chant's message a hook chant could not run", () => {
     const root = mkdtempSync(join(tmpdir(), "plywood-hooks-"));
     const bad = { text: declaration({ after: { apply: [hook("late", { onFailure: "approve" })] } }), file: "chant.workspace.json" };
-    expect(() => withDeclarationHooks(SPEC, bad, root)).toThrow(/after the apply there is nothing left to hold/);
+    expect(() => withDeclarationHooks(SPEC, bad, root, STACK_NAMES)).toThrow(/after the apply there is nothing left to hold/);
   });
 });
 

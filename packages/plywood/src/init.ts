@@ -48,6 +48,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
 import { remoteRepoPath } from "@intentius/chant/forge-remote";
 import { emitYAMLEntry } from "@intentius/chant/yaml";
+import { readDeclarationText, withDeclarationHooks } from "@intentius/chant/components/product-hooks";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import type { PulumiCostHold } from "@intentius/chant-lexicon-pulumi/cost-hold";
 import { join, posix, relative, sep } from "node:path";
@@ -93,9 +94,8 @@ import {
 } from "./init/render";
 import { writeWorkflow } from "./init/workflow";
 import { reviewSuffixOf } from "./review-stacks";
-import { readDeclarationText, withDeclarationHooks } from "./stage-hooks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
-import { takeFlag, WORKFLOW_FILE, workflowPlan, writtenNotes, type StageIo } from "./stages";
+import { takeFlag, STACK_NAMES, WORKFLOW_FILE, workflowPlan, writtenNotes, type StageIo } from "./stages";
 import { orderLines, orderWaves, stackOrder } from "./stack-order";
 import { importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
@@ -434,7 +434,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
       const declared = declaration.doc ? { text: JSON.stringify(declaration.doc), file: DECLARATION_FILE } : readDeclarationText(root);
-      spec = withDeclarationHooks(spec, declared, root);
+      spec = withDeclarationHooks(spec, declared, root, STACK_NAMES);
     } catch (e) {
       files.push({ file: WAVES_SPEC_FILE, status: "failed", note: `ci.hooks in ${DECLARATION_FILE}: ${(e as Error).message}` });
       spec = undefined;

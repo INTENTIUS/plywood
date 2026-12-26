@@ -1,13 +1,17 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CHANT_DEFAULTS } from "./chant-defaults";
-import type { ChantProduct } from "../src/chant-product";
+import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
+import { EXIT } from "../src/exit-codes";
 import { toChantSettings } from "../src/chant-config";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { reviewStackName } from "../src/config/review-stacks";
 import { REVIEW_GATE, reviewSuffixOf } from "../src/review-stacks";
 import { componentsFile } from "../src/init/render";
 import { workflowPlan } from "../src/stages";
-import { approveTarget } from "../src/up";
+import { approve, approveTarget } from "../src/up";
 import type { PRODUCT_WORDS } from "../src/words";
 
 const errors = (text: string) => checkConfig(parseConfig(text)).filter((p) => p.severity === "error");
@@ -50,11 +54,27 @@ describe("review_stacks", () => {
   });
 });
 
-describe("plywood approve review", () => {
-  it("is chant's pr-env gate under the pull request's op", () => {
-    expect(approveTarget("review", { pr: "12" })).toEqual({ op: "pr-12", gate: REVIEW_GATE });
-    expect(approveTarget("pr-env", { pr: "12" })).toEqual({ op: "pr-12", gate: "pr-env" });
-    expect(approveTarget("review", {})).toEqual({ error: expect.stringContaining("--pr <n>") });
+describe("plywood approve ephemeral", () => {
+  afterEach(() => setChantProductForTests("reset"));
+
+  it("is chant's pr-env gate under the pull request's op, by its older word too", () => {
+    for (const word of ["ephemeral", "review", "pr-env"]) expect(approveTarget(word, { pr: "12" })).toEqual({ op: "pr-12", gate: REVIEW_GATE });
+    expect(approveTarget("ephemeral", {})).toEqual({ error: expect.stringContaining("--pr <n>") });
+    // A stage of promotion named review keeps its own gate.
+    expect(approveTarget("review", { stages: ["review", "prod"] })).toEqual({ op: "plywood", gate: "review" });
+  });
+
+  it("names the new word when the older one is typed", async () => {
+    setChantProductForTests(chant);
+    const said = async (word: string, yml = "") => {
+      const cwd = mkdtempSync(join(tmpdir(), "plywood-ephemeral-"));
+      writeFileSync(join(cwd, "plywood.yml"), yml);
+      const err: string[] = [];
+      expect(await approve([word, "--pr", "12", "--plan", "sha256:abc"], false, EXIT, { cwd, env: {}, out: () => {}, err: (s) => err.push(s) })).toBe(0);
+      return err;
+    };
+    expect(await said("review")).toEqual(["plywood: 'approve review' is now 'approve ephemeral'"]);
+    expect(await said("ephemeral")).toEqual([]);
   });
 });
 

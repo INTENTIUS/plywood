@@ -23,14 +23,17 @@
  *
  * A pull request's review stack update waits for an approval of its digest
  * under gate `pr-env`, which a person gives with
- * `plywood approve review --pr <n> --plan <digest>`.
+ * `plywood approve ephemeral --pr <n> --plan <digest>`.
  */
 
 /** chant's gate a review stack's update waits at (`PR_ENV_GATE`). */
 export const REVIEW_GATE = "pr-env";
 
 /** The gate word a person types after `plywood approve`. */
-export const REVIEW_GATE_WORD = "review";
+export const REVIEW_GATE_WORD = "ephemeral";
+
+/** plywood's older word for it, still read. */
+export const REVIEW_GATE_OLD_WORD = "review";
 
 /** chant's op a pull request's review stack is recorded under. */
 export const reviewOp = (pr: string): string => `pr-${pr}`;

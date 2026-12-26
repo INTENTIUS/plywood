@@ -43,7 +43,7 @@ import { jsonLine } from "./envelope";
 import type { ExitTable } from "./exit-codes";
 import { explainRefusal } from "./refusals";
 import type { ChantProduct, PendingGateByPlan } from "./chant-product";
-import { REVIEW_GATE, REVIEW_GATE_WORD, reviewOp } from "./review-stacks";
+import { REVIEW_GATE, REVIEW_GATE_OLD_WORD, REVIEW_GATE_WORD, reviewOp } from "./review-stacks";
 import { applyMergeArgv, positionals, requiresArgv, takeFlag, usage, withChant, type StageIo } from "./stages";
 import { OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS } from "./words";
 import { unwrapWavesSpec } from "./waves-workflow";
@@ -79,8 +79,8 @@ export function approveTarget(
   if (gate === RELEASE_GATE) return { op: RELEASE_GATE_OP, gate };
   // `plywood approve pr-12` names the pull request's op; its gate is `up`.
   if (PR_OP.test(gate)) return { op: gate, gate: PR_GATE };
-  // `plywood approve review --pr 12`: the review stack's update, chant's gate pr-env under op pr-12 (plywood#15).
-  if (gate === REVIEW_GATE_WORD || gate === REVIEW_GATE) {
+  // `plywood approve ephemeral --pr 12`: the review stack's update, chant's gate pr-env under op pr-12 (plywood#15).
+  if (gate === REVIEW_GATE_WORD || gate === REVIEW_GATE_OLD_WORD || gate === REVIEW_GATE) {
     if (!opts.pr) return { error: `a review stack is a pull request's: name it with --pr <n> (or PR_NUMBER)` };
     if (!/^\d+$/.test(opts.pr)) return { error: `--pr takes a pull request number, not '${opts.pr}'` };
     return { op: reviewOp(opts.pr), gate: REVIEW_GATE };
@@ -148,6 +148,7 @@ export async function approve(args: string[], json: boolean, table: ExitTable, i
   const stages = configPath ? promotionOf(loadConfig(configPath).doc) : undefined;
   const target = byPlan ? undefined : approveTarget(gate, { pr: prNumber, stack: stack.value, op: op.value, ...(stages ? { stages } : {}) });
   if (target && "error" in target) return usage(target.error, table, io);
+  if (gate === REVIEW_GATE_OLD_WORD && target?.gate === REVIEW_GATE) io.err(`${PRODUCT}: 'approve ${REVIEW_GATE_OLD_WORD}' is now 'approve ${REVIEW_GATE_WORD}'`);
   if (!passed.argv.includes("--plan") && !passed.argv.includes("--expire")) {
     return usage(`approve needs --plan <digest>, the digest the preview printed, so a change that moved since is never approved in its place`, table, io);
   }

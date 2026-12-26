@@ -117,12 +117,12 @@ describe("plywood forge check on chant#4608", () => {
     expect((calls.contract as { contract: Record<string, unknown> }).contract.refGateStatus).toBe("chant/ref-gate");
   });
 
-  it("takes --branch over the forge's default branch, and prints chant's result with --json", async () => {
+  it("takes --default-branch over the forge's default branch, and prints chant's result with --json", async () => {
     const dir = repo({ "plywood.yml": IDENTITY_YML });
     const { fc, calls } = fakeForgeCheck();
     setChantForgeCheckForTests(fc);
     const t = io(dir);
-    await forgeCheck(["check", "--forge", "github", "--branch", "main"], true, EXIT, t.stageIo);
+    await forgeCheck(["check", "--forge", "github", "--default-branch", "main"], true, EXIT, t.stageIo);
     const contract = (calls.contract as { contract: { repository: { defaultBranch: string }; pipelines: Array<{ name: string }> } }).contract;
     expect(contract.repository.defaultBranch).toBe("main");
     // No chant.workspace.json: one pipeline for the environment, as chant names a single project's.

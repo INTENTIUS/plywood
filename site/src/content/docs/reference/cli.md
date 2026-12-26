@@ -14,9 +14,11 @@ Every command takes `--json`, which prints one JSON object on stdout in place of
 | `plywood init --print-prompt` | prints the prompt that has a coding agent set plywood up |
 | `plywood upgrade [<version>] [--chant <version>] [--forge <kind>] [--env <env>] [--no-install] [--dry-run]` | moves `@intentius/plywood` and the chant packages to a release, installs them, and writes the workflow again |
 | `plywood ci [--forge <kind>] [--env <env>] [--output <file>] [--dry-run]` | writes the pull request workflow |
-| `plywood config check [--file <path>]` | checks `plywood.yml` and prints the settings in force, with a warning for each identity, runner or state two environments share ([Scope state and cloud access](/plywood/guides/scope-state-access/#keep-environments-apart)) |
-| `plywood config identities [--file <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <b>]` | prints the preview and up identity each stack takes, per cloud, and the trust to set for each: an AWS trust policy, a Google Cloud attribute condition, Azure federated credentials and Pulumi Cloud's allowed subjects. The repository is the `origin` remote's unless `--repo` names it, and the default branch is `main` unless `--branch` does |
-| `plywood forge check [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <b>] [--require-clouds]` | prints the identities next to the forge, cloud and Pulumi Cloud setup |
+| `plywood config check [--config <path>]` | checks `plywood.yml` and prints the settings in force, with a warning for each identity, runner or state two environments share ([Scope state and cloud access](/plywood/guides/scope-state-access/#keep-environments-apart)) |
+| `plywood config identities [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>]` | prints the preview and up identity each stack takes, per cloud, and the trust to set for each: an AWS trust policy, a Google Cloud attribute condition, Azure federated credentials and Pulumi Cloud's allowed subjects. The repository is the `origin` remote's unless `--repo` names it, and the default branch is `main` unless `--default-branch` does |
+| `plywood forge check [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>] [--require-clouds]` | prints the identities next to the forge, cloud and Pulumi Cloud setup |
+
+These three commands also accept their earlier flags: `--file` for `--config`, and `--branch` for `--default-branch`. plywood then names the new flag on stderr.
 
 ## Stages
 
@@ -34,7 +36,7 @@ Every command takes `--json`, which prints one JSON object on stdout in place of
 
 | Command | Does |
 |---|---|
-| `plywood approve <gate> --plan <digest> [--pr <n>] [--stack <stack>] [--sign] [--yes]` | records an approval of one digest at `up` (a pull request), `review` (its review stack), `wave-<k>`, an environment or its `plywood-<env>-wave-<k>` (a promote), or `release` (a promote or rollback); `up` finds its pull request from the digest when `--pr` is left out, and an approval at `up` is recorded under `pulumi-up` too, where the waves after the merge read it |
+| `plywood approve <gate> --plan <digest> [--pr <n>] [--stack <stack>] [--sign] [--yes]` | records an approval of one digest at `up` (a pull request), `ephemeral` (its review stack; `review` is accepted too), `wave-<k>`, an environment or its `plywood-<env>-wave-<k>` (a promote), or `release` (a promote or rollback); `up` finds its pull request from the digest when `--pr` is left out, and an approval at `up` is recorded under `pulumi-up` too, where the waves after the merge read it |
 | `plywood approve [--plan <digest>] [--dry-run]` | with no gate, finds the wave or environment that waits and approves its digest; `--dry-run`, with a gate too, prints the approval and records nothing; `--resume` starts the stopped job again |
 | `plywood override <stack> --rule <id>... --reason <text> [--plan <digest>] [--sign]` | records an override of a policy denial, spent once its update runs |
 

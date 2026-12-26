@@ -40,6 +40,26 @@ describe("plywood CLI", () => {
     expect(io.stderr).toEqual([]);
   });
 
+  it("reads the older flag spellings and names the new one on stderr, beside the JSON on stdout", async () => {
+    const file = join(import.meta.dirname, "no-such.yml");
+    for (const [line, notice] of [
+      [["config", "check", "--file", file], "plywood: --file is now --config"],
+      [["config", "identities", "--file", file], "plywood: --file is now --config"],
+      [["config", "identities", "--config", file, "--branch", "trunk"], "plywood: --branch is now --default-branch"],
+      [["forge", "check", "--file", file, "--branch", "trunk"], "plywood: --file is now --config"],
+      [["forge", "check", "--config", file, "--branch", "trunk"], "plywood: --branch is now --default-branch"],
+    ] as const) {
+      const old = capture();
+      expect(await main([...line, "--json"], old)).toBe(EXIT.failed);
+      expect(old.stderr).toContain(notice);
+      expect([...old.stderr, ...old.stdout].join("\n")).toContain("no-such.yml");
+    }
+    const now = capture();
+    await main(["config", "check", "--config", file, "--json"], now);
+    expect(now.stderr).toEqual([]);
+    expect(helpText()).not.toContain("config check [--file");
+  });
+
   it("holds a command's fields under results and, as before, beside the envelope", () => {
     expect(jsonObject("config check", 0, { file: "plywood.yml" })).toEqual({ schema: 1, command: "config check", ok: true, exitCode: 0, results: { file: "plywood.yml" }, file: "plywood.yml" });
     expect(jsonObject("cancel", 5, { error: "a run is live", refusal: "live-run" })).toEqual({ schema: 1, command: "cancel", ok: false, exitCode: 5, status: "held", results: { refusal: "live-run" }, error: "a run is live", refusal: "live-run" });

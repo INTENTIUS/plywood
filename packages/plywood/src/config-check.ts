@@ -1,5 +1,5 @@
 /**
- * `plywood config check`: reads the nearest plywood.yml (or `--file`),
+ * `plywood config check`: reads the nearest plywood.yml (or `--config`),
  * prints each problem, and for a clean config the settings in force: the
  * engine plywood.yml names, when an update runs, the gate, the approval mode,
  * and when locks are taken at which grain, and whether the next `plywood ci`
@@ -35,7 +35,7 @@ export interface ConfigCheckResult {
 export function configCheck(cwd: string, file?: string, reads: readonly StackEdge[] = []): ConfigCheckResult {
   const path = file ?? findConfig(cwd);
   if (!path) {
-    const message = `no plywood.yml in ${cwd} or above it up to the repository root; run '${PRODUCT} init', or pass --file`;
+    const message = `no plywood.yml in ${cwd} or above it up to the repository root; run '${PRODUCT} init', or give the file's path`;
     return { ok: false, lines: [message], envelope: { error: message } };
   }
   let config: PlywoodConfig;

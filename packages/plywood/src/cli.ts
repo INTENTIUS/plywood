@@ -14,6 +14,7 @@
  * Every command takes `--json`, which prints one JSON object on stdout in
  * place of the text.
  */
+import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
 import { configCheck } from "./config-check";
 import { EXIT, exitLines, type ExitTable } from "./exit-codes";
 import { action } from "./actions";
@@ -35,7 +36,7 @@ import { upgrade } from "./upgrade";
 import { viewCommand } from "./view";
 import { cancelStack, exportStack, moveStack, promoteRelease, rollbackStack } from "./stack-ops";
 import { stageCommand } from "./stage-commands";
-import { PRODUCT, TAGLINE, VERBS, type Verb } from "./words";
+import { PRODUCT, PRODUCT_WORDS, TAGLINE, VERBS, type Verb } from "./words";
 import { jsonLine } from "./envelope";
 
 declare const __PLYWOOD_VERSION__: string | undefined;
@@ -90,9 +91,10 @@ export function helpText(): string {
     "                                                      read each stack against the cloud; --forge keeps one issue per stack",
     "",
     "Approvals:",
-    "  approve <gate> --plan <digest> [--pr <n>] [--yes]   approve up (a pull request), review (its review stack) or wave-<k>;",
+    "  approve <gate> --plan <digest> [--pr <n>] [--yes]   approve up (a pull request) or wave-<k>;",
     "                                                      up finds its pull request from the digest when --pr is left out",
     "    [--forge <kind>] [--branch <b>]                   then post plywood/approval again on the open pull requests into <b>",
+    "  approve ephemeral --pr <n> --plan <digest>          approve the update of a pull request's review stack",
     "  approve [--dry-run]                                 with no gate, the wave or environment that waits; --dry-run records nothing",
     "  override <stack> --rule <id>... --reason <text>     override a policy denial, spent once its update runs",
     "",
@@ -143,10 +145,12 @@ export function helpText(): string {
     "                                                      the stacks as one graph in behold, at the version this plywood pins; --publish uploads the export to reports.bucket",
     "",
     "Config:",
-    "  config check [--file <path>]  check plywood.yml and print the settings in force",
-    "  config identities [--file <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <b>]",
+    "  config check [--config <path>]",
+    "                                check plywood.yml and print the settings in force",
+    "  config identities [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>]",
     "                                the preview and up identity each stack takes, per cloud, and the trust each needs",
-    "  forge check [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <b>] [--require-clouds]",
+    "  forge check [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>]",
+    "              [--require-clouds]",
     "                                the identities next to the forge, cloud and Pulumi Cloud setup",
     "",
     "Options:",
@@ -159,11 +163,27 @@ export function helpText(): string {
   ].join("\n");
 }
 
+/**
+ * The older spellings plywood reads, from chant's alias table: `--file` on
+ * `config check` and `config identities`, and `--branch` on `forge check`.
+ * `forge check` took `--file` and `config identities` `--branch` too, and
+ * the contract has no row for either, so theirs are here. `approve review`
+ * is read in `approve`, which knows whether promotion has a stage named
+ * `review` (src/up.ts).
+ */
+const OLDER_NAMES: readonly ProductNameAlias[] = [
+  // chant fills the names with the plan and apply stages' words, the two plywood sets.
+  ...productAliases(PRODUCT, PRODUCT_WORDS as unknown as Parameters<typeof productAliases>[1]).filter((a) => !a.name.startsWith("approve ")),
+  { id: "command.forge check --config", kind: "flag", command: "forge check", old: "--file", name: "--config" },
+  { id: "command.config identities --default-branch", kind: "flag", command: "config identities", old: "--branch", name: "--default-branch" },
+];
+
 /** Runs one command line (without the node and script arguments) and returns its exit code. */
 export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const table = EXIT;
   const json = argv.includes("--json");
-  const args = argv.filter((a) => a !== "--json");
+  const { argv: args, notices } = rewriteProductArgv(argv.filter((a) => a !== "--json"), OLDER_NAMES);
+  for (const n of notices) io.err(`${PRODUCT}: ${n}`);
   const verb = args[0];
   const emit: Emit = (command, code, fields, text, toErr = false) => {
     if (json) io.out(jsonLine(command, code, fields));
@@ -271,14 +291,14 @@ function tips(id: string | undefined, table: ExitTable, emit: Emit): number {
 
 type Emit = (command: string, code: number, fields: object, text: string, toErr?: boolean) => void;
 
-/** `plywood config check [--file <path>]`. A config with an error exits with chant's `failed`. */
+/** `plywood config check [--config <path>]`. A config with an error exits with chant's `failed`. */
 async function config(args: string[], table: ExitTable, emit: Emit): Promise<number> {
   const [sub, ...rest] = args;
   const command = `config ${sub ?? ""}`.trim();
-  const fileAt = rest.indexOf("--file");
+  const fileAt = rest.indexOf("--config");
   const file = fileAt >= 0 ? rest[fileAt + 1] : undefined;
   if (sub !== "check" || (fileAt >= 0 && !file)) {
-    const message = sub !== "check" ? `unknown config command '${sub ?? ""}'. Run '${PRODUCT} config check' or '${PRODUCT} config identities'.` : "--file takes a path";
+    const message = sub !== "check" ? `unknown config command '${sub ?? ""}'. Run '${PRODUCT} config check' or '${PRODUCT} config identities'.` : "--config takes a path";
     emit(command, table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }

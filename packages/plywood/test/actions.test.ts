@@ -121,12 +121,12 @@ describe("plywood.yml's actions", () => {
     const bad = join(repo(), "bad.yml");
     writeFileSync(bad, "stacks:\n  app/prod:\n    actions:\n      - name: rotate\n        urn: urn:pulumi:prod::app::aws:s3/bucket:Bucket::b\n");
     const lines: string[] = [];
-    expect(await main(["config", "check", "--file", bad], { out: (s) => lines.push(s), err: (s) => lines.push(s) })).toBe(1);
+    expect(await main(["config", "check", "--config", bad], { out: (s) => lines.push(s), err: (s) => lines.push(s) })).toBe(1);
     expect(lines.join("\n")).toContain("stacks.app/prod.actions[0].urn");
     expect(lines.join("\n")).toContain("aws:s3/bucket:Bucket");
     const good = join(repo(), "good.yml");
     writeFileSync(good, "stacks:\n  app/prod:\n    actions:\n      - name: rotate\n        urn: urn:pulumi:prod::app::command:local:Command::rotate\n");
-    expect(await main(["config", "check", "--file", good], silent)).toBe(0);
+    expect(await main(["config", "check", "--config", good], silent)).toBe(0);
   });
 
   it("refuses a duplicate name, a bad name, a URN on another stack, and a key it does not know", () => {

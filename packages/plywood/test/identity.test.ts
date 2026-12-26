@@ -122,7 +122,7 @@ describe("the trust config identities prints", () => {
       preview: ["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/main"],
       up: ["repo:acme/infra:ref:refs/heads/main"],
     });
-    expect(subjects(await trustOf(AWS, "--forge", "gitlab", "--branch", "trunk")).up).toEqual(["project_path:acme/infra:ref_type:branch:ref:trunk"]);
+    expect(subjects(await trustOf(AWS, "--forge", "gitlab", "--default-branch", "trunk")).up).toEqual(["project_path:acme/infra:ref_type:branch:ref:trunk"]);
     const forgejo = await trustOf(AWS, "--forge", "forgejo");
     expect(forgejo.placeholders).toEqual(["host", "owner-id", "repo-id"]);
   });

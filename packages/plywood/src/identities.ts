@@ -1,5 +1,5 @@
 /**
- * `plywood config identities [--file <plywood.yml>] [--env <env>]` and
+ * `plywood config identities [--config <plywood.yml>] [--env <env>]` and
  * `plywood forge check`.
  *
  * `config identities` reads plywood.yml as chant will: the `ci.identity`
@@ -97,8 +97,8 @@ const PUBLIC_HOSTS: Record<ForgeKind, string> = { github: "github.com", gitlab: 
 /**
  * The trust each cloud must hold for the jobs that log in, from the contract
  * `forge check` compares the live clouds with, read offline: the repository
- * is `--repo`'s or the origin remote's, the default branch `--branch`'s or
- * main. Undefined without identities, or with no forge named anywhere.
+ * is `--repo`'s or the origin remote's, the default branch
+ * `--default-branch`'s or main. Undefined without identities, or with no forge named anywhere.
  */
 export async function identityTrust(config: PlywoodConfig, root: string, env: string, flags: { forge?: ForgeKind; repo?: string; branch?: string }): Promise<PrintedTrust | undefined> {
   const settings = toChantSettings(config);
@@ -130,11 +130,11 @@ export function trustLines(t: PrintedTrust): string[] {
   return lines;
 }
 
-/** `plywood config identities [--file <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <default>]`. */
+/** `plywood config identities [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>]`. */
 export async function configIdentities(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
   let rest = args;
   const flags: Record<string, string | undefined> = {};
-  for (const flag of ["--file", "--env", "--forge", "--repo", "--branch"]) {
+  for (const flag of ["--config", "--env", "--forge", "--repo", "--default-branch"]) {
     const f = takeFlag(rest, flag);
     if (f.missing) return usage(`${flag} takes a value`, table, io);
     flags[flag] = f.value;
@@ -143,8 +143,8 @@ export async function configIdentities(args: string[], json: boolean, table: Exi
   if (rest.length) return usage(`config identities does not take ${rest.join(" ")}`, table, io);
   const forgeFlag = flags["--forge"];
   if (forgeFlag !== undefined && !(FORGES as readonly string[]).includes(forgeFlag)) return usage(`--forge is ${forgeFlag}; give github, gitlab or forgejo`, table, io);
-  const path = flags["--file"] ?? findConfig(io.cwd);
-  if (!path) return usage(`no plywood.yml in ${io.cwd} or above it; run '${PRODUCT} init', or pass --file`, table, io);
+  const path = flags["--config"] ?? findConfig(io.cwd);
+  if (!path) return usage(`no plywood.yml in ${io.cwd} or above it; run '${PRODUCT} init', or pass --config`, table, io);
   let config: PlywoodConfig;
   try {
     config = loadConfig(path);
@@ -163,7 +163,7 @@ export async function configIdentities(args: string[], json: boolean, table: Exi
   const trust = await identityTrust(config, dirname(path), environment, {
     ...(forgeFlag ? { forge: forgeFlag as ForgeKind } : {}),
     ...(flags["--repo"] ? { repo: flags["--repo"] } : {}),
-    ...(flags["--branch"] ? { branch: flags["--branch"] } : {}),
+    ...(flags["--default-branch"] ? { branch: flags["--default-branch"] } : {}),
   });
   if (json) io.out(jsonLine("config identities", table.done, { file: path, env: environment, identity, stacks: rows, trust: trust ?? null }));
   else for (const line of [...identityLines(config, environment, rows), ...(trust ? trustLines(trust) : [])]) io.out(line);
@@ -268,8 +268,8 @@ function identityContract(
 }
 
 /**
- * `plywood forge check [--file <path>] [--env <env>] [--forge <kind>]
- * [--repo <owner/name>] [--branch <default>] [--require-clouds]`: chant's
+ * `plywood forge check [--config <path>] [--env <env>] [--forge <kind>]
+ * [--repo <owner/name>] [--default-branch <b>] [--require-clouds]`: chant's
  * forge check over plywood.yml's identities. Exits chant's `failed` on a
  * mismatch (or, with --require-clouds, on a cloud left unchecked), `done`
  * otherwise.
@@ -280,7 +280,7 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   const requireClouds = args.includes("--require-clouds");
   let rest = args.slice(1).filter((a) => a !== "--require-clouds");
   const flags: Record<string, string | undefined> = {};
-  for (const flag of ["--file", "--env", "--forge", "--repo", "--branch"]) {
+  for (const flag of ["--config", "--env", "--forge", "--repo", "--default-branch"]) {
     const f = takeFlag(rest, flag);
     if (f.missing) return usage(`${flag} takes a value`, table, io);
     flags[flag] = f.value;
@@ -289,8 +289,8 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   if (rest.length) return usage(`forge check does not take ${rest.join(" ")}`, table, io);
   const forgeFlag = flags["--forge"];
   if (forgeFlag !== undefined && !(FORGES as readonly string[]).includes(forgeFlag)) return usage(`--forge is ${forgeFlag}; give github, gitlab or forgejo`, table, io);
-  const path = flags["--file"] ?? findConfig(io.cwd);
-  if (!path) return usage(`no plywood.yml in ${io.cwd} or above it; run '${PRODUCT} init', or pass --file`, table, io);
+  const path = flags["--config"] ?? findConfig(io.cwd);
+  if (!path) return usage(`no plywood.yml in ${io.cwd} or above it; run '${PRODUCT} init', or pass --config`, table, io);
   let config: PlywoodConfig;
   try {
     config = loadConfig(path);
@@ -324,7 +324,7 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
       file: path,
       ...(requireClouds ? { requireClouds: true } : {}),
       contract: (live) => {
-        const defaultBranch = flags["--branch"] ?? live.defaultBranch ?? "main";
+        const defaultBranch = flags["--default-branch"] ?? live.defaultBranch ?? "main";
         const gate = refGate?.refGateStatusFor(dirname(path), defaultBranch);
         if (gate?.problem) io.err(`${PRODUCT} forge check: ${gate.problem}`);
         return identityContract(fc, tokens, {

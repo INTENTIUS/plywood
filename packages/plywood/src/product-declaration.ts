@@ -69,7 +69,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.plan", "command.apply", "command.apply --wave", "command.drift", "command.check", "command.check --base", "command.write ci",
     "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.query", "command.audit", "command.guard",
   ),
-  ...gap(197, "command.config check --config", "command.config identities --config", "command.forge check --default-branch", "command.approve ephemeral"),
+  ...supported("command.config check --config", "command.config identities --config", "command.forge check --default-branch", "command.approve ephemeral"),
 
   ...configSupport("plywood"),
   ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),

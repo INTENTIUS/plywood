@@ -76,7 +76,7 @@ export const PRODUCT_WORDS: Readonly<ProductWordsInput> = Object.freeze({
   noun: ["stack", "stacks"],
   commands: { preview: "plan", up: "apply", lock: "lock", unlock: "unlock" },
   approve: "plywood approve {gate} --plan {digest} {sign}",
-  override: "plywood override {gate} --rule {rule} --reason <text>",
+  override: "plywood override {target} --rule {rule} --reason <text> {sign}",
   reject: "plywood reject {op} {gate} --plan {digest} --reason {reason} {sign}",
   op: OP_NAME,
   prGate: PR_GATE,

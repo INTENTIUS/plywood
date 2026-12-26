@@ -9,6 +9,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { overrideLine, resolveProductWords } from "@intentius/chant/ci-product-words";
 import { afterEach, describe, expect, it } from "vitest";
 import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
 import { toChantSettings } from "../src/chant-config";
@@ -340,6 +341,13 @@ describe("the stage commands", () => {
     expect(await promoteRelease(["--to", "prod", "--release", "v1", "--urgent", "--reason", "security fix"], false, EXIT, io(dir))).toBe(EXIT.done);
     expect(f.argv[0]).toEqual(["components", "promote", "--to", "prod", "--release", "v1", "--reason", "security fix", "--urgent"]);
     expect(await promoteRelease(["--to", "prod", "--urgent"], false, EXIT, io(dir))).toBe(EXIT.failed);
+  });
+
+  it("name the stack in plywood's override line, and --sign when approvals are sealed", () => {
+    const words = resolveProductWords(PRODUCT_WORDS);
+    const input = { op: "policy-override", gate: "wave-2", target: "shop/prod", rules: ["tags"] };
+    expect(overrideLine(words, input)).toBe("plywood override shop/prod --rule tags --reason <text>");
+    expect(overrideLine(words, { ...input, sign: true })).toBe("plywood override shop/prod --rule tags --reason <text> --sign");
   });
 
   it("name plywood's reject line in the words", () => {

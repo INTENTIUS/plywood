@@ -285,7 +285,7 @@ export async function override(args: string[], json: boolean, table: ExitTable, 
   const unknown = passed.rest.filter((a) => a.startsWith("-"));
   if (unknown.length) return usage(`override does not take ${unknown.join(" ")}`, table, io);
   const named = positionals(passed.rest);
-  const line = `${PRODUCT} override <stack> --rule <id> --reason <text>`;
+  const line = `${PRODUCT} override <stack> --rule <id> --reason <text> [--sign]`;
   if (named.length !== 1) return usage(`override takes the stack the policy denied: ${line}`, table, io);
   if (rules.length === 0) return usage(`an override names each rule it overrides: ${line}`, table, io);
   if (!reason.value?.trim()) return usage(`an override needs --reason <text>: why this change goes out although the policy denies it`, table, io);

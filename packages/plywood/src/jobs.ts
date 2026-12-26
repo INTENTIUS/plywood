@@ -4,7 +4,8 @@
  *
  *   waves spec   each wave's `variables`; its forge `environment` when all
  *                its stacks share one, else one job group per environment;
- *                `parallelism` on the spec (chant#4625)
+ *                `parallelism` on the spec (chant#4625); and the cloud
+ *                login of each job, from `identity` (plywood#14)
  *   drift Ops    each Op's `variables` and its stack's `environment`
  *   pull request `runners`, `variables`, `secrets` and `parallelism` for
  *                chant's product pipeline (chant#4625)
@@ -14,6 +15,7 @@
  * (`${{ secrets.<name> }}` on GitHub and Forgejo, `$<name>` on GitLab),
  * never as a value.
  */
+import { cloudIdentityGroups, resolveCloudIdentity, type CloudIdentityDeclaration, type CloudIdentityGroup } from "@intentius/chant/ci-identity";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import type { OpWave, OpWaveJobGroup } from "@intentius/chant/product/api";
 import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
@@ -44,9 +46,18 @@ export function environmentFor(stack: string, s: Pick<JobSettings, "environments
 
 const GROUP_NAME = /[^a-z0-9_-]+/g;
 
-/** A job group's name for an environment: lowercase letters, digits, `-` and `_`. */
-export function groupName(environment: ForgeEnvironment | undefined, taken: Set<string>): string {
+/** plywood.yml's identities and the environment its rules are matched against, for the waves' jobs. */
+export interface WaveIdentity {
+  cloud: CloudIdentityDeclaration;
+  env: string;
+}
+
+const NO_JOB_SETTINGS: JobSettings = { variables: {}, secrets: {}, environments: [] };
+
+/** A job group's name for an environment, an identity group (chant's name for it) or both: lowercase letters, digits, `-` and `_`. */
+export function groupName(environment: ForgeEnvironment | undefined, taken: Set<string>, identity?: string, byEnvironment = true): string {
   let base = environment ? environment.name.toLowerCase().replace(GROUP_NAME, "-").replace(/^-+|-+$/g, "") || "env" : "default";
+  if (identity !== undefined) base = byEnvironment ? `${base}-${identity}` : identity;
   if (!/^[a-z0-9]/.test(base)) base = `env-${base}`;
   let name = base;
   for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
@@ -61,36 +72,58 @@ export function groupName(environment: ForgeEnvironment | undefined, taken: Set<
  * update job holds one environment's protection. A wave already split into
  * shares cannot also split by environment, and is refused by name.
  * `parallelism` goes on the spec only with chant#4625.
+ *
+ * With `identity`, each job that updates logs in with its stacks' up
+ * identity (`cloud`, chant#4332), traded from the job's OIDC token before
+ * the checkout. Stacks of one wave that update as different identities get
+ * a job each, and the job that decides the wave takes the preview
+ * identities, so no job holds two up identities.
  */
-export function withJobSettings(spec: OpWavesSpec, s: JobSettings, forge: ForgeKind): OpWavesSpec {
+export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity): OpWavesSpec {
   const variables = jobVariables(forge, s);
   const waves = (spec.waves ?? []).map((wave) => {
     const out: OpWave = { ...wave };
     if (Object.keys(variables).length) out.variables = { ...wave.variables, ...variables };
-    if (s.environments.length === 0) return out;
+    // The logins an earlier run wrote go with the identities plywood.yml has now, and so do the jobs it split the wave into for them.
+    const loggedIn = wave.cloud !== undefined || (wave.jobs ?? []).some((g) => g.cloud !== undefined);
+    delete out.cloud;
+    if (s.environments.length === 0 && !identity && !loggedIn) return out;
     const runs = (wave.runs ?? []).map((r) => r.target);
-    const byEnv = new Map<string, { environment: ForgeEnvironment | undefined; runs: string[] }>();
+    const identities = identity ? cloudIdentityGroups(identity.cloud, identity.env, undefined, runs) : [];
+    const groups = new Map<string, { environment?: ForgeEnvironment; identity?: CloudIdentityGroup; runs: string[] }>();
     for (const target of runs) {
       const environment = environmentFor(target, s);
-      const key = environment ? JSON.stringify(environment) : "";
-      const at = byEnv.get(key) ?? { environment, runs: [] };
+      const own = identities.find((g) => g.targets.includes(target));
+      const key = JSON.stringify([environment ?? null, own?.name ?? null]);
+      const at = groups.get(key) ?? { ...(environment ? { environment } : {}), ...(own ? { identity: own } : {}), runs: [] };
       at.runs.push(target);
-      byEnv.set(key, at);
+      groups.set(key, at);
     }
-    delete out.environment;
+    if (s.environments.length > 0) delete out.environment;
     delete out.jobs;
     // An earlier plywood wrote the jobs under `groups`, a key chant does not read.
     delete (out as { groups?: unknown }).groups;
-    if (byEnv.size === 1) {
-      const [only] = byEnv.values();
-      if (only!.environment) out.environment = { ...only!.environment };
+    if (groups.size <= 1) {
+      const [only] = groups.values();
+      if (only?.environment) out.environment = { ...only.environment };
+      if (only?.identity?.identity) out.cloud = only.identity.identity.apply;
       return out;
     }
+    const environments = new Set([...groups.values()].map((g) => JSON.stringify(g.environment ?? null))).size;
     if (wave.shares !== undefined && wave.shares > 1) {
-      throw new Error(`wave ${wave.name} holds stacks in ${byEnv.size} environments and is split into ${wave.shares} shares; a wave splits by one or the other, so give its stacks one environment or move them to waves of their own`);
+      const holds = environments > 1 ? `in ${environments} environments` : `that update as ${identities.length} identities`;
+      throw new Error(`wave ${wave.name} holds stacks ${holds} and is split into ${wave.shares} shares; a wave splits by one or the other, so give its stacks one ${environments > 1 ? "environment" : "up identity"} or move them to waves of their own`);
     }
+    // The deciding job previews every stack of the wave and updates none, so it takes the preview identities.
+    const preview = identities.length === 1 ? identities[0]!.identity?.plan : resolveCloudIdentity(identity?.cloud, identity?.env ?? "")?.plan;
+    if (preview) out.cloud = preview;
     const taken = new Set<string>();
-    out.jobs = [...byEnv.values()].map((g): OpWaveJobGroup => ({ name: groupName(g.environment, taken), runs: g.runs, ...(g.environment ? { environment: { ...g.environment } } : {}) }));
+    out.jobs = [...groups.values()].map((g): OpWaveJobGroup => ({
+      name: groupName(g.environment, taken, identities.length > 1 ? g.identity?.name : undefined, environments > 1),
+      runs: g.runs,
+      ...(g.environment ? { environment: { ...g.environment } } : {}),
+      ...(g.identity?.identity ? { cloud: g.identity.identity.apply } : {}),
+    }));
     return out;
   });
   return { ...spec, waves, ...(s.parallelism !== undefined && spec.step !== undefined ? { parallelism: s.parallelism } : {}) };

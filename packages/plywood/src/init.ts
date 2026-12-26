@@ -478,9 +478,11 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
       spec = undefined;
     }
     // plywood#29: env, pass, parallelism and environments on each wave (src/jobs.ts).
-    if (spec && settings.pipeline.jobs) {
+    // plywood#14: and the up identity each update job logs in with; under promotion src/pipeline-jobs.ts gives each stage its own.
+    if (spec) {
       try {
-        spec = withJobSettings(spec, settings.pipeline.jobs, forge.kind);
+        const identity = settings.ci.identity;
+        spec = withJobSettings(spec, settings.pipeline.jobs, forge.kind, identity && !promotion ? { cloud: identity.cloud, env: opts.env ?? planEnvironment(doc) } : undefined);
       } catch (e) {
         files.push({ file: WAVES_SPEC_FILE, status: "failed", note: (e as Error).message });
         spec = undefined;

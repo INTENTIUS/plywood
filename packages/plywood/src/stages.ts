@@ -343,10 +343,11 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       return table.failed;
     }
     // plywood#29: env, pass, parallelism and environments on the waves, and on the pull request jobs with chant#4625.
-    const pipeline = toChantSettings(config).pipeline;
-    if (waves !== undefined && pipeline.jobs) {
+    // plywood#14: and the up identity each update job logs in with; under promotion src/pipeline-jobs.ts gives each stage its own.
+    const { pipeline, ci } = toChantSettings(config);
+    if (waves !== undefined) {
       try {
-        waves = withJobSettings(waves, pipeline.jobs, forge);
+        waves = withJobSettings(waves, pipeline.jobs, forge, ci.identity && first === undefined ? { cloud: ci.identity.cloud, env } : undefined);
       } catch (e) {
         io.err(`${PRODUCT}: ${(e as Error).message}`);
         return table.failed;

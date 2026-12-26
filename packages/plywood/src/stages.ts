@@ -33,7 +33,7 @@ import { approvalOf } from "./config/approval";
 import { configCheck } from "./config-check";
 import { deliveryChange } from "./delivery";
 import { replanJobChange, replanJobOf } from "./config/replan-job";
-import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf } from "./config/apply";
+import { APPLY_REQUIRES, applyRequiresOf, applyRuntimeOf, applyWhenOf } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
 import { locksWhenOn, previewLocksRefused } from "./config/locks";
@@ -351,7 +351,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const waveIdentity = ci.identity && first === undefined ? { cloud: ci.identity.cloud, env } : undefined;
     if (waves !== undefined) {
       try {
-        waves = withJobSettings(waves, pipeline.jobs, forge, waveIdentity);
+        waves = withJobSettings(waves, pipeline.jobs, forge, waveIdentity, applyRuntimeOf(config.doc));
       } catch (e) {
         io.err(`${PRODUCT}: ${(e as Error).message}`);
         return table.failed;

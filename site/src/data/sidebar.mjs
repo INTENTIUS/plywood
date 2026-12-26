@@ -82,6 +82,7 @@ export const SIDEBAR = [
 		group('Your repo shape', [
 			page('Order stacks by their references', 'guides/stack-references'),
 			page('Separate environments', 'guides/separate-environments'),
+			page('Update on a machine of its own', 'guides/update-on-a-machine-of-its-own'),
 			page('Scope state and cloud access', 'guides/scope-state-access'),
 			page('Sign the checks', 'guides/sign-checks'),
 		]),

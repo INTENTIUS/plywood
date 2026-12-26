@@ -36,6 +36,8 @@ drift: { schedule: "0 6 * * *" }
 | `apply.requires` | all four | with `when: pull-request`, the conditions an open pull request meets before `/plywood up` updates it: `approved`, `mergeable`, `undiverged`, `checks` |
 | `apply.resume` | off | with `apply.when: merge`, the minutes between runs of the job that starts an approved wave again, 5 to 60 ([Approve a wave](/plywood/guides/approve-a-wave/#start-approved-waves-on-a-schedule)) |
 | `apply.point` | none | with `apply.when: merge`, the workspace decision point each wave's gate asks in place of `plywood approve` ([Approve a wave](/plywood/guides/approve-a-wave/#ask-a-decision-point)) |
+| `apply.runtime.on` | the forge's runner | with `apply.when: merge` and no `promotion`, the chant lexicon whose runtime runs each update: `fly`, `k8s` or `aws`. The update takes the machine's own identity, and the forge's jobs hold the preview identity alone. Install the lexicon and list it in `chant.config.ts` |
+| `apply.runtime.profile` | the lexicon's default profile | the runtime's profile in `chant.config.ts`, which holds the machine's identity, image and region |
 | `locks.when` | `preview` | `preview`, from the first preview, or `up`, from an update before merge or a `/plywood lock` comment. On GitLab an update takes the locks while it runs, and `preview` is refused |
 | `locks.grain` | `resource` on plunge, `stack` on stock Pulumi | `resource` or `stack` |
 | `policy.path` | none | the directory of Rego rules: `deny_*` denies, `hold_*` waits for a person, `warn_*` is a note line |

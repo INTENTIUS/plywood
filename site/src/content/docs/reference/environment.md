@@ -12,4 +12,6 @@ description: 'The environment variables plywood and its engines read.'
 | `PULUMI_BACKEND_URL` | every stage, `init` | the backend, when `plywood.yml` does not name one |
 | `PULUMI_CONFIG_PASSPHRASE` | preview, up | the passphrase for a passphrase secrets provider |
 | `PLUNGE_REFRESH` | preview, up on plunge | `false` skips plunge's refresh before preview and update |
+| `FLY_API_TOKEN`, `CHANT_GIT_TOKEN` | up with `apply.runtime` | the token that starts the machine on Fly, and the token the machine's git uses |
+| `FLY_ORG` | `config identities`, `forge check` | the Fly organization's slug, for the subject of a machine under `apply.runtime` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` and the other `OTEL_*` variables | every stage | the trace exporter; they win over `telemetry` in `plywood.yml` |

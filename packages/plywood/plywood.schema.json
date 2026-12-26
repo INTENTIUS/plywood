@@ -183,6 +183,30 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$",
           "description": "The workspace decision point each wave's gate asks in place of plywood approve. Only with when: merge."
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "on"
+          ],
+          "description": "Runs the updates of a merge on a machine started for each one, with the machine's own identity. The forge's runner when absent. Only with when: merge and no promotion.",
+          "properties": {
+            "on": {
+              "type": "string",
+              "enum": [
+                "fly",
+                "k8s",
+                "aws"
+              ],
+              "description": "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons."
+            },
+            "profile": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+              "description": "The runtime's profile in chant.config.ts: the machine's identity, image and region. The lexicon's default profile when absent."
+            }
+          }
         }
       }
     },

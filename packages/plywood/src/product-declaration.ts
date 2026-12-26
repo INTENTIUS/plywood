@@ -49,7 +49,7 @@ const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: 
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
-    "stage.check", "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.release plans", "stage.release targets",
+    "stage.check", "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.apply on a runtime", "stage.release plans", "stage.release targets",
     "stage.approval coverage", "stage.merge approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
   ...supported(
@@ -141,6 +141,7 @@ function plywoodConfig(scenario: ProductScenario): Record<string, unknown> {
     replan_job: NEW_REPLAN_JOB,
     identity: { [word.plan!]: { aws: PLAN_ROLE }, [word.apply!]: { aws: APPLY_ROLE } },
     ...rest,
+    ...(scenario.host !== undefined ? { apply: { ...rest.apply, runtime: { on: scenario.host } } } : {}),
     ...(covers !== undefined ? { promote: { approval: covers } } : {}),
     ...(locks ? { locks: { ...locks, ...(typeof locks.when === "string" ? { when: word[locks.when] ?? locks.when } : {}) } } : {}),
     ...(ephemeral ? { ephemeral: { template: "shop/dev", ...ephemeral } } : {}),
@@ -185,7 +186,9 @@ async function render(forge: ForgeKind, scenario: ProductScenario): Promise<Rend
     const block = [...jobs].find(([job]) => name.test(job))?.[1];
     return block === undefined ? undefined : identityOf(block);
   };
-  const credentials = { plan: held(/(^|-)plan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(/^wave-1/), drift: held(/drift/), ephemeral: held(/(^|-)env-up$/) };
+  // On a runtime the wave's first job decides it, with the preview identity, and the job after it starts the machine that updates.
+  const applies = scenario.host === undefined ? /^wave-1/ : /^wave-1-.*-share-1$/;
+  const credentials = { plan: held(/(^|-)plan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(applies), drift: held(/drift/), ephemeral: held(/(^|-)env-up$/) };
   return {
     jobs: [...jobs.keys()],
     statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),

@@ -60,7 +60,7 @@ import { toChantSettings, type ChantSettings } from "./chant-config";
 import { identityClouds, pulumiCloudOf } from "./config/identity";
 import { cleanPath, packsForStack, policyPacksOf, policyProvidersOf, stepPolicyPacksOf } from "./config/policy";
 import { providersPackConfig, providersPackFiles, providersRego, PROVIDERS_PACK_CONFIG, PROVIDERS_PACK_DIR, PROVIDERS_REGO_FILE } from "./policy-presets";
-import { wavesApplyOf } from "./config/apply";
+import { applyRuntimeOf, wavesApplyOf } from "./config/apply";
 import { gateOf, involvedOf, previewOf, wavesApprovalOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { evidenceOf } from "./config/evidence";
@@ -444,6 +444,10 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     ];
     files.push({ file: CHANT_CONFIG_FILE, status: "kept", ...(missing.length ? { note: missing.join("; ") } : {}) });
   }
+  const runtime = applyRuntimeOf(doc);
+  if (runtime && !new RegExp(`["']${runtime.on}["']`).test(configText ?? "")) {
+    notes.push(`apply.runtime runs the updates on ${runtime.on}: install @intentius/chant-lexicon-${runtime.on} in the project, and in ${CHANT_CONFIG_FILE} add "${runtime.on}" to lexicons and a profile under ${runtime.on}.profiles`);
+  }
   const byKey = new Map(stacks.map((s) => [s.key, s]));
   const componentsText = promoted
     ? promotionComponentsFile(
@@ -485,7 +489,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     if (spec) {
       try {
         const identity = settings.ci.identity;
-        spec = withJobSettings(spec, settings.pipeline.jobs, forge.kind, identity && !promotion ? { cloud: identity.cloud, env: opts.env ?? planEnvironment(doc) } : undefined);
+        spec = withJobSettings(spec, settings.pipeline.jobs, forge.kind, identity && !promotion ? { cloud: identity.cloud, env: opts.env ?? planEnvironment(doc) } : undefined, applyRuntimeOf(doc));
       } catch (e) {
         files.push({ file: WAVES_SPEC_FILE, status: "failed", note: (e as Error).message });
         spec = undefined;

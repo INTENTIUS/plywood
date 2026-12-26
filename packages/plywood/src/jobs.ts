@@ -20,6 +20,7 @@ import type { OpWavesSpec } from "@intentius/chant/op";
 import type { OpWave, OpWaveJobGroup } from "@intentius/chant/product/api";
 import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ForgeKind, ProductPipelineOptions } from "./chant-product";
+import type { ApplyRuntime } from "./config/apply";
 import type { ForgeEnvironment, JobSettings } from "./config/jobs";
 import { globMatches } from "./config/images";
 
@@ -69,6 +70,25 @@ export function recordPlansLogin(identity: WaveIdentity | undefined, spec: Pick<
   return cloud ? { recordPlans: { cloud } } : {};
 }
 
+/** The variable the Fly runtime reads its API token from, and the secret of the same name that holds it. */
+export const FLY_TOKEN = "FLY_API_TOKEN";
+/** The variable a runtime hands the machine's git from: it clones the repository and pushes `chant/lifecycle`. */
+export const MACHINE_GIT_TOKEN = "CHANT_GIT_TOKEN";
+
+/**
+ * `apply.runtime` as a wave's `runtime`, with the variables that start the
+ * machine on the applying jobs alone. On GitHub and Forgejo the machine's
+ * git takes the job's own token. On GitLab each CI/CD variable is in its
+ * jobs already, and {@link MACHINE_GIT_TOKEN} is one: git on the machine
+ * cannot use a job token there. A CodeBuild build reads its git token from
+ * the store its profile names, so an AWS runtime takes none from the job. A
+ * Kubernetes or AWS runtime starts with the access the runner itself has.
+ */
+export function waveRuntime(forge: ForgeKind, r: ApplyRuntime): NonNullable<OpWave["runtime"]> {
+  const variables = forge === "gitlab" || r.on === "aws" ? {} : { ...(r.on === "fly" ? { [FLY_TOKEN]: secretReference(forge, FLY_TOKEN) } : {}), [MACHINE_GIT_TOKEN]: "${{ github.token }}" };
+  return { name: r.on, ...(r.profile !== undefined ? { profile: r.profile } : {}), ...(Object.keys(variables).length ? { variables } : {}) };
+}
+
 const NO_JOB_SETTINGS: JobSettings = { variables: {}, secrets: {}, environments: [] };
 
 /** A job group's name for an environment, an identity group (chant's name for it) or both: lowercase letters, digits, `-` and `_`. */
@@ -96,8 +116,14 @@ export function groupName(environment: ForgeEnvironment | undefined, taken: Set<
  * a job each, and the job that decides the wave takes the preview
  * identities, so no job holds two up identities. The job of stacks no rule
  * covers logs in to nothing.
+ *
+ * With `runtime` (`apply.runtime`) the wave applies on a machine that takes
+ * its identity from the runtime's profile, so the wave's `cloud` is the
+ * preview identities, for the job that decides it, and no job on the forge
+ * holds an up identity. Its stacks then split by environment alone. A
+ * runtime an earlier run wrote goes with the key.
  */
-export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity): OpWavesSpec {
+export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity, runtime?: ApplyRuntime): OpWavesSpec {
   const variables = jobVariables(forge, s);
   const waves = (spec.waves ?? []).map((wave) => {
     const out: OpWave = { ...wave };
@@ -105,9 +131,11 @@ export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTI
     // The logins an earlier run wrote go with the identities plywood.yml has now, and so do the jobs it split the wave into for them.
     const loggedIn = wave.cloud !== undefined || (wave.jobs ?? []).some((g) => g.cloud !== undefined);
     delete out.cloud;
+    delete out.runtime;
+    if (runtime) out.runtime = waveRuntime(forge, runtime);
     if (s.environments.length === 0 && !identity && !loggedIn) return out;
     const runs = (wave.runs ?? []).map((r) => r.target);
-    const identities = identity ? cloudIdentityGroups(identity.cloud, identity.env, undefined, runs) : [];
+    const identities = identity && !runtime ? cloudIdentityGroups(identity.cloud, identity.env, undefined, runs) : [];
     const groups = new Map<string, { environment?: ForgeEnvironment; identity?: CloudIdentityGroup; runs: string[] }>();
     for (const target of runs) {
       const environment = environmentFor(target, s);
@@ -121,6 +149,9 @@ export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTI
     delete out.jobs;
     // An earlier plywood wrote the jobs under `groups`, a key chant does not read.
     delete (out as { groups?: unknown }).groups;
+    // The deciding job previews every stack of the wave and updates none, so it takes the preview identities.
+    const preview = identity ? previewTrade(identity, runs) : undefined;
+    if (runtime && preview) out.cloud = preview;
     if (groups.size <= 1) {
       const [only] = groups.values();
       if (only?.environment) out.environment = { ...only.environment };
@@ -132,8 +163,6 @@ export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTI
       const holds = environments > 1 ? `in ${environments} environments` : `that update as ${identities.length} identities`;
       throw new Error(`wave ${wave.name} holds stacks ${holds} and is split into ${wave.shares} shares; a wave splits by one or the other, so give its stacks one ${environments > 1 ? "environment" : "up identity"} or move them to waves of their own`);
     }
-    // The deciding job previews every stack of the wave and updates none, so it takes the preview identities.
-    const preview = identity ? previewTrade(identity, runs) : undefined;
     if (preview) out.cloud = preview;
     const taken = new Set<string>();
     out.jobs = [...groups.values()].map((g): OpWaveJobGroup => ({
@@ -141,7 +170,7 @@ export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTI
       runs: g.runs,
       ...(g.environment ? { environment: { ...g.environment } } : {}),
       // A group no rule covers says so, or chant gives its job the deciding job's preview identities.
-      ...(identity ? { cloud: g.identity?.identity?.apply ?? ("none" as const) } : {}),
+      ...(identity && !runtime ? { cloud: g.identity?.identity?.apply ?? ("none" as const) } : {}),
     }));
     return out;
   });

@@ -18,7 +18,7 @@ import { applyWhenOf } from "./config/apply";
 import { driftSettingsOf } from "./config/drift";
 import type { JobSettings } from "./config/jobs";
 import { promotionOf } from "./config/promotion";
-import { stacksOf } from "./config/stacks";
+import { hasActions, stacksOf } from "./config/stacks";
 import type { RawConfig } from "./config/types";
 import { environmentFor } from "./jobs";
 
@@ -37,8 +37,8 @@ export interface IdentityJobsInput {
 /** chant's writers of a job's token and identities, from `@intentius/chant/forge-check`. */
 export type JobTokens = Pick<typeof import("@intentius/chant/forge-check"), "jobIdentities" | "jobToken">;
 
-/** Whether the merge's waves are the only jobs that update `env`, so each stack's own job stands for the pipeline's up job. */
-const wavesAlone = (doc: RawConfig): boolean => applyWhenOf(doc) === "merge" && promotionOf(doc) === undefined;
+/** Whether every job that takes an up identity is a stack's own, so those stand for the pipeline's up job. The day-2 action job runs for any stack, in no forge environment. */
+const wavesAlone = (doc: RawConfig): boolean => applyWhenOf(doc) === "merge" && promotionOf(doc) === undefined && !hasActions(doc);
 
 const stacksInEnvironments = (i: IdentityJobsInput): boolean =>
   i.forge !== "forgejo" && !!i.jobs && Object.keys(stacksOf(i.doc)).some((s) => environmentFor(s, i.jobs!) !== undefined);

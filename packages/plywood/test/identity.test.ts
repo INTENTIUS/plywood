@@ -134,6 +134,9 @@ describe("the trust config identities prints", () => {
     expect(subjects(all).preview).toContain("repo:acme/infra:environment:live");
     const some = await trustOf(live.replace("shop/*", "shop/prod"), "--forge", "github");
     expect(subjects(some).up).toEqual(["repo:acme/infra:environment:live", "repo:acme/infra:ref:refs/heads/main"]);
+    // The day-2 action job runs in none, so its stack keeps the default branch.
+    const action = live.replace("shop/dev: {}", 'shop/dev: { actions: [{ name: rotate, urn: "urn:pulumi:dev::shop::command:local:Command::rotate" }] }');
+    expect(subjects(await trustOf(action, "--forge", "github")).up).toEqual(["repo:acme/infra:environment:live", "repo:acme/infra:ref:refs/heads/main"]);
     // The update before the merge runs in no forge environment.
     expect(subjects(await trustOf(`${AWS}forge_environments: { "shop/*": live }\napply: { when: pull-request }\n`, "--forge", "github")).up).toEqual(["repo:acme/infra:ref:refs/heads/main"]);
   });

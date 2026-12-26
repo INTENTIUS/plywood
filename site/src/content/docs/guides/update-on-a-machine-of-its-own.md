@@ -112,7 +112,7 @@ The git token clones the repository and pushes the ledger branch, `chant/lifecyc
       trust  issuer https://oidc.fly.io/acme, subject acme:acme-updates:chant-pulumi-up-wave-1-share-1-5c1e0f7a
 ```
 
-A machine's name stays the same for every run of its job, so the trust can name it exactly. The name follows from the repository's address, the wave's number and its job group. Copy the subject from `plywood config identities`, and print the identities again after you change `waves`, move the repository or upgrade plywood.
+A machine's name stays the same for every run of its job, so the trust can name it exactly. The name follows from the repository's address and the wave's place in `waves`. Copy the subject from `plywood config identities`. Print the identities again after you change `waves` or move the repository. Do the same after an upgrade of plywood.
 
 Set `FLY_ORG` to the organization's slug, and plywood fills in `<org>`. `plywood forge check` then compares each cloud's trust with the machines. A subject with a placeholder left in it shows as not checked, and `--require-clouds` fails on it.
 

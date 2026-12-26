@@ -99,6 +99,87 @@ publish: [
 
 A Forgejo job's token gets no certificate from the public Sigstore, so sign there with a key: `signing: { key, publicKey }`.
 
+## List your packages in a catalog
+
+A release catalog lists your packages. Each version is there with its changelog and status. The catalog is a set of files in your storage, and `packages` in this repository's `plywood.yml` says where they go:
+
+```yaml
+packages:
+  publish: s3://acme-packages/registry
+  list:
+    bucket:
+      path: .
+      source: github.com/acme/bucket
+      names: ["@acme/bucket", acme-bucket]
+      type: "bucket:index:Bucket"
+```
+
+| Key | Meaning |
+|---|---|
+| `publish` | where the catalog goes: `s3://`, `gs://`, `az://` or `file://` |
+| `path` | the package's directory |
+| `source` | the address `Pulumi.yaml` names the package by |
+| `names` | its npm, PyPI or Go names |
+| `type` | the component [an app request](/plywood/guides/request-an-app/) makes |
+
+`plywood release publish` then does two more things after it has sent the files. It records the release for each package on `chant/lifecycle`, and it writes these files. The storage's credentials go in `publishEnv` beside the registry's token.
+
+The command exits 1 when the files cannot be written, and the release stays published. Run the same publish again to write them.
+
+```sh
+npx plywood packages
+npx plywood packages deprecate bucket 1.2.0 --reason "slow startup" --use 1.2.1
+npx plywood packages yank bucket 1.2.0 --reason "wrong default region"
+npx plywood packages restore bucket 1.2.0
+```
+
+The first line prints the list. The others change a status and publish the list again. A [rollout](/plywood/guides/roll-out-a-package/) and an app request refuse a yanked version.
+
+A repository that uses the packages names the catalog with `packages.registry`. It may be the storage URL, or an `https://` URL the files are served at. `packages.token_env` names the variable with the token that host wants.
+
+## Require signed packages
+
+`packages.attest` signs a statement for each version. It ties the version to the release's digest and commit. The signature is kept beside the version's entry.
+
+```yaml
+packages:
+  attest: { key_secret: PACKAGE_KEY }
+```
+
+`PACKAGE_KEY` holds an Ed25519 or ECDSA P-256 private key in PEM. Give it to the publish through `publishEnv`. `attest: { identity: oidc }` signs with the identity of a GitHub or GitLab job, and no key is stored. The publish job then needs an OIDC token. When the signature cannot be made, the command writes no files.
+
+A repository that uses the packages says whose signature it takes:
+
+```yaml
+packages:
+  require: attested
+  trusted:
+    - registry: s3://acme-packages/registry
+      key: keys/acme-packages.pub
+```
+
+For a keyless publisher, give the identity in place of `key`:
+
+```yaml
+    - registry: https://packages.acme.dev
+      issuer: https://token.actions.githubusercontent.com
+      subject: https://github.com/acme/bucket/.github/workflows/chant-release.yml@refs/heads/main
+```
+
+The certificates are checked against sigstore's trusted root, which you commit as `.chant/trusted_root.json`. `trusted_root` names another file.
+
+`plywood check` and `plywood preview` then stop before any program runs when a project uses one of these packages in a way the signature does not cover:
+
+- the project gives a range and its lock file holds no exact version;
+- the publisher does not list that version, or has yanked it;
+- the signature is missing or does not match the key and the release.
+
+A package that no trusted publisher lists is left alone. The setting, the keys and the trusted root are read from the base commit, so a pull request cannot turn the check off.
+
+The check covers the release's record in the catalog. The files your package manager installs are held by the hashes in your lock file.
+
+The check and preview jobs read the catalog. For a catalog in private storage or behind a token, name the variables they need under `pass`.
+
 ## Mark a version
 
 ```sh

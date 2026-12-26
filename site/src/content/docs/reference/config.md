@@ -105,6 +105,20 @@ drift: { schedule: "0 6 * * *" }
 | `evidence.audience` | `sigstore` | with `identity`, the OIDC token's audience |
 | `evidence.runner_key_secret` | off | in place of `identity`, the secret (a CI/CD variable on GitLab) holding the runner key the wave jobs sign with |
 | `evidence.local` | `false` | `true`: `plywood init` names the check hooks under `local.checks` in `.chant/trust.json`, so a hook proven on a person's machine is skipped in CI |
+| `packages.publish` | off | where `plywood release publish` writes the [release catalog](/plywood/guides/publish-a-pulumi-package/#list-your-packages-in-a-catalog): `s3://`, `gs://`, `az://` or `file://` |
+| `packages.list.<package>` | none | a package in this repository: `path`, `source`, `names` and `type` |
+| `packages.attest` | off | how each release is signed: `key_secret`, the variable holding the private key, or `identity: oidc`, with `audience`, `fulcio` and `timestamp` for a signing service of your own |
+| `packages.registry` | `packages.publish` | the catalog this repository reads, a storage or `https://` URL |
+| `packages.token_env` | none | the variable holding the token the catalog's host wants |
+| `packages.trusted` | none | the publishers `packages.require` checks: `registry` with `key`, a public key file, or with `issuer`, `subject` and `trusted_root` (default `.chant/trusted_root.json`); `token_env` as above |
+| `packages.require` | off | `attested`: a project that uses a trusted publisher's package pins [a release whose signature verifies](/plywood/guides/publish-a-pulumi-package/#require-signed-packages); read at base |
+| `templates.registry` | `packages.registry` | the catalog that lists the [templates](/plywood/guides/request-an-app/) |
+| `templates.apps` | `apps/{name}` | where a requested app goes |
+| `templates.require` | `signed` | `signed` or `any`: the versions a request or an upgrade may name |
+| `rollouts.watch` | none | the packages a newer release of which starts [a rollout](/plywood/guides/roll-out-a-package/), each a `package` with `follow` (default `patch` and `minor`) and `min_age` |
+| `rollouts.soak` | none | how long a wave stays merged before the next one opens: a duration, or a mapping with `duration`, `checks` (`drift`, `apply`) and `overrides` |
+| `rollouts.repositories` | none | the other repositories on this forge a rollout moves projects in |
+| `rollouts.canary` | none | the repositories of that list whose projects go in the first wave |
 | `control` | off | the control repo this repository tells after each update of the first environment, or of every stack without `promotion`: a project key or URL, or a mapping with `repo`, `op` (default `pulumi-up`), `member`, `forge`, `token_secret`, `read_token_secret`, `ref` and `api_base` |
 
 ## Earlier spellings

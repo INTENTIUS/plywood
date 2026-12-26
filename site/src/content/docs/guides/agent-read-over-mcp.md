@@ -19,6 +19,7 @@ plywood adds these tools.
 | `plywood:estate` | each stack's updates, waiting waves and drift checks |
 | `plywood:dora` | deployment frequency, lead time, change failure rate and time to restore |
 | `plywood:audit` | the approvals, overrides and updates on the audit record, newest first; takes `project`, `kind` and `limit` |
+| `plywood:templates` | the templates the release catalog lists, with their versions and inputs, and the apps made from them |
 | `plywood:tips` | the tips a preview can name |
 | `plywood:verbs` | the commands, and the ones a person runs |
 
@@ -30,6 +31,6 @@ plywood adds these tools.
 CHANT_GITHUB_TOKEN=... npx plywood mcp --propose
 ```
 
-`--propose` adds two tools that write to the forge. `plywood:propose` opens a pull request from a branch the agent has pushed. `plywood:request_plan` comments `/plywood preview` on a pull request. The pipeline previews the change, and a person approves its update and merges.
+`--propose` adds three tools that write to the forge. `plywood:propose` opens a pull request from a branch the agent has pushed. `plywood:request_plan` comments `/plywood preview` on a pull request. `plywood:request_from_template` opens the pull request that adds [an app from a template](/plywood/guides/agent-request-from-a-template/). The pipeline previews the change, and a person approves its update and merges.
 
 `plywood:propose` refuses the default branch, `chant/lifecycle` and every branch `branches` names. The token is the server's: give it one that opens pull requests and comments, and nothing more. The variable is `CHANT_FORGEJO_TOKEN` on Forgejo and `CHANT_GITLAB_TOKEN` on GitLab.

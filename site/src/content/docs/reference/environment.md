@@ -14,4 +14,5 @@ description: 'The environment variables plywood and its engines read.'
 | `PLUNGE_REFRESH` | preview, up on plunge | `false` skips plunge's refresh before preview and update |
 | `FLY_API_TOKEN`, `CHANT_GIT_TOKEN` | up with `apply.runtime` | the token that starts the machine on Fly, and the token the machine's git uses |
 | `FLY_ORG` | `config identities`, `forge check` | the Fly organization's slug, for the subject of a machine under `apply.runtime` |
+| `CHANT_GITHUB_TOKEN`, `CHANT_GITLAB_TOKEN`, `CHANT_FORGEJO_TOKEN` | `request`, `rollout`, `mcp --propose` | the token that opens pull requests; the package manager a rollout runs gets a short list of variables without it |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` and the other `OTEL_*` variables | every stage | the trace exporter; they win over `telemetry` in `plywood.yml` |

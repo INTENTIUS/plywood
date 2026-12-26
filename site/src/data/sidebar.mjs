@@ -63,6 +63,8 @@ export const SIDEBAR = [
 			page('Run the environments as a stage pipeline', 'guides/run-a-stage-pipeline'),
 			page('Roll a stack back to a release', 'guides/roll-back-a-stack'),
 			page('Publish a Pulumi package', 'guides/publish-a-pulumi-package'),
+			page('Request an app from a template', 'guides/request-an-app'),
+			page('Roll out a package version', 'guides/roll-out-a-package'),
 		]),
 		group('Policy and audit', [
 			page('Write a policy', 'guides/write-a-policy'),
@@ -91,6 +93,7 @@ export const SIDEBAR = [
 			page('Have an agent review a pull request', 'guides/agent-review-a-pull-request'),
 			page('Read your stacks over MCP', 'guides/agent-read-over-mcp'),
 			page('Have an agent fix drift', 'guides/agent-fix-drift'),
+			page('Ask for an app over MCP','guides/agent-request-from-a-template'),
 		]),
 	]),
 	group('Reference', [

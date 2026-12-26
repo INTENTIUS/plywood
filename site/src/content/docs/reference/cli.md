@@ -81,11 +81,27 @@ Each one is a request on the workspace ledger and runs once a second person appr
 
 `plywood view` starts behold with `npx`, at the version this plywood pins, together with the pulumi lexicon that reads the stacks. The package is fetched on the first run only, and a repository that never runs `view` never fetches it. behold answers on `http://127.0.0.1:<port>` (default 4600). The command waits for that answer and opens the browser, and Ctrl-C stops it. The repository stays as it is. An error from behold prints as one line and exits 1.
 
+## Packages
+
+| Command | Does |
+|---|---|
+| `plywood release publish <release> [--yes] [--dry-run]` | publishes the release's files; with `packages.publish`, it then records the release for each package and writes the [release catalog](/plywood/guides/publish-a-pulumi-package/#list-your-packages-in-a-catalog) |
+| `plywood packages [--registry <url>]` | lists the catalog's packages, with each version's status and signature |
+| `plywood packages deprecate <package> <version> --reason <text> [--use <version>]` | marks a version deprecated and writes the catalog; `--use` names the version to take in its place |
+| `plywood packages yank <package> <version> --reason <text> [--use <version>]` | marks a version yanked |
+| `plywood packages restore <package> <version>` | makes the version active again |
+| `plywood packages consumers [--check]` | writes the versions this repository's projects pin to `.chant/packages.json`; `--check` exits 1 when the file is behind |
+| `plywood templates [<template>] [--registry <url>]` | lists the templates, or one with its inputs |
+| `plywood templates apps [--template <t>] [--registry <url>]` | lists the apps made from templates, and the upgrade each has |
+| `plywood request <template> --name <app> [--app <existing app>] [--version <v>] [--input <name>=<value>]... [--inputs-file <file>] [--registry <url>] [--dry-run]` | opens the pull request that [adds the app](/plywood/guides/request-an-app/), or the add-on to `--app` |
+| `plywood rollout <package> [<version>] [--from <v>] [--apply]` | moves a package's version [as one pull request per wave](/plywood/guides/roll-out-a-package/); a dry run without `--apply`. The newest version in the catalog is the default |
+| `plywood rollout --continue [--apply]` | takes the next step of every open rollout, then starts the ones `rollouts.watch` asks for |
+
 ## Agents
 
 | Command | Does |
 |---|---|
-| `plywood mcp [--report-url <url>] [--propose]` | runs a read-only MCP server over stdio, with plywood's read tools; `--propose` adds `plywood:propose`, which opens the pull request of a pushed branch, `plywood:request_plan`, which asks for another preview, and `plywood:request_from_template`, which refuses every call and names the reason: plywood has no template catalog to read |
+| `plywood mcp [--report-url <url>] [--propose]` | runs a read-only MCP server over stdio, with plywood's read tools; `--propose` adds `plywood:propose`, which opens the pull request of a pushed branch, `plywood:request_plan`, which asks for another preview, and `plywood:request_from_template`, which opens the pull request `plywood request` opens |
 | `plywood guard check <command line>` | prints whether the agent guard refuses a command |
 | `plywood guard install [--dir <d>]` | installs the Claude Code hook and the `pulumi` and `plunge` wrappers |
 

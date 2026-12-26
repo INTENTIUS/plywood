@@ -111,6 +111,6 @@ The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood 
 | `results` | the command's own fields, or `null` when it could not run |
 | `error` | why the command failed, when it says so |
 
-The command's own fields are also at the top level, beside `command`. `plywood ci`, the stack operations, and `control put`, `control retire` and `control dispatch` report a `status` of their own there. `control import` lists its entries under `results`. `plywood forge check`, `audit`, `query` and the commands that run chant's print chant's own JSON.
+The command's own fields are also at the top level, beside `command`. `plywood ci` and the stack operations report a `status` of their own there. So do `control put`, `control retire` and `control dispatch`. `control import` lists its entries under `results`. `plywood forge check`, `audit`, `query` and the commands that run chant's print chant's own JSON.
 
 Exit codes are on [Exit codes](/plywood/reference/exit-codes/).

@@ -525,10 +525,11 @@ function providersPresetStep(root: string, doc: RawConfig, dryRun: boolean, note
   return out;
 }
 
-/** `.chant/trust.json` for plywood.yml's evidence (src/init/trust.ts), with the check hooks the declaration names, then chant's ref gate pieces. */
+/** `.chant/trust.json` for plywood.yml's evidence (src/init/trust.ts), with the check hooks the declaration names, and chant's ref gate pieces: the `refs` rule, the `pre-push` hook and the runner key hint. */
 async function trustStep(root: string, detected: Detected, doc: RawConfig, forge: ForgeKind, declared: Record<string, unknown> | undefined, dryRun: boolean, todo: string[]): Promise<InitFile[]> {
   const { checkHookName, checkHooksOf } = await import("@intentius/chant/components/check-hooks");
-  const { trustText, TRUST_FILE } = await import("./init/trust");
+  const { trustPlan } = await import("@intentius/chant/product/trust-plan");
+  const { trustPlanInput, trustTodo, TRUST_FILE } = await import("./init/trust");
   let declaration = declared;
   try {
     if (existsSync(join(root, DECLARATION_FILE))) declaration = JSON.parse(readFileSync(join(root, DECLARATION_FILE), "utf8")) as Record<string, unknown>;
@@ -541,61 +542,27 @@ async function trustStep(root: string, detected: Detected, doc: RawConfig, forge
   } catch (e) {
     return [{ file: TRUST_FILE, status: "failed", note: `the check hooks in ${DECLARATION_FILE}: ${(e as Error).message}` }];
   }
-  const file = join(root, TRUST_FILE);
-  const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined;
   const origin = originUrl(root);
   const repository = origin ? repositoryOfRemote(origin) : undefined;
   const server = isObject(doc.forge) && typeof doc.forge.url === "string" ? doc.forge.url : detected.forge?.url;
-  let result;
+  const member = memberOfDir(declaration, ".");
+  let plan;
   try {
-    result = trustText(existing, { forge, ...(repository ? { repository } : {}), ...(server ? { server } : {}), branch: detected.defaultBranch, evidence: evidenceOf(doc)!, hooks });
+    plan = trustPlan(root, trustPlanInput({ forge, ...(repository ? { repository } : {}), ...(server ? { server } : {}), branch: detected.defaultBranch, evidence: evidenceOf(doc)!, hooks, ...(member ? { member } : {}) }));
   } catch (e) {
     return [{ file: TRUST_FILE, status: "failed", note: (e as Error).message }];
   }
-  todo.push(...result.todo);
-  const trust = put(root, TRUST_FILE, result.text, dryRun, "the runner identity and the local checks, read at base");
-  return [trust, ...(await refGateStep(root, detected, doc, hooks, memberOfDir(declaration, "."), trust, dryRun, todo))];
-}
-
-/**
- * chant's ref gate pieces (`refGateInitPlan`, chant#4913): the `refs` rule
- * for the default branch in .chant/trust.json, the `pre-push` hook and the
- * runner key hint, planned after plywood's part of the trust file is in
- * place and written unless dry run. `member` is the workspace member at the
- * root, whose pull request pipeline signs `plan:<member>` and
- * `policy:<member>` (chant#4964).
- */
-async function refGateStep(root: string, detected: Detected, doc: RawConfig, hooks: string[], member: string | undefined, trust: InitFile, dryRun: boolean, todo: string[]): Promise<InitFile[]> {
-  const { refGateInitPlan, writeRefGateInit } = await import("@intentius/chant/ref-gate-init");
-  const { refGateChecks, TRUST_FILE } = await import("./init/trust");
-  const e = evidenceOf(doc)!;
-  let plan;
-  try {
-    plan = refGateInitPlan(root, {
-      branch: detected.defaultBranch,
-      checks: refGateChecks(hooks, e.local, member),
-      chant: "npx chant",
-      ...(e.chant.runnerKeySecret ? { runnerKeySecret: e.chant.runnerKeySecret } : {}),
-    });
-  } catch (err) {
-    todo.push(`Add the ref gate's rule and pre-push hook: ${(err as Error).message}`);
-    return [];
-  }
-  if (!dryRun) writeRefGateInit(plan);
-  todo.push(...plan.notes);
-  // chant plans under the checkout's real path (git's top level), so the trust file is matched against that.
+  if (!dryRun) writePlannedFiles(plan.files);
+  todo.push(...trustTodo(plan.notes));
+  const gated = !plan.notes.some((n) => n.kind === "gate-failed");
+  // chant plans under the checkout's real path (git's top level), so each file is named against that.
   const top = realpathSync(root);
-  const out: InitFile[] = [];
-  for (const f of plan.files) {
+  return plan.files.map((f): InitFile => {
     const rel = relative(top, f.path).split(sep).join("/");
     const status = f.status === "unchanged" ? "unchanged" : "written";
-    if (rel === TRUST_FILE) {
-      if (status === "written") Object.assign(trust, { status, note: "the runner identity, the local checks and the ref gate's rule, read at base" });
-      continue;
-    }
-    out.push({ file: f.local ? f.path : rel, status, note: f.local ? "the ref gate's pre-push hook, in this clone only" : "the ref gate" });
-  }
-  return out;
+    if (rel === TRUST_FILE) return { file: rel, status, note: gated && status === "written" ? "the runner identity, the local checks and the ref gate's rule, read at base" : "the runner identity and the local checks, read at base" };
+    return { file: f.local ? f.path : rel, status, note: f.local ? "the ref gate's pre-push hook, in this clone only" : "the ref gate" };
+  });
 }
 
 /** `.pre-commit-config.yaml` as a check hook, so plywood check runs the team's hooks at the base commit. */

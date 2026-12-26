@@ -17,7 +17,8 @@ import { evidenceOf } from "../src/config/evidence";
 import { EXIT } from "../src/exit-codes";
 import { runInit, type InitOptions } from "../src/init";
 import { repoName, repositoryOfRemote } from "../src/init/detect";
-import { refGateChecks, TRUST_FILE, trustText } from "../src/init/trust";
+import { trustText } from "@intentius/chant/product/trust-plan";
+import { refGateChecks, TRUST_FILE, trustPlanInput } from "../src/init/trust";
 import { workflowPlan } from "../src/stages";
 import { wavesEngine, wavesSpecText } from "../src/waves-workflow";
 import { CHANT_DEFAULTS } from "./chant-defaults";
@@ -105,7 +106,7 @@ describe("plywood init's .chant/trust.json", () => {
   });
 
   it("on GitLab the identity is the CI config on the default branch of a self-hosted server", () => {
-    const { text } = trustText(undefined, { forge: "gitlab", repository: "infra/shop", server: "https://gitlab.acme.internal", branch: "main", evidence: { chant: { identity: "oidc" }, local: false }, hooks: [] });
+    const { text } = trustText(undefined, trustPlanInput({ forge: "gitlab", repository: "infra/shop", server: "https://gitlab.acme.internal", branch: "main", evidence: { chant: { identity: "oidc" }, local: false }, hooks: [] }));
     const t = JSON.parse(text);
     expect(t.keyless.identities).toEqual([{ principal: "ci", class: "runner", issuer: "https://gitlab.acme.internal", subject: "https://gitlab.acme.internal/infra/shop//.gitlab-ci.yml@refs/heads/main" }]);
     // The ref gate's rule is chant's (refGateInitPlan, chant#4913).
@@ -114,12 +115,12 @@ describe("plywood init's .chant/trust.json", () => {
 
   it("keeps what a file already there says: its identities, its local checks and its rule for the branch", () => {
     const existing = JSON.stringify({ schema: 1, local: { checks: [{ check: "lint", from: ["agent"] }] }, refs: [{ ref: "refs/heads/main", checks: [{ check: "lint", command: "npm run lint" }] }] });
-    const once = trustText(existing, { forge: "github", repository: "acme/shop", branch: "main", evidence: { chant: { identity: "oidc" }, local: true }, hooks: ["pre-commit", "lint"] }).text;
+    const once = trustText(existing, trustPlanInput({ forge: "github", repository: "acme/shop", branch: "main", evidence: { chant: { identity: "oidc" }, local: true }, hooks: ["pre-commit", "lint"] })).text;
     const t = JSON.parse(once);
     expect(t.local.checks).toEqual([{ check: "lint", from: ["agent"] }, { check: "pre-commit" }]);
     expect(t.refs).toEqual([{ ref: "refs/heads/main", checks: [{ check: "lint", command: "npm run lint" }] }]);
     // Run again: the same file.
-    expect(trustText(once, { forge: "github", repository: "acme/shop", branch: "main", evidence: { chant: { identity: "oidc" }, local: true }, hooks: ["pre-commit", "lint"] }).text).toBe(once);
+    expect(trustText(once, trustPlanInput({ forge: "github", repository: "acme/shop", branch: "main", evidence: { chant: { identity: "oidc" }, local: true }, hooks: ["pre-commit", "lint"] })).text).toBe(once);
   });
 });
 

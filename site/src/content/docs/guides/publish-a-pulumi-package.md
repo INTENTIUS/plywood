@@ -67,13 +67,22 @@ Add a `workflow` key to the `release` block, then write the workflow with `npx p
 workflow: {
   trigger: "dispatch",
   chant: "npx --no-install plywood",
-  env: { ACME_PYPI_TOKEN: "${{ secrets.ACME_PYPI_TOKEN }}" },
+  publishEnv: { ACME_PYPI_TOKEN: "${{ secrets.ACME_PYPI_TOKEN }}" },
 },
 ```
 
-You start the workflow by hand with the version. One job cuts the release and hands its files to the publish job, so the registry gets the files the tests passed on. GitLab takes the token from a masked CI/CD variable, so leave `env` out there. The jobs also read `CHANT_RELEASE_TOKEN` on GitLab. It is a project access token with `write_repository`, and it pushes the tag and the ledger.
+You start the workflow by hand with the version. One job cuts the release and hands its files to the publish job, so the registry gets the files the tests passed on.
 
-The jobs run on the dispatched commit and hold the registry's token. The pull request's workflow never gets it.
+`publishEnv` gives the registry's token to the publish alone. The cut runs the package's build and tests without it.
+
+| Forge | The token's value | The token reaches |
+|---|---|---|
+| GitHub, Forgejo | `"${{ secrets.ACME_PYPI_TOKEN }}"` | the publish step |
+| GitLab | `"$ACME_PYPI_TOKEN"`, a masked CI/CD variable | the publish job; every other job of the file unsets it first |
+
+On GitLab the jobs also read `CHANT_RELEASE_TOKEN`. It is a project access token with `write_repository`, and it pushes the tag and the ledger.
+
+A variable the build itself needs goes in `env`, which every job of the workflow reads.
 
 ## Sign the release
 

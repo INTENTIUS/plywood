@@ -224,7 +224,7 @@
       "description": "true (the default): plywood init sets approvals.preview in the waves spec, so a merged wave applies only the plans its pull request previewed, or exits 4. false leaves it out."
     },
     "approval_rules": {
-      "description": "Approval rules, read at base: stack glob to { roles, count, proven, name }, or a label to a group with all or any of such rules, nested up to three deep. A list of rules covers every stack.",
+      "description": "Approval rules, read at base: stack glob to { roles, count, not_author, proven, name }, or a label to a group with all or any of such rules, nested up to three deep. A list of rules covers every stack.",
       "anyOf": [
         {
           "type": "object",
@@ -2333,6 +2333,11 @@
               "type": "integer",
               "minimum": 1,
               "description": "The older spelling of count."
+            },
+            "not_author": {
+              "type": "boolean",
+              "default": true,
+              "description": "Leave the pull request's author out of the count. false lets the author's own approval count."
             },
             "proven": {
               "type": "boolean",

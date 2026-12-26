@@ -5,14 +5,14 @@
  *   gate            always, on-destructive (default) or never; a stack may set its own
  *   approval        ledger, sealed or pr-review, chant's approval sources; the
  *                   default is ledger, and pr-review when approval_rules are set
- *   approval_rules  stack glob to { roles, count, proven, name }, or a label to a
+ *   approval_rules  stack glob to { roles, count, not_author, proven, name }, or a label to a
  *                   group { all | any, name } of rules, as chant's quorum rules
  *                   and groups (chant#5349, #5354); role and quorum are the
  *                   older spellings of roles and count
  *   preview         a merged wave applies only what its pull request previewed (on by default; false turns it off)
  *
- * The author of a pull request never counts toward its own quorum, so every
- * rule carries `notAuthor` and the pipeline excludes the author's approval.
+ * The author of a pull request does not count toward its own quorum: a rule
+ * carries `notAuthor` unless it says `not_author: false`.
  * `notAuthor` needs a proven approver, and chant refuses a rule nothing can
  * prove (chant#5379): under `ledger`, with no signer in the signers file,
  * the waves would not build. So when plywood.yml sets approval rules and no
@@ -35,7 +35,7 @@ export const DEFAULT_APPROVAL: ChantApprovalSource = "ledger";
 /** The approval source plywood writes when approval rules are set and `approval` is not: one whose reviews prove an approver (chant#5379). */
 export const RULES_DEFAULT_APPROVAL: ChantApprovalSource = "pr-review";
 export const DEFAULT_PREVIEW = true;
-export const APPROVAL_RULE_KEYS = ["role", "roles", "quorum", "count", "proven", "name"] as const;
+export const APPROVAL_RULE_KEYS = ["role", "roles", "quorum", "count", "not_author", "proven", "name"] as const;
 export const APPROVAL_GROUP_KEYS = ["all", "any", "name"] as const;
 /** A rule's or a group's name, as chant takes it (chant#5354). */
 const RULE_NAME = /^[a-z0-9_-]+$/;
@@ -48,6 +48,8 @@ export interface ApprovalRuleSettings {
   /** plywood's spelling of `count`, which it keeps reading. */
   quorum?: number;
   count?: number;
+  /** Whether the pull request's author is left out of the count. Default true. */
+  not_author?: boolean;
   proven?: boolean;
   name?: string;
 }
@@ -95,6 +97,7 @@ export function approvalRulesProblems(rules: unknown, key: string, depth = 0): C
     if (r.roles !== undefined && (!Array.isArray(r.roles) || r.roles.some((x) => typeof x !== "string"))) out.push(error(`${k}.roles`, "must be a list of strings"));
     for (const c of ["quorum", "count"] as const) if (r[c] !== undefined && (!Number.isInteger(r[c]) || (r[c] as number) < 1)) out.push(error(`${k}.${c}`, "must be a whole number, 1 or more"));
     if (r.quorum !== undefined && r.count !== undefined) out.push(error(`${k}.quorum`, "is count's older spelling; set count alone"));
+    if (r.not_author !== undefined && typeof r.not_author !== "boolean") out.push(error(`${k}.not_author`, "is true or false"));
     if (r.proven !== undefined && typeof r.proven !== "boolean") out.push(error(`${k}.proven`, "is true or false"));
   }
   return out;
@@ -109,14 +112,14 @@ export function approvalSet(v: unknown): v is ChantApprovalSource {
  * The approval the merge's waves name for themselves: `pr-review` when
  * `approval_rules` are set and `approval` is not, as a stage with rules
  * takes, so the merged pull request's reviews prove the approvers a rule
- * asks for (every rule carries `notAuthor`). Otherwise none, and the waves
+ * asks for (a rule carries `notAuthor` unless it says otherwise). Otherwise none, and the waves
  * take the pull request's approval (chant's `pull-request`).
  */
 export function wavesApprovalOf(doc: RawConfig): ChantApprovalSource | undefined {
   return doc.approval_rules !== undefined && !approvalSet(doc.approval) ? RULES_DEFAULT_APPROVAL : undefined;
 }
 
-/** `approval`, else `pr-review` when `approval_rules` are set (every rule carries `notAuthor`), else `ledger`. */
+/** `approval`, else `pr-review` when `approval_rules` are set, else `ledger`. */
 export function approvalOf(doc: RawConfig): ChantApprovalSource {
   if (approvalSet(doc.approval)) return doc.approval;
   return doc.approval_rules !== undefined ? RULES_DEFAULT_APPROVAL : DEFAULT_APPROVAL;
@@ -151,7 +154,7 @@ export function quorumOf(rules: ApprovalRulesSettings): ChantQuorumNode[] {
     if (g.any !== undefined) return { ...named, any: quorumOf(g.any) };
     const rule = r as ApprovalRuleSettings;
     const roles = [...(rule.role !== undefined ? [rule.role] : []), ...(rule.roles ?? [])];
-    const out: ChantQuorumRule = { ...named, ...(glob !== undefined ? { targets: [glob] } : {}), count: rule.count ?? rule.quorum ?? 1, ...(roles.length ? { roles } : {}), notAuthor: true };
+    const out: ChantQuorumRule = { ...named, ...(glob !== undefined ? { targets: [glob] } : {}), count: rule.count ?? rule.quorum ?? 1, ...(roles.length ? { roles } : {}), ...(rule.not_author === false ? {} : { notAuthor: true }) };
     if (rule.proven) out.proven = true;
     return out;
   });
@@ -165,6 +168,7 @@ const ruleSchema = {
     role: { type: "string", description: "One role; the older spelling of roles." },
     count: { type: "integer", minimum: 1, default: 1, description: "Distinct approvers the stacks need." },
     quorum: { type: "integer", minimum: 1, description: "The older spelling of count." },
+    not_author: { type: "boolean", default: true, description: "Leave the pull request's author out of the count. false lets the author's own approval count." },
     proven: { type: "boolean", default: false, description: "Only approvers a seal or a review proves count toward count." },
     name: { type: "string", pattern: RULE_NAME.source, description: "The rule's name in its progress line, the preview note and the pending fact." },
   },
@@ -200,7 +204,7 @@ export const approval: ConfigGroup = {
       description: "true (the default): plywood init sets approvals.preview in the waves spec, so a merged wave applies only the plans its pull request previewed, or exits 4. false leaves it out.",
     },
     approval_rules: {
-      description: "Approval rules, read at base: stack glob to { roles, count, proven, name }, or a label to a group with all or any of such rules, nested up to three deep. A list of rules covers every stack.",
+      description: "Approval rules, read at base: stack glob to { roles, count, not_author, proven, name }, or a label to a group with all or any of such rules, nested up to three deep. A list of rules covers every stack.",
       anyOf: [{ type: "object", additionalProperties: { $ref: "#/$defs/approvalNode" } }, { type: "array", items: { $ref: "#/$defs/approvalNode" } }],
     },
   },

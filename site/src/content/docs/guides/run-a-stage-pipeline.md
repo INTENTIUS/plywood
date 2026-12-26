@@ -99,7 +99,7 @@ approval_rules:
 
 A risk score adds approvals to the ones a change's gate asks for. A soak or a hold keeps a release waiting.
 
-Every approval rule leaves the change's author out. A rule therefore counts the approvers that a seal or a review proves. With approval rules and no `approval` key, the merge's waves take `pr-review`, as each environment does. The merged pull request's reviews prove its reviewers, and a sealed `plywood approve --sign` counts as well. A repository with no signers in `.chant/allowed_signers` then passes `plywood check`, and each change waits for a reviewer other than its author. Without rules the merge's waves keep taking the pull request's own approval as their source. An `approval` key on the top level or on an environment picks the source for that scope. Under `ledger` the approvers' keys go in the signers file and each approval uses `--sign`.
+An approval rule leaves the change's author out unless it sets `not_author: false`. A rule therefore counts the approvers that a seal or a review proves. With approval rules and no `approval` key, the merge's waves take `pr-review`, as each environment does. The merged pull request's reviews prove its reviewers, and a sealed `plywood approve --sign` counts as well. A repository with no signers in `.chant/allowed_signers` then passes `plywood check`, and each change waits for a reviewer other than its author. Without rules the merge's waves keep taking the pull request's own approval as their source. An `approval` key on the top level or on an environment picks the source for that scope. Under `ledger` the approvers' keys go in the signers file and each approval uses `--sign`.
 
 ## The preview note
 

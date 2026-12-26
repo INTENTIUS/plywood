@@ -80,10 +80,10 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...configSupport("plywood"),
   // plywood delivers by release under `promotion`, and the contract records `merge` as every product's default.
   ...gap(192, "config.apply.when"),
-  ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup"),
+  ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
   ...gap(197, "config.image base"),
-  // Hooks per environment, and an approver who is or is not counted by the change's authorship.
-  ...gap(194, "config.environments.<name>.hooks.<when>", "config.approval_rules.<rule>.not_author"),
+  // Hooks per environment.
+  ...gap(194, "config.environments.<name>.hooks.<when>"),
   ...gap(195, "config.telemetry.trace_url", "config.notify.relay_name"),
   ...supported("config.release.first"),
   // A canary stage belongs to release-based delivery.

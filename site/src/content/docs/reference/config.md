@@ -28,6 +28,7 @@ drift: { schedule: "0 6 * * *" }
 | `approval` | `ledger`, or `pr-review` when `approval_rules` are set | `ledger`, `sealed` or `pr-review` |
 | `preview` | `true` | `plywood init` sets `approvals.preview` in the waves spec, so a merged wave applies only the plans its pull request previewed, or exits 4. `false` leaves it out. It was off by default in 0.3.1 and 0.3.2 |
 | `approval_rules` | none | per stack glob, `roles` from `.chant/trust.json` and a `count` of distinct approvers (default 1); read at base |
+| `approval_rules.<rule>.not_author` | `true` | leaves the pull request's author out of the rule's count; `false` counts the author's own approval |
 | `apply.when` | `release` with `promotion`, else `merge` | `release` to [update every environment of `promotion` from a release](/plywood/guides/deliver-by-release/), `merge` for updates after the merge, or `pull-request` for `/plywood up` before it |
 | `promote.approval` | none | with `when: release`, the plans one approval covers: `per-wave`, `pull-request` or `promotion`; a plan that moved since its approval exits 4. When absent, each wave waits at its own gate with exit 3 |
 | `apply.requires` | all four | with `when: pull-request`, the conditions an open pull request meets before `/plywood up` updates it: `approved`, `mergeable`, `undiverged`, `checks` |

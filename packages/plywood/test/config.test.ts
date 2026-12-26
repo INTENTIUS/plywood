@@ -97,6 +97,16 @@ describe("plywood.yml", () => {
     ]);
   });
 
+  it("counts the author's own approval under a rule that sets not_author: false, in a group too", () => {
+    const text = 'approval_rules:\n  "*": { not_author: false }\n  either:\n    any:\n      "shop/dev": { not_author: false, count: 2 }\n      "shop/prod": { not_author: true }\n';
+    expect(errors(text)).toEqual([]);
+    expect(toChantSettings(parseConfig(text)).pipeline.quorum).toEqual([
+      { targets: ["*"], count: 1 },
+      { any: [{ targets: ["shop/dev"], count: 2 }, { targets: ["shop/prod"], count: 1, notAuthor: true }] },
+    ]);
+    expect(errors('approval_rules:\n  "*": { not_author: "no" }\n')[0].key).toBe("approval_rules.*.not_author");
+  });
+
   it("turns review_stacks into ci.prEnvironment", () => {
     const s = toChantSettings(parseConfig("review_stacks:\n  template: shop/dev\n  name: pr-{number}\n"));
     expect(s.ci.prEnvironment).toEqual({ template: "shop/dev" });

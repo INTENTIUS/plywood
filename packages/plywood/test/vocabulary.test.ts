@@ -71,11 +71,10 @@ describe("chant's product vocabulary in plywood.yml", () => {
     expect(errors('approval_rules:\n  "*": { quorum: 2, count: 2 }\n').map((p) => `${p.key} ${p.message}`)).toEqual(["approval_rules.*.quorum and approval_rules.*.count are both set; set approval_rules.*.count alone (approval_rules.<rule>.count)"]);
   });
 
-  it("leaves apply.when and release.first to plywood's own check while chant's words lack plywood's values", () => {
-    // Once chant lists both, OWN_KEYS in src/config/vocabulary.ts goes.
-    expect(productConfigWord("apply.when")?.values).not.toContain("release");
-    expect(productConfigWord("release.first")?.products).not.toContain("plywood");
-    expect(check("stacks:\n  shop/dev: {}\n  shop/prod: {}\npromotion: [dev, prod]\napply: { when: release }\nrelease: { first: 1.0.0 }\n")).toEqual([]);
+  it("takes release mode's keys, which chant's words list for plywood", () => {
+    expect(productConfigWord("apply.when")?.values).toContain("release");
+    expect(productConfigWord("release.first")?.products).toContain("plywood");
+    expect(check("stacks:\n  shop/dev: {}\n  shop/prod: {}\npromotion: [dev, prod]\napply: { when: release }\nrelease: { first: 1.0.0 }\npromote: { approval: promotion }\n")).toEqual([]);
   });
 
   it("leaves a config with no vocabulary key as it was", () => {

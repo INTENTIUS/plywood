@@ -119,14 +119,7 @@ const normalise = (config: RawConfig): NormalisedConfig => normaliseProductConfi
  */
 export const readVocabulary = (config: RawConfig): RawConfig => normalise(config).config;
 
-/**
- * The keys whose finding is left to plywood's own check: chant's vocabulary
- * has no `release` among the values of `apply.when`, and lists plywood under
- * no product of `release.first` (test/chant-gaps.test.ts).
- */
-const OWN_KEYS: readonly string[] = ["apply.when", "release.first"];
-
 /** chant's findings for a plywood.yml as written, as plywood's problems: an earlier spelling is a warning, the rest are errors. */
 export function vocabularyProblems(written: RawConfig): ConfigProblem[] {
-  return normalise(written).problems.filter((p) => !OWN_KEYS.includes(p.key)).map((p) => (p.level === "warning" ? warning(p.path, `${p.message}; the key is ${p.key}`) : error(p.path, `${p.message} (${p.key})`)));
+  return normalise(written).problems.map((p) => (p.level === "warning" ? warning(p.path, `${p.message}; the key is ${p.key}`) : error(p.path, `${p.message} (${p.key})`)));
 }

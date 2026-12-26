@@ -354,7 +354,9 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     // The control repo (plywood#18): the waves spec takes plywood.yml's control, and chant's generator adds the job
     // that tells the control repo how the waves ended (chant#4617).
     const { wavesControl } = await import("./control");
-    const control = jobs.waves && !jobs.record ? await wavesControl(io.cwd) : ({ none: true } as const);
+    // Under apply.when: release the first environment's promote runs the waves, and chant adds the job after it (chant#5677).
+    const fromRelease = applyWhenOf(config.doc) === "release";
+    const control = jobs.waves && (!jobs.record || fromRelease) ? await wavesControl(io.cwd) : ({ none: true } as const);
     if ("error" in control) {
       io.err(`${PRODUCT}: control: ${control.error}`);
       return table.failed;
@@ -417,7 +419,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       if (stale) io.err(`  stale     ${stale.command} (on each push to the target branch)`);
       if (jobs.action) io.err(`  action    ${jobs.action.command} (${jobs.action.comment} <stack> <name>, or a dispatch with inputs ${jobs.action.inputs.member} and ${jobs.action.inputs.action})`);
     }
-    if (!json && "control" in control) io.err(`  control   after the last wave, tells ${control.repo} how the waves ended`);
+    if (!json && "control" in control) io.err(`  control   after ${fromRelease ? "the first environment's promote" : "the last wave"}, tells ${control.repo} how the waves ended`);
     if (dryRun) return table.done;
     const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });
     const code = written.status === "failed" ? table.failed : table.done;
@@ -558,7 +560,6 @@ export function workflowPlan(
   const { image: _image, beforeScript: _lines, header: _header, ...asked } = options;
   // Under apply.when: release chant names the waves' spec for the pipeline, and no job of this workflow runs them.
   const jobs = chant.productPipelineJobs(forge, env, { ...asked, ...(shape.fromRelease && waves ? { waves, applyMode: "release" as const } : {}) });
-  if (shape.fromRelease && doc.control !== undefined) notes.push(CONTROL_ON_MERGE_ONLY);
   return { jobs, words, options: promotionOf(doc) && shape.waves ? withoutWaves(options, jobsWanted) : options, notes };
 }
 
@@ -586,9 +587,6 @@ function previewJobNames(forge: ForgeKind, member: string | undefined): NonNulla
 
 /** chant's responses at their defaults (`CI_RESPOND_DEFAULTS`), in chant's event order; `--respond` lists only the others. */
 export const CHANT_RESPOND_DEFAULTS: Readonly<Record<string, string>> = Object.freeze({ "wave-refused": "diff", "apply-failed": "triage", description: "off" });
-
-/** What plywood ci says when plywood.yml has a control repo and updates from a release. */
-export const CONTROL_ON_MERGE_ONLY = "control: the waves on a merge send the control repo its plywood-applied dispatch, and under apply.when: release a promote runs the waves, so none is sent";
 
 /** What plywood ci says when the decide service is set and respond.description is not check. */
 export const DECIDE_LEFT_OFF = "decide is set and respond.description is not check, so plywood leaves the decide service off the pull request jobs";

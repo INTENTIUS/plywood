@@ -193,10 +193,11 @@ for (const forge of ["github", "forgejo", "gitlab"] as const) {
   });
 }
 
-it("says that a control repo gets no dispatch, since the merge runs no waves", async () => {
-  const r = await repo("github", `${RELEASE}control: github.com/acme/control\n`);
+it.each(["github", "forgejo", "gitlab"] as const)("tells the control repo after the first environment's promote on %s", async (forge) => {
+  const r = await repo(forge, `${RELEASE}control: github.com/acme/control\n`);
   expect(await r.ci()).toBe(EXIT.done);
-  expect(r.said.join("\n")).toContain("under apply.when: release a promote runs the waves, so none is sent");
+  expect(r.said.join("\n")).toContain("after the first environment's promote, tells");
+  expect(r.read("promote")).toContain("control-dispatch:");
 }, 60_000);
 
 it("keeps the first stage's workflow when an environment is named release", async () => {

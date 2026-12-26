@@ -95,7 +95,7 @@ import {
 import { repositoryPipeline, writeWorkflow } from "./init/workflow";
 import { reviewSuffixOf } from "./review-stacks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
-import { takeFlag, repositoryUses, STACK_NAMES, staleNotesOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
+import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, staleNotesOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
 import { orderLines, orderWaves, stackOrder } from "./stack-order";
 import { importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
@@ -382,7 +382,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     return fail(`--env ${opts.env}: the pull request jobs plan in ${promotion[0]}, the first environment of promotion, and a promote carries the release on; leave --env out`, forge);
   }
   // Under promotion the merge updates the first environment's stacks; plywood promote carries a release to the rest.
-  const firstStacks = promoted ? new Set(promoted.projects.map((p) => p.byEnv[promotion![0]!]).filter((k): k is string => k !== undefined)) : undefined;
+  const firstStacks = promoted ? new Set(promoted.components.map((p) => p.byEnvironment[promotion![0]!]).filter((k): k is string => k !== undefined)) : undefined;
   const merged = firstStacks ? stacks.filter((s) => firstStacks.has(s.key)) : stacks;
   // The merge's waves: the canary first, each wave cut by StackReferences and waves.after (plywood#18).
   const order = await stackOrder(root, merged, settings.pipeline.after);
@@ -406,9 +406,9 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const byKey = new Map(stacks.map((s) => [s.key, s]));
   const componentsText = promoted
     ? promotionComponentsFile(
-        promoted.projects.map((p) => ({
-          project: p.project,
-          byEnv: Object.fromEntries(Object.entries(p.byEnv).map(([env, key]) => [env, byKey.get(key)!])),
+        promoted.components.map((p) => ({
+          project: p.component,
+          byEnv: Object.fromEntries(Object.entries(p.byEnvironment).map(([env, key]) => [env, byKey.get(key)!])),
           gates: stageGates(doc, p),
         })),
         promotion!,
@@ -664,7 +664,7 @@ async function workflowStep(
     // plywood#156: under promotion, .chant/pipeline.ts and chant's pipeline workflows, as plywood ci writes them.
     const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
     const stageIo = { ...io, cwd: root };
-    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: plan.jobs.waves.spec, words: plan.words, ...staleNotesOf(plan), env, check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
+    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: plan.jobs.waves.spec, words: plan.words, ...staleNotesOf(plan), ...recordJobOf(plan, forge), env, check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
     if (code !== table.done) out.push({ file: ".chant/pipeline.ts", status: "failed", note: `the pipeline: exit ${code}` });
   } else if (plan.jobs.waves) {
     const code = await writeWaveJobs(chant, forge, plan.jobs.waves, plan.words, table, { ...io, cwd: root }, engine);

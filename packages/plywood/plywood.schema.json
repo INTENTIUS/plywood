@@ -131,10 +131,11 @@
           "type": "string",
           "enum": [
             "merge",
-            "pull-request"
+            "pull-request",
+            "release"
           ],
           "default": "merge",
-          "description": "merge, or pull-request for /plywood up before merge."
+          "description": "merge, pull-request for /plywood up before merge, or release for plywood promote into every environment of promotion."
         },
         "requires": {
           "type": "array",
@@ -2050,7 +2051,7 @@
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
       },
-      "description": "The order a release moves through the environments, first to last. The merge updates the first environment's stacks, and plywood promote carries a release to each next one behind its gate. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
+      "description": "The order a release moves through the environments, first to last. The merge updates the first environment's stacks, and plywood promote carries a release to each next one behind its gate; with apply.when: release, plywood promote carries it into the first one too. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
     },
     "risk": {
       "type": "object",
@@ -2107,17 +2108,38 @@
     "release": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The release the merge cuts once the first environment of promotion updated.",
+      "description": "The release a merge cuts: once the first environment of promotion updated, or with apply.when: release once the merge commit's checks passed.",
       "properties": {
         "cut": {
           "type": "boolean",
           "default": true,
-          "description": "Cut a release once the first stage updated. On when plywood writes a pipeline."
+          "description": "Cut a release on merge. On when plywood writes a pipeline."
         },
         "label": {
           "type": "string",
           "default": "auto",
           "description": "The release's label, or auto for the next version."
+        },
+        "first": {
+          "type": "string",
+          "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+$",
+          "description": "The version of the first release, as major.minor.patch. 0.1.0 when absent and the label is auto."
+        }
+      }
+    },
+    "promote": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How a release is approved into an environment. Only with apply.when: release.",
+      "properties": {
+        "approval": {
+          "type": "string",
+          "enum": [
+            "per-wave",
+            "pull-request",
+            "promotion"
+          ],
+          "description": "What one approval covers: the plan of one wave, the plans the pull request showed, or the plans of every wave of the promotion. A plan that moved since its approval stops the promote with exit 4. When absent, each wave waits at its own gate with exit 3."
         }
       }
     },

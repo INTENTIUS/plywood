@@ -2,10 +2,13 @@
  * `apply`: when a change updates its stacks. `when: merge` (the default)
  * updates after the merge; `when: pull-request` updates an open pull request
  * on `/plywood up`, and `requires` lists what it needs first (all four by
- * default). Values follow terragucci's `apply` key.
+ * default); `when: release` updates from a release, which `plywood promote`
+ * carries into each environment of `promotion`, the first one included.
+ * Values follow terragucci's `apply` key.
  *
  *   apply.when merge         ci.workflow trunk-curated+apply-on-merge
  *   apply.when pull-request  ci.workflow apply-before-merge
+ *   apply.when release       ci.workflow trunk-curated, where a merge records its plan
  *
  * `merge: auto` merges the pull request once its update before merge
  * applied and its record is on the ledger, with the head checked again
@@ -18,8 +21,9 @@
 import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantCiWorkflow } from "../chant-config";
 
-export const APPLY_WHEN = ["merge", "pull-request"] as const;
+export const APPLY_WHEN = ["merge", "pull-request", "release"] as const;
 export type ApplyWhen = (typeof APPLY_WHEN)[number];
+/** When a change updates its stacks where plywood.yml does not say. The one place this default is written. */
 export const DEFAULT_APPLY_WHEN: ApplyWhen = "merge";
 
 /** What an open pull request needs before `/plywood up`: an approval of its head, a forge that says it can merge, a head containing the default branch, and every check passed. */
@@ -40,11 +44,18 @@ export function applyMergeOf(doc: RawConfig): { tokenEnv: string; method?: (type
 export const WORKFLOW_OF: Readonly<Record<ApplyWhen, ChantCiWorkflow>> = {
   merge: "trunk-curated+apply-on-merge",
   "pull-request": "apply-before-merge",
+  release: "trunk-curated",
 };
 
-export function applyWhenOf(doc: RawConfig): ApplyWhen {
+/**
+ * When `doc` updates its stacks: `apply.when`, else `fallback`. A release
+ * moves through `promotion`, so a repository that sets neither updates on
+ * merge whatever the default is.
+ */
+export function applyWhenOf(doc: RawConfig, fallback: ApplyWhen = DEFAULT_APPLY_WHEN): ApplyWhen {
   const a = isObject(doc.apply) ? doc.apply : {};
-  return a.when === "pull-request" ? "pull-request" : DEFAULT_APPLY_WHEN;
+  const set = APPLY_WHEN.find((w) => w === a.when);
+  return set ?? (fallback === "release" && doc.promotion === undefined ? "merge" : fallback);
 }
 
 /** The checks apply.requires lists, in plywood.yml's order; all four when it lists none. */
@@ -61,7 +72,7 @@ export const apply: ConfigGroup = {
       type: "object",
       additionalProperties: false,
       properties: {
-        when: { type: "string", enum: [...APPLY_WHEN], default: DEFAULT_APPLY_WHEN, description: "merge, or pull-request for /plywood up before merge." },
+        when: { type: "string", enum: [...APPLY_WHEN], default: DEFAULT_APPLY_WHEN, description: "merge, pull-request for /plywood up before merge, or release for plywood promote into every environment of promotion." },
         requires: {
           type: "array",
           items: { type: "string", enum: [...APPLY_REQUIRES] },
@@ -84,6 +95,7 @@ export const apply: ConfigGroup = {
       ...oneOf(a.merge, APPLY_MERGE, "apply.merge"),
       ...oneOf(a.merge_method, MERGE_METHODS, "apply.merge_method"),
     ];
+    if (a.when === "release" && doc.promotion === undefined) out.push(error("apply.when", "release updates each environment of promotion from a release, and plywood.yml has no promotion; list the environments in order under promotion"));
     if (a.merge === "auto") {
       if (a.when !== "pull-request") out.push(error("apply.merge", "auto merges after an update before merge; set apply.when: pull-request, or drop it"));
       if (typeof a.merge_token_env !== "string" || !VARIABLE.test(a.merge_token_env)) out.push(error("apply.merge_token_env", "names the variable holding the merge's token, such as PLYWOOD_MERGE_TOKEN; merge: auto never merges with the job's token"));

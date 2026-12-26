@@ -28,6 +28,8 @@
  * named after it (`shop/staging` for `staging`), else the one whose name's
  * environment part is it (`shop/prod-east` for `prod`).
  */
+import { releaseTargets } from "@intentius/chant-lexicon-pulumi/release-targets";
+import type { ReleaseComponentTargets, ReleaseTargets } from "@intentius/chant/pipeline";
 import type { ChantGatePolicy } from "../chant-config";
 import { environmentOf } from "../init/detect";
 import { gateOf } from "./approval";
@@ -95,67 +97,35 @@ export interface PromotionStack {
   stack: string;
 }
 
-/** One project's stack in each environment of `promotion`. */
-export interface PromotionProject {
-  project: string;
-  /** Environment to the stack key it updates there, in promotion's order. */
-  byEnv: Record<string, string>;
-}
-
-/** The stacks each project updates per environment, and what stops that from being settled. */
-export interface PromotionTargets {
-  projects: PromotionProject[];
-  problems: string[];
-}
-
 /**
- * Each project's stack in each environment of `promotion`: the one
- * `targets` names, else the stack named after the environment, else the one
- * whose environment part is it. A project lacking a stack in an
- * environment, holding two there, or keeping a stack no environment takes is
- * a problem, since a release updates one stack of a project per environment.
+ * Each project's stack in each environment of `promotion`, from chant's
+ * pulumi lexicon (`releaseTargets`, chant#5677): the one `targets` names,
+ * else the stack named after the environment, else the one whose environment
+ * part is it. A project with no stack in an environment, with two there, or
+ * with a stack no environment takes is a problem, since a release updates
+ * one stack of a project per environment. chant names a config's targets
+ * `targets.<env>.<project>`, which is `environments.<env>.targets.<project>`
+ * here.
  */
-export function promotionTargets(promotion: readonly string[], stacks: readonly PromotionStack[], targets: Readonly<Record<string, Readonly<Record<string, string>>>> = {}): PromotionTargets {
-  const problems: string[] = [];
-  const byProject = new Map<string, PromotionStack[]>();
-  for (const s of stacks) byProject.set(s.project, [...(byProject.get(s.project) ?? []), s]);
-  for (const [env, named] of Object.entries(targets)) {
-    for (const project of Object.keys(named)) {
-      if (!byProject.has(project)) problems.push(`environments.${env}.targets.${project} names a project with no stack; the projects are ${[...byProject.keys()].join(", ") || "none"}`);
-    }
-  }
-  const projects: PromotionProject[] = [];
-  for (const [project, own] of byProject) {
-    const byEnv: Record<string, string> = {};
-    for (const env of promotion) {
-      const written = targets[env]?.[project];
-      if (written !== undefined) {
-        const key = written.includes("/") ? written : `${project}/${written}`;
-        if (own.some((s) => s.key === key)) byEnv[env] = key;
-        else problems.push(`environments.${env}.targets.${project} is ${written}, which is not a stack of ${project}; its stacks are ${own.map((s) => s.key).join(", ")}`);
-        continue;
-      }
-      const exact = own.filter((s) => s.stack === env);
-      const found = exact.length > 0 ? exact : own.filter((s) => environmentOf(s.stack) === env);
-      if (found.length === 1) byEnv[env] = found[0]!.key;
-      else if (found.length === 0) problems.push(`${project} has no stack for environment ${env}; name one under environments.${env}.targets.${project}`);
-      else problems.push(`${project} has ${found.map((s) => s.key).join(" and ")} in environment ${env}, and an environment takes one stack of a project; name one under environments.${env}.targets.${project}, or list each as an environment of its own in promotion`);
-    }
-    const used = Object.values(byEnv);
-    for (const s of own) {
-      const times = used.filter((k) => k === s.key).length;
-      if (times === 0) problems.push(`${s.key} is no environment's stack; add its environment to promotion, or name it under environments.<name>.targets.${project}`);
-      if (times > 1) problems.push(`${s.key} is the stack of ${times} environments of promotion; each environment of ${project} takes a stack of its own`);
-    }
-    projects.push({ project, byEnv });
-  }
-  return { projects, problems };
+export function promotionTargets(promotion: readonly string[], stacks: readonly PromotionStack[], targets: Readonly<Record<string, Readonly<Record<string, string>>>> = {}): ReleaseTargets {
+  const map = releaseTargets({
+    environments: promotion,
+    units: stacks.map((s) => s.key),
+    targets,
+    // chant reads the environment as the name spells it; plywood finds `Prod-East` for `prod` too.
+    environmentOf: (key) => {
+      const stack = key.slice(key.lastIndexOf("/") + 1);
+      const env = environmentOf(stack);
+      return !promotion.includes(stack) && promotion.includes(env) ? env : undefined;
+    },
+  });
+  return { ...map, problems: map.problems.map((p) => p.replace(/\btargets\.([a-z0-9_-]+)\./, "environments.$1.targets.")) };
 }
 
 /** The gate of each environment of a project: its stack's `gate`, else the top-level gate. */
-export function stageGates(doc: RawConfig, project: PromotionProject): Record<string, ChantGatePolicy> {
+export function stageGates(doc: RawConfig, project: ReleaseComponentTargets): Record<string, ChantGatePolicy> {
   const listed = stacksOf(doc);
-  return Object.fromEntries(Object.entries(project.byEnv).map(([env, key]) => [env, listed[key]?.gate ?? gateOf(doc)]));
+  return Object.fromEntries(Object.entries(project.byEnvironment).map(([env, key]) => [env, listed[key]?.gate ?? gateOf(doc)]));
 }
 
 /** The stacks plywood.yml lists, as the promotion reads them. */
@@ -176,7 +146,7 @@ export const promotion: ConfigGroup = {
       uniqueItems: true,
       items: { type: "string", pattern: ENVIRONMENT_NAME.source },
       description:
-        "The order a release moves through the environments, first to last. The merge updates the first environment's stacks, and plywood promote carries a release to each next one behind its gate. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent.",
+        "The order a release moves through the environments, first to last. The merge updates the first environment's stacks, and plywood promote carries a release to each next one behind its gate; with apply.when: release, plywood promote carries it into the first one too. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent.",
     },
   },
   check(doc) {

@@ -54,7 +54,7 @@ describe("promotion in plywood.yml", () => {
   it("refuses a stack no environment takes, and a project with two stacks in one", () => {
     expect(errors(`${STACKS}promotion: [dev, staging]\n`).join("\n")).toContain("shop/prod is no environment's stack");
     const two = "stacks:\n  shop/dev: {}\n  shop/prod-us: {}\n  shop/prod-eu: {}\npromotion: [dev, prod]\n";
-    expect(errors(two).join("\n")).toContain("shop/prod-us and shop/prod-eu in environment prod");
+    expect(errors(two).join("\n")).toContain("shop/prod-eu and shop/prod-us in environment prod");
     // Each region its own environment, or targets naming one stack, settles it.
     expect(errors("stacks:\n  shop/dev: {}\n  shop/prod-us: {}\n  shop/prod-eu: {}\npromotion: [dev, prod-us, prod-eu]\n")).toEqual([]);
   });
@@ -83,7 +83,7 @@ describe("promotion in plywood.yml", () => {
 
   it("settles each project's stack per environment", () => {
     const stacks = ["dev", "staging", "prod-east"].map((s) => ({ key: `shop/${s}`, project: "shop", stack: s }));
-    expect(promotionTargets(["dev", "staging", "prod"], stacks)).toEqual({ projects: [{ project: "shop", byEnv: { dev: "shop/dev", staging: "shop/staging", prod: "shop/prod-east" } }], problems: [] });
+    expect(promotionTargets(["dev", "staging", "prod"], stacks)).toMatchObject({ components: [{ component: "shop", byEnvironment: { dev: "shop/dev", staging: "shop/staging", prod: "shop/prod-east" } }], problems: [] });
   });
 });
 

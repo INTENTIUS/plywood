@@ -32,6 +32,7 @@ import { DEFAULT_LOCKS_WHEN } from "./config/locks";
 import { main } from "./cli";
 import { EXIT } from "./exit-codes";
 import { GUARD } from "./guard";
+import { PROMOTE_APPROVALS } from "./config/stage";
 import { CHANT_RESPOND_DEFAULTS } from "./stages";
 import { COMMENT_WORDS } from "./words";
 
@@ -48,7 +49,7 @@ const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: 
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
-    "stage.plan", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release",
+    "stage.plan", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.release plans", "stage.release targets",
     "stage.approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
   // A merge applies in the wave jobs, which post no status under the stage's word; an update before merge posts plywood/up.
@@ -82,8 +83,9 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   // Hooks per environment, and an approver who is or is not counted by the change's authorship.
   ...gap(194, "config.environments.<name>.hooks.<when>", "config.approval_rules.<rule>.not_author"),
   ...gap(195, "config.telemetry.trace_url", "config.notify.relay_name"),
-  // The first release's version and a canary stage belong to release-based delivery.
-  ...gap(192, "config.release.first", "config.environments.<name>.canary"),
+  ...supported("config.release.first"),
+  // A canary stage belongs to release-based delivery.
+  ...gap(192, "config.environments.<name>.canary"),
   "config.forges": { refused: "one repository has one forge, which `forge` names or the origin remote settles" },
 
   ...supported(
@@ -109,6 +111,9 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...gap(14, "credential.apply", "credential.ephemeral"),
 };
 
+/** The choice of what one approval of a release covers (`promote.approval`), which waits on ruling 1a: plywood runs every value, and writes none until plywood.yml sets one. */
+const APPROVAL_COVERAGE = "stage.approval coverage";
+
 /** The roles the rendered pipelines name, by the stage that takes them. */
 const PLAN_ROLE = "arn:aws:iam::111111111111:role/conformance-preview";
 const APPLY_ROLE = "arn:aws:iam::111111111111:role/conformance-up";
@@ -127,15 +132,19 @@ async function run(argv: string[], cwd: string): Promise<ProductCliResult> {
   }
 }
 
-/** A scenario's config in plywood.yml's spelling: the stage words, and the template stack a review stack is made from. */
+/** A scenario's config in plywood.yml's spelling: the stage words, release-based delivery and what its approval covers, and the template stack a review stack is made from. */
 function plywoodConfig(scenario: ProductScenario): Record<string, unknown> {
-  const { locks, ephemeral, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
+  const { locks, ephemeral, apply, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
   const word: Readonly<Record<string, string>> = WORDS.stages;
+  const fromRelease = scenario.applyMode === "release";
+  const covers = fromRelease ? scenario.rulings[APPROVAL_COVERAGE] : undefined;
   return {
     forge: scenario.forge,
     stacks: { "shop/dev": {}, "shop/prod": {} },
     identity: { [word.plan!]: { aws: PLAN_ROLE }, [word.apply!]: { aws: APPLY_ROLE } },
     ...rest,
+    ...(apply || fromRelease ? { apply: { ...apply, ...(fromRelease ? { when: "release" } : {}) } } : {}),
+    ...(covers !== undefined ? { promote: { approval: covers } } : {}),
     ...(locks ? { locks: { ...locks, ...(typeof locks.when === "string" ? { when: word[locks.when] ?? locks.when } : {}) } } : {}),
     ...(ephemeral ? { ephemeral: { template: "shop/dev", ...ephemeral } } : {}),
   };
@@ -219,6 +228,7 @@ export const declaration: ProductDeclaration = {
     "exit.drift": EXIT.drift,
     "exit.guard": GUARD.rules.wrapperExit,
   }),
+  choices: { [APPROVAL_COVERAGE]: PROMOTE_APPROVALS },
   cli: (argv, { cwd }) => run(argv, cwd),
   render: (forge, scenario) => render(forge as ForgeKind, scenario),
   manifests: [join(SRC, "../../../package.json"), join(SRC, "../package.json")],

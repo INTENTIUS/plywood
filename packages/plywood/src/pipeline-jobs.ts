@@ -12,6 +12,11 @@
  * install lines (`image` and `beforeScript`, chant#5425), as the waves
  * workflow outside a pipeline does.
  *
+ * Under `apply.when: release` a merge updates nothing, so chant writes the
+ * promote workflow alone, with a job for the first stage as well, and
+ * plywood writes the job that cuts the release (src/release-workflow.ts).
+ * Changing `apply.when` removes the workflow files the other mode wrote.
+ *
  * `plywood ci --check` runs chant's `checkPipelineFile` and changes nothing.
  */
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -31,6 +36,7 @@ import { chantPipeline, PIPELINE_FILE, PIPELINE_SOURCE, pipelineFile, stagesByEn
 import type { StageIo } from "./stages";
 import { verifyFailedFacts } from "./agent-triggers";
 import { rejectCommentWorkflow, REJECT_WORKFLOW } from "./reject-comment";
+import { RELEASE_WORKFLOW, releaseCutWorkflow } from "./release-workflow";
 import { generatedFor, WAVES_OUTPUT_DIR } from "./waves-workflow";
 import { BIN, OP_NAME, PRODUCT, type ProductWordsInput } from "./words";
 
@@ -43,6 +49,8 @@ export interface PipelineJobsInput {
   words: ProductWordsInput;
   /** The stale marking job of the pull request jobs, which the first stage's workflow runs on the merge's push (src/stages.ts `staleNotesOf`). */
   staleNotes?: PipelineGenerateOptions["staleNotes"];
+  /** The pull request workflow's job that records a merge, whose check the release cut of `apply.when: release` reads. */
+  recordJob?: string;
   /** The waves spec's `control`, from src/control.ts `wavesControl`. */
   control?: OpWavesSpec["control"];
   /** `--check`: compare the committed file and write nothing. */
@@ -59,7 +67,7 @@ export async function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings
   const staged = stagesByEnv(i.doc, i.stacks, (key) => stepInput(byKey.get(key)!));
   if (staged.problems.length) return { waves: {}, problems: staged.problems };
   const first = withCanaryWave(i.spec.waves ?? [], i.doc);
-  const { waves, problems } = await stageWaves(first, [...staged.byEnv.keys()], staged.byEnv);
+  const { waves, problems } = await stageWaves(first, [...staged.byEnv.keys()], staged);
   const jobs = i.settings.pipeline.jobs;
   if (jobs) for (const [env, w] of Object.entries(waves)) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge).waves;
   return { waves, problems };
@@ -143,51 +151,74 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
     return table.failed;
   }
   const outDir = WAVES_OUTPUT_DIR[i.forge];
-  for (const f of result.files ?? []) {
-    const path = join(outDir, f.name);
-    const text = `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci\n${f.yaml}`;
-    const at = join(io.cwd, path);
-    if (existsSync(at) && readFileSync(at, "utf8") === text) continue;
-    mkdirSync(dirname(at), { recursive: true });
-    writeFileSync(at, text);
-    io.err(`${PRODUCT} ci: pipeline workflow at ${path.replace(/^\.\//, "")}`);
-  }
-  const first = declarationFirst(declaration);
-  const stageSpec = stageSpecFile(asPipelineSpec(structuredClone(declaration)), first, { pipelineStageSpecFile, stageWavesSpec });
-  const stageAt = join(io.cwd, stageSpec.path);
-  if (!existsSync(stageAt) || readFileSync(stageAt, "utf8") !== stageSpec.text) {
-    mkdirSync(dirname(stageAt), { recursive: true });
-    writeFileSync(stageAt, stageSpec.text);
+  const written = new Set<string>();
+  const write = (name: string, yaml: string, said: string): void => {
+    written.add(name);
+    const path = join(outDir, name);
+    if (writeText(join(io.cwd, path), `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci\n${yaml}`)) io.err(`${PRODUCT} ci: ${said} at ${path.replace(/^\.\//, "")}`);
+  };
+  const remove = (files: readonly string[], why: string): void => {
+    for (const at of files) {
+      unlinkSync(at);
+      io.err(`${PRODUCT} ci: removed ${relative(io.cwd, at)}, ${why}`);
+    }
+  };
+  /** The files of `names` under the forge's directory that an earlier run generated and this one did not. */
+  const generated = (...names: string[]): string[] => names.filter((n) => !written.has(n)).map((n) => join(io.cwd, outDir, n)).filter((at) => existsSync(at) && readFileSync(at, "utf8").includes(GENERATED_MARKER));
+  for (const f of result.files ?? []) write(f.name, f.yaml, "pipeline workflow");
+
+  const spec = asPipelineSpec(structuredClone(declaration));
+  const first = spec.stages[0]!.name;
+  const fromRelease = spec.promote?.first === true;
+  const engine = chantPipelineOptions(i.settings.pipeline);
+  const jobSetup = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}) };
+  const cut = fromRelease
+    ? await releaseCutWorkflow({
+        forge: i.forge,
+        pipeline: spec,
+        branch: i.spec.branches?.[0] ?? "main",
+        ...(i.recordJob ? { recordJob: i.recordJob } : {}),
+        ...(spec.defaults?.runner !== undefined ? { runner: spec.defaults.runner } : {}),
+        ...jobSetup,
+      })
+    : undefined;
+  if (cut !== undefined) write(RELEASE_WORKFLOW[i.forge], cut, "release workflow");
+  else remove(generated(RELEASE_WORKFLOW[i.forge]), fromRelease ? "since release.cut is false" : `since the ${first} stage's last wave cuts the release`);
+
+  const stageSpec = stageSpecFile(spec, first, { pipelineStageSpecFile, stageWavesSpec });
+  if (fromRelease) {
+    const extension = i.forge === "gitlab" ? ".gitlab-ci.yml" : ".yml";
+    remove(generated(...["", "-plans", "-resume"].map((part) => `${PRODUCT}-${first}${part}${extension}`)), `since ${PRODUCT} promote updates ${first} from a release`);
+    remove([join(io.cwd, stageSpec.path)].filter((at) => existsSync(at) && !ignored(io.cwd, STAGE_SPEC_FILES)), `which ${PRODUCT} promote writes for itself`);
+  } else if (writeText(join(io.cwd, stageSpec.path), stageSpec.text)) {
     io.err(`${PRODUCT} ci: wrote ${stageSpec.path}, the ${first} stage's waves its pull request plans job reads; commit it with the workflow`);
   }
-  if (ignoreWaveWorkDirs(io.cwd)) io.err(`${PRODUCT} ci: added ${WAVE_WORK_DIRS} to .gitignore, so the release cut after the ${first} stage's last wave reads a clean tree; commit it with the workflow`);
+  if (ignoreWaveWorkDirs(io.cwd)) io.err(`${PRODUCT} ci: added ${WAVE_WORK_DIRS} to .gitignore, so ${fromRelease ? "a release cut after a promote" : `the release cut after the ${first} stage's last wave`} reads a clean tree; commit it with the workflow`);
+  if (ignoreLine(io.cwd, STAGE_SPEC_FILES, fromRelease)) io.err(`${PRODUCT} ci: ${fromRelease ? "added" : "removed"} ${STAGE_SPEC_FILES} ${fromRelease ? "to" : "from"} .gitignore, ${fromRelease ? "the stage specs a promote writes for its waves" : `since the ${first} stage's pull request plans job reads its spec`}; commit it with the workflow`);
   // The waves workflow `plywood ci` wrote before promotion: the first stage's workflow runs the merge in its place.
-  for (const replaced of generatedFor(join(io.cwd, outDir), WAVES_SPEC)) {
-    unlinkSync(replaced);
-    io.err(`${PRODUCT} ci: removed ${relative(io.cwd, replaced)}, the waves workflow the ${first} stage's workflow replaces`);
-  }
+  remove(generatedFor(join(io.cwd, outDir), WAVES_SPEC), fromRelease ? `the waves workflow, since ${PRODUCT} promote runs the waves` : `the waves workflow the ${first} stage's workflow replaces`);
   // chant#5354: `/plywood reject` on a pull request, answered by chant's comment job (src/reject-comment.ts); on GitLab the note poll answers it.
-  const engine = chantPipelineOptions(i.settings.pipeline);
   let reject: string | undefined;
   try {
-    reject = rejectCommentWorkflow(chant, { forge: i.forge, env: i.env ?? declarationFirst(declaration), words: i.words, ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}) });
+    reject = rejectCommentWorkflow(chant, { forge: i.forge, env: i.env ?? first, words: i.words, ...jobSetup });
   } catch (e) {
     io.err(`${PRODUCT} ci: /${PRODUCT} reject: ${(e as Error).message}`);
     return table.failed;
   }
-  if (reject !== undefined) {
-    const path = join(outDir, REJECT_WORKFLOW);
-    const text = `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci\n${reject}`;
-    const at = join(io.cwd, path);
-    if (!existsSync(at) || readFileSync(at, "utf8") !== text) {
-      mkdirSync(dirname(at), { recursive: true });
-      writeFileSync(at, text);
-      io.err(`${PRODUCT} ci: /${PRODUCT} reject workflow at ${path.replace(/^\.\//, "")}`);
-    }
-  }
+  if (reject !== undefined) write(REJECT_WORKFLOW, reject, `/${PRODUCT} reject workflow`);
   if (i.forge === "gitlab") io.err(`${PRODUCT} ci: GitLab reads one root file; include the pipeline's files from .gitlab-ci.yml (include: local: <file>)`);
-  io.err(`${PRODUCT} ci: the merge updates ${declarationFirst(declaration)} and cuts a release; '${PRODUCT} promote --to <env>' carries it on through each stage's gate`);
+  const after = `'${PRODUCT} promote --to <env>' carries it`;
+  if (!fromRelease) io.err(`${PRODUCT} ci: the merge updates ${first} and cuts a release; ${after} on through each stage's gate`);
+  else io.err(`${PRODUCT} ci: ${cut === undefined ? `a merge updates nothing; '${PRODUCT} release cut' cuts a release` : "a merge cuts a release and updates nothing"}, and ${after} into ${first} and on through each stage's gate`);
   return table.done;
+}
+
+/** Write `text` at `at` unless the file holds it already. True when the file changed. */
+function writeText(at: string, text: string): boolean {
+  if (existsSync(at) && readFileSync(at, "utf8") === text) return false;
+  mkdirSync(dirname(at), { recursive: true });
+  writeFileSync(at, text);
+  return true;
 }
 
 /** The waves spec `plywood init` writes, whose workflow the pipeline's first stage replaces. */
@@ -211,6 +242,9 @@ export function stageSpecFile<S>(
 /** The directories a wave job writes its plans and outcomes under, beside each spec file. */
 export const WAVE_WORK_DIRS = ".chant/op-waves/*/";
 
+/** The stage specs a promote writes for its waves, under `apply.when: release` alone; on merge the first stage's is committed. */
+export const STAGE_SPEC_FILES = `.chant/op-waves/${PRODUCT}-*.spec.json`;
+
 /**
  * Add {@link WAVE_WORK_DIRS} to the repository's .gitignore. The first
  * stage's last wave cuts the release in the same job, after the apply, and
@@ -218,14 +252,22 @@ export const WAVE_WORK_DIRS = ".chant/op-waves/*/";
  * which the wave's own plans would be. True when the file changed.
  */
 export function ignoreWaveWorkDirs(cwd: string): boolean {
-  const path = join(cwd, ".gitignore");
-  const before = existsSync(path) ? readFileSync(path, "utf8") : "";
-  if (before.split(/\r?\n/).some((l) => l.trim() === WAVE_WORK_DIRS)) return false;
-  writeFileSync(path, `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${WAVE_WORK_DIRS}\n`);
-  return true;
+  return ignoreLine(cwd, WAVE_WORK_DIRS, true);
 }
 
-function declarationFirst(declaration: unknown): string {
-  const stages = (declaration as { stages?: Array<{ name: string }> }).stages ?? [];
-  return stages[0]?.name ?? "the first environment";
+const gitignoreAt = (cwd: string): string => {
+  const path = join(cwd, ".gitignore");
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+};
+
+/** Whether the repository's .gitignore holds `line`. */
+const ignored = (cwd: string, line: string): boolean => gitignoreAt(cwd).split(/\r?\n/).some((l) => l.trim() === line);
+
+/** Put `line` in the repository's .gitignore, or with `wanted` false take it out. True when the file changed. */
+function ignoreLine(cwd: string, line: string, wanted: boolean): boolean {
+  if (ignored(cwd, line) === wanted) return false;
+  const before = gitignoreAt(cwd);
+  const text = wanted ? `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${line}\n` : before.split("\n").filter((l) => l.trim() !== line).join("\n");
+  writeFileSync(join(cwd, ".gitignore"), text);
+  return true;
 }

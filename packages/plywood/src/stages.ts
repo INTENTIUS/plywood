@@ -256,15 +256,17 @@ export function readWavesSpec(cwd: string): OpWavesSpec | undefined {
 }
 
 /** What the pipeline has jobs for, from plywood.yml and the forge. */
-export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown): { jobs: ChantCommand[]; applyBeforeMerge: boolean; waves: boolean; locks?: "plan" } {
-  const applyBeforeMerge = applyWhenOf(doc) === "pull-request";
+export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown): { jobs: ChantCommand[]; applyBeforeMerge: boolean; fromRelease?: true; waves: boolean; locks?: "plan" } {
+  const when = applyWhenOf(doc);
+  const applyBeforeMerge = when === "pull-request";
   const locks = locksWhenOn(doc, forge).when === "preview" ? ("plan" as const) : undefined;
   // An update before merge applies the pull request's preview in one job, so nothing applies on merge.
-  const onMerge = !applyBeforeMerge && waves !== undefined;
+  // From a release (plywood#192) a merge records its preview, and plywood promote runs the waves.
+  const onMerge = when === "merge" && waves !== undefined;
   const jobs: ChantCommand[] = ["plan"];
   if (applyBeforeMerge || onMerge) jobs.push("apply");
   if (locks) jobs.push("lock", "unlock");
-  return { jobs, applyBeforeMerge, waves: onMerge, ...(locks ? { locks } : {}) };
+  return { jobs, applyBeforeMerge, ...(when === "release" ? { fromRelease: true as const } : {}), waves: onMerge, ...(locks ? { locks } : {}) };
 }
 
 /**
@@ -352,7 +354,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     // The control repo (plywood#18): the waves spec takes plywood.yml's control, and chant's generator adds the job
     // that tells the control repo how the waves ended (chant#4617).
     const { wavesControl } = await import("./control");
-    const control = jobs.waves ? await wavesControl(io.cwd) : ({ none: true } as const);
+    const control = jobs.waves && !jobs.record ? await wavesControl(io.cwd) : ({ none: true } as const);
     if ("error" in control) {
       io.err(`${PRODUCT}: control: ${control.error}`);
       return table.failed;
@@ -374,6 +376,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         spec: waveJobs.spec,
         words: plan.words,
         ...staleNotesOf(plan),
+        ...recordJobOf(plan, forge),
         env,
         ...("control" in control ? { control: control.control } : {}),
         check,
@@ -396,7 +399,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       ...(jobs.record ? { record: jobs.record.run.command } : {}),
       ...(jobs.applyBeforeMerge ? { applyBeforeMerge: jobs.applyBeforeMerge.command } : {}),
       comments: jobs.comments,
-      ...(jobs.waves ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
+      ...(jobs.waves && !jobs.record ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
       ...("control" in control ? { control: control.repo } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };
@@ -467,6 +470,13 @@ export function repositoryUses(doc: RawConfig, image: string | undefined): NonNu
 export function staleNotesOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "staleNotes"> {
   const staleNotes = plan.jobs.waves?.pipeline.staleNotes;
   return staleNotes ? { staleNotes } : {};
+}
+
+/** The job that records a merge which updates nothing, as the pull request workflow on `forge` names it. */
+export function recordJobOf(plan: Pick<WorkflowPlan, "jobs" | "options">, forge: ForgeKind): { recordJob?: string } {
+  const name = plan.options.productPlan.recordOnMerge ? plan.jobs.record?.jobName : undefined;
+  const { member } = plan.options;
+  return name === undefined ? {} : { recordJob: forge === "gitlab" && member !== undefined ? `${member}-${name}` : name };
 }
 
 /**
@@ -546,7 +556,9 @@ export function workflowPlan(
     ...(opts.engine?.beforeScript?.length ? { beforeScript: opts.engine.beforeScript } : {}),
   };
   const { image: _image, beforeScript: _lines, header: _header, ...asked } = options;
-  const jobs = chant.productPipelineJobs(forge, env, asked);
+  // Under apply.when: release chant names the waves' spec for the pipeline, and no job of this workflow runs them.
+  const jobs = chant.productPipelineJobs(forge, env, { ...asked, ...(shape.fromRelease && waves ? { waves, applyMode: "release" as const } : {}) });
+  if (shape.fromRelease && doc.control !== undefined) notes.push(CONTROL_ON_MERGE_ONLY);
   return { jobs, words, options: promotionOf(doc) && shape.waves ? withoutWaves(options, jobsWanted) : options, notes };
 }
 
@@ -574,6 +586,9 @@ function previewJobNames(forge: ForgeKind, member: string | undefined): NonNulla
 
 /** chant's responses at their defaults (`CI_RESPOND_DEFAULTS`), in chant's event order; `--respond` lists only the others. */
 export const CHANT_RESPOND_DEFAULTS: Readonly<Record<string, string>> = Object.freeze({ "wave-refused": "diff", "apply-failed": "triage", description: "off" });
+
+/** What plywood ci says when plywood.yml has a control repo and updates from a release. */
+export const CONTROL_ON_MERGE_ONLY = "control: the waves on a merge send the control repo its plywood-applied dispatch, and under apply.when: release a promote runs the waves, so none is sent";
 
 /** What plywood ci says when the decide service is set and respond.description is not check. */
 export const DECIDE_LEFT_OFF = "decide is set and respond.description is not check, so plywood leaves the decide service off the pull request jobs";

@@ -49,6 +49,7 @@ import type { ForgeTargetOptions } from "@intentius/chant/pr-forge";
 import type * as PulumiLexicon from "@intentius/chant-lexicon-pulumi";
 import type { PulumiStackExportResult, PulumiStackMoveResult, PulumiStackOpOutcome } from "@intentius/chant-lexicon-pulumi";
 import { toChantSettings, type ChantMemberSettings } from "./chant-config";
+import { applyWhenOf } from "./config/apply";
 import { approvalSet, DEFAULT_APPROVAL } from "./config/approval";
 import { pulumiCloudOf } from "./config/identity";
 import { checkConfig, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
@@ -415,8 +416,8 @@ export function stackComponent(config: PlywoodConfig, stack: Pick<ResolvedStack,
   if (!promotion) return { component: slug(stack.key), env: environmentOf(stack.stack) };
   const listed = listedPromotionStacks(config.doc);
   const stacks = listed.some((s) => s.key === stack.key) ? listed : [...listed, { key: stack.key, project: stack.project, stack: stack.stack }];
-  const project = promotionTargets(promotion, stacks, stageTargetsOf(config.doc)).projects.find((p) => p.project === stack.project);
-  const env = Object.entries(project?.byEnv ?? {}).find(([, key]) => key === stack.key)?.[0];
+  const project = promotionTargets(promotion, stacks, stageTargetsOf(config.doc)).components.find((p) => p.component === stack.project);
+  const env = Object.entries(project?.byEnvironment ?? {}).find(([, key]) => key === stack.key)?.[0];
   return { component: slug(stack.project), env: env ?? environmentOf(stack.stack) };
 }
 
@@ -508,7 +509,8 @@ export async function promoteRelease(args: string[], json: boolean, table: ExitT
   for (const [flag, env] of [["--to", to.value], ["--from", from.value]] as const) {
     if (env !== undefined && !promotion.includes(env)) return usage(PROMOTE_WORDS.notAnEnvironment(flag, env, promotion), table, io);
   }
-  if (to.value === promotion[0]) return usage(PROMOTE_WORDS.firstEnvironment(to.value), table, io);
+  const fromRelease = applyWhenOf(read.config.doc) === "release";
+  if (to.value === promotion[0] && !fromRelease) return usage(PROMOTE_WORDS.firstEnvironment(to.value), table, io);
 
   const argv = [
     "components", "promote", "--to", to.value,
@@ -521,7 +523,8 @@ export async function promoteRelease(args: string[], json: boolean, table: ExitT
   ];
   return withChant(`${PRODUCT} promote`, table, io, async (chant) => {
     const code = await chant.runChantInProcess(argv, PRODUCT_WORDS);
-    if (code === table.waiting && !json) io.err(PROMOTE_WORDS.waiting);
-    return code === table.waiting ? code : explainRefusal(code, table, io.err);
+    if (code === table.waiting && !json) io.err(fromRelease ? PROMOTE_WORDS.waitingAtWave : PROMOTE_WORDS.waiting);
+    if (code === table.moved) io.err(`${PRODUCT}: ${PROMOTE_WORDS.moved}`);
+    return code === table.waiting || code === table.moved ? code : explainRefusal(code, table, io.err);
   });
 }

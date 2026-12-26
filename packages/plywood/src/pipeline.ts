@@ -11,7 +11,8 @@
  *   waves         the first stage's are the waves spec's
  *                 (`.chant/op-waves/pulumi-up.spec.json`); each later
  *                 stage's are the same waves over that environment's stacks
- *                 (src/config/promotion.ts `promotionTargets`)
+ *                 (src/config/promotion.ts `promotionTargets`), each run's
+ *                 release record under its project's component
  *   the canary    `waves.canary`'s wave, first in each stage, marked `canary`
  *   stage keys    `environments.<name>`'s, as chant's vocabulary names them,
  *                 `risk` and `replan_dependents` among them (chant#5425);
@@ -22,17 +23,23 @@
  *   defaults      the waves spec's op, step, runner, notify, hooks, holds
  *                 and approvals; `replan_dependents` and `risk.approve_above`
  *   release       cut once the first stage updated, as plywood's bin
+ *   promote       under `apply.when: release`, every stage takes a release
+ *                 by a promote through its waves, the first one included,
+ *                 and `promote.approval` is what an approval covers
  *
  * Nothing here runs pulumi, plunge or git.
  */
 import type { OpWavesSpec } from "@intentius/chant/op";
-import type { PipelineConfigInput, PipelineDeclaration, PipelineEnvironmentConfig } from "@intentius/chant/pipeline";
+import type { PipelineConfigInput, PipelineDeclaration, PipelineEnvironmentConfig, ReleaseTargets } from "@intentius/chant/pipeline";
 import { approvalOf, approvalSet, gateOf, quorumOf, RULES_DEFAULT_APPROVAL, type ApprovalRulesSettings } from "./config/approval";
+import { applyWhenOf } from "./config/apply";
 import { promotionOf, promotionTargets, stageTargetsOf, type PromotionStack } from "./config/promotion";
 import { stacksOf } from "./config/stacks";
-import { replanDependentsOf } from "./config/stage";
+import { promoteApprovalSetting, replanDependentsOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ChantGatePolicy } from "./chant-config";
+import { slug } from "./init/detect";
+import { WAVE_TOKEN_VARIABLE } from "./chant-next";
 import { BIN, PRODUCT } from "./words";
 
 /** The file chant reads, beside chant.config.ts. */
@@ -53,7 +60,6 @@ export type SpecWave = PipelineConfigInput["waves"][string][number];
 /** One stack as a later stage's run takes it: its key and the pulumi-up step's input there. */
 export interface StageStack {
   key: string;
-  project: string;
   input: Record<string, unknown>;
   /** `stacks.<key>.gate`, when plywood.yml sets one. */
   gate?: ChantGatePolicy;
@@ -67,29 +73,32 @@ export function withCanaryWave(waves: readonly SpecWave[], doc: RawConfig): Spec
 
 /**
  * Each stage's waves: the waves spec's waves over that environment's
- * stacks. A run's stack is moved to the stack its project updates in the
- * stage (the same stack in the first stage); a wave's gate is the strictest
+ * stacks. chant moves a run to the stack its project updates in the stage
+ * (`releaseTargetRun`; the same stack in the first stage) and names the
+ * project's component on it, which `plywood rollback` reads; a wave's gate is the strictest
  * `stacks.<key>.gate` of its stacks there, and absent when none sets one, so
  * the stage's gate holds. A wave's forge environment and job groups are left
  * for the caller to work out again for the stage's stacks.
  */
-export async function stageWaves(first: readonly SpecWave[], promotion: readonly string[], byEnv: ReadonlyMap<string, Readonly<Record<string, StageStack>>>): Promise<{ waves: Record<string, SpecWave[]>; problems: string[] }> {
-  const { strictestGate, wavesPerStage } = await chantPipeline();
+export async function stageWaves(first: readonly SpecWave[], promotion: readonly string[], staged: Pick<StagedStacks, "byEnv" | "targets">): Promise<{ waves: Record<string, SpecWave[]>; problems: string[] }> {
+  const { releaseTargetRun, strictestGate, wavesPerStage } = await chantPipeline();
+  const { byEnv, targets } = staged;
   const problems: string[] = [];
-  const projectOf = new Map(Object.values(byEnv.get(promotion[0]!) ?? {}).map((s) => [s.key, s.project]));
+  // plywood.component.ts names each project's component by its slug (src/init/render.ts).
+  const move = releaseTargetRun({ components: targets.components.map((c) => ({ ...c, component: slug(c.component) })) }, { moveFrom: promotion[0]! });
   const waves = wavesPerStage({
     stages: promotion,
     waves: first,
     run: (r, env, w) => {
-      const project = projectOf.get(r.target) ?? (typeof r.input?.member === "string" ? r.input.member : r.target.split("/")[0]!);
-      const s = byEnv.get(env)?.[project];
-      if (s) return { ...r, target: s.key, input: { ...r.input, ...s.input } };
-      problems.push(`${project} has no stack in environment ${env}, so its run in wave ${w.name} has no target there`);
+      const there = move(r, env);
+      const stack = there && byEnv.get(env)?.[there.target];
+      if (there && stack) return { ...there, input: { ...r.input, ...stack.input } };
+      problems.push(`${r.target}'s project has no stack in environment ${env}, so its run in wave ${w.name} has no target there`);
       return undefined;
     },
     empty: "keep",
     wave: ({ environment: _environment, jobs: _jobs, gate: _gate, ...rest }, runs, env) => {
-      const updated = Object.values(byEnv.get(env) ?? {}).filter((s) => runs.some((r) => r.target === s.key));
+      const updated = runs.flatMap((r) => byEnv.get(env)?.[r.target] ?? []);
       const gate = strictestGate(updated.map((s) => s.gate));
       return { ...rest, ...(gate ? { gate } : {}) };
     },
@@ -97,31 +106,43 @@ export async function stageWaves(first: readonly SpecWave[], promotion: readonly
   return { waves, problems };
 }
 
+/** What {@link stagesByEnv} settles. */
+export interface StagedStacks {
+  /** Each environment's stacks, by key. */
+  byEnv: Map<string, Record<string, StageStack>>;
+  /** chant's map of each project's stack per environment. */
+  targets: ReleaseTargets;
+  problems: string[];
+}
+
 /**
- * Each environment's stack per project, as later stages take them, from the
- * stacks `plywood init` finds and plywood.yml's `targets`. `input` makes the
+ * Each environment's stacks, as the stages take them, from the stacks
+ * `plywood init` finds and plywood.yml's `targets`. `input` makes the
  * pulumi-up step's input for a stack.
  */
-export function stagesByEnv(
-  doc: RawConfig,
-  stacks: ReadonlyArray<PromotionStack>,
-  input: (key: string) => Record<string, unknown>,
-): { byEnv: Map<string, Record<string, StageStack>>; problems: string[] } {
+export function stagesByEnv(doc: RawConfig, stacks: ReadonlyArray<PromotionStack>, input: (key: string) => Record<string, unknown>): StagedStacks {
   const promotion = promotionOf(doc) ?? [];
-  const { projects, problems } = promotionTargets(promotion, stacks, stageTargetsOf(doc));
+  const targets = promotionTargets(promotion, stacks, stageTargetsOf(doc));
   const listed = stacksOf(doc);
-  const byEnv = new Map<string, Record<string, StageStack>>();
-  for (const env of promotion) {
-    const entry: Record<string, StageStack> = {};
-    for (const p of projects) {
-      const key = p.byEnv[env];
-      if (key === undefined) continue;
-      const gate = listed[key]?.gate;
-      entry[p.project] = { key, project: p.project, input: input(key), ...(gate ? { gate } : {}) };
-    }
-    byEnv.set(env, entry);
-  }
-  return { byEnv, problems };
+  const byEnv = new Map(
+    promotion.map((env) => {
+      const keys = targets.components.flatMap((c) => c.byEnvironment[env] ?? []);
+      return [env, Object.fromEntries(keys.map((key): [string, StageStack] => [key, { key, input: input(key), ...(listed[key]?.gate ? { gate: listed[key]!.gate! } : {}) }]))];
+    }),
+  );
+  return { byEnv, targets, problems: targets.problems };
+}
+
+/**
+ * A wave as a promote runs it from a release. No pull request covers its
+ * plan, so it takes the stage's approval in place of the one plywood's words
+ * give the merge's waves, and no workflow holds the token it would read the
+ * merged pull request with.
+ */
+function releasedWave(wave: SpecWave): SpecWave {
+  const { approval: _approval, variables, ...rest } = wave;
+  const { [WAVE_TOKEN_VARIABLE]: _token, ...kept } = variables ?? {};
+  return { ...rest, ...(Object.keys(kept).length ? { variables: kept } : {}) };
 }
 
 /**
@@ -149,12 +170,18 @@ export function chantEnvironment(entry: Record<string, unknown> | undefined, doc
   return out as PipelineEnvironmentConfig;
 }
 
-/** The op-waves settings every stage shares, from the waves spec: chant's `defaults`. */
-export function pipelineDefaults(spec: OpWavesSpec): NonNullable<PipelineConfigInput["defaults"]> {
+/**
+ * The op-waves settings every stage shares, from the waves spec: chant's
+ * `defaults`. `fromRelease` leaves out `approvals.preview`: a promote plans
+ * the stage again, and what the pull request previewed was the plan of
+ * another moment.
+ */
+export function pipelineDefaults(spec: OpWavesSpec, fromRelease = false): NonNullable<PipelineConfigInput["defaults"]> {
   const { op, step, runner, notify, hooks, holds, point } = structuredClone(spec);
   const out: NonNullable<PipelineConfigInput["defaults"]> = Object.fromEntries(Object.entries({ op, step, runner, notify, hooks, holds, point }).filter(([, v]) => v !== undefined));
   if (spec.approvals) {
-    const { quorum: _quorum, ...approvals } = spec.approvals;
+    const { quorum: _quorum, preview, ...rest } = spec.approvals;
+    const approvals = { ...rest, ...(preview !== undefined && !fromRelease ? { preview } : {}) };
     if (Object.keys(approvals).length) out.approvals = approvals;
   }
   return out;
@@ -178,6 +205,8 @@ export function pipelineInput(i: PipelineInputs): PipelineConfigInput {
   const entries = isObject(doc.environments) ? (doc.environments as Record<string, unknown>) : {};
   const release = isObject(doc.release) ? doc.release : {};
   const replan = replanDependentsOf(doc.replan_dependents);
+  const fromRelease = applyWhenOf(doc) === "release";
+  const approval = promoteApprovalSetting(doc);
   return {
     name: PIPELINE_NAME,
     promotion,
@@ -185,14 +214,15 @@ export function pipelineInput(i: PipelineInputs): PipelineConfigInput {
     ...(doc.approval_rules !== undefined ? { approvalRules: quorumOf(doc.approval_rules as ApprovalRulesSettings) as PipelineConfigInput["approvalRules"] } : {}),
     gate: gateOf(doc),
     approval: approvalOf(doc),
-    waves: i.waves,
+    waves: fromRelease ? Object.fromEntries(Object.entries(i.waves).map(([env, w]) => [env, w.map(releasedWave)])) : i.waves,
     // chant refuses a canary wave with no wave after it or no check to soak on, so there its stacks still update first, unmarked.
     canary: "where-it-holds",
-    defaults: pipelineDefaults(i.spec),
+    defaults: pipelineDefaults(i.spec, fromRelease),
     // The risk score the first stage's waves make, which a promote into a later stage reads (chant#5387).
     ...(isObject(doc.risk) && typeof doc.risk.approve_above === "number" ? { risk: { approve_above: doc.risk.approve_above } } : {}),
     ...(replan ? { replanDependents: replan } : {}),
-    release: { cut: release.cut !== false, label: typeof release.label === "string" ? release.label : "auto", bin: BIN.split(" ") },
+    release: { cut: release.cut !== false, label: typeof release.label === "string" ? release.label : "auto", ...(typeof release.first === "string" ? { first: release.first } : {}), bin: BIN.split(" ") },
+    ...(fromRelease ? { promote: { through: "waves", first: true, ...(approval ? { approval } : {}) } } : {}),
     ...(i.control ? { control: i.control } : {}),
     ...(isObject(doc.recheck) && typeof doc.recheck.schedule === "string" ? { recheck: { schedule: doc.recheck.schedule } } : {}),
   };

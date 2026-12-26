@@ -392,8 +392,10 @@ async function upBeforeMerge(number: string, args: string[], json: boolean, tabl
     for (const p of errors) io.err(`${path}: ${p.key} ${p.message}`);
     return table.failed;
   }
-  if (applyWhenOf(config.doc) !== "pull-request") {
-    return usage(`/${PRODUCT} up updates an open pull request only under apply.when: pull-request, and ${path} updates after the merge. Set apply.when: pull-request, or merge and let the waves run.`, table, io);
+  const when = applyWhenOf(config.doc);
+  if (when !== "pull-request") {
+    const [now, instead] = when === "release" ? ["updates from a release", `merge, and carry the release into each environment with '${PRODUCT} promote --to <env>'`] : ["updates after the merge", "merge and let the waves run"];
+    return usage(`/${PRODUCT} up updates an open pull request only under apply.when: pull-request, and ${path} ${now}. Set apply.when: pull-request, or ${instead}.`, table, io);
   }
   const at = base.value ?? io.env.BASE_SHA;
   if (!at) return usage("up --pr needs --base <rev>, the target branch's commit (or BASE_SHA)", table, io);

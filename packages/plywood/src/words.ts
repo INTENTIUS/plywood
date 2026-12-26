@@ -214,6 +214,8 @@ export const PROMOTE_WORDS = {
   usage: `${PRODUCT} promote --to <env> [--release <name>] [--from <env>] [--allow-skip] [--dry-run], or ${PRODUCT} promote --to <env> --release <name> --urgent --reason <text>`,
   urgentUsage: `${PRODUCT} promote --to <env> --release <name> --urgent --reason <text>`,
   waiting: `The promote waits at a gate, and someone other than you approves it: a stage's gate with the approve line printed above, the release gate with '${PRODUCT} approve release --plan <digest>' for the change set its 'release gate: change set <digest>' line names. Then you run this command again; each gate in turn waits the same way.`,
+  waitingAtWave: "The promote waits at a gate, and someone other than you approves it with the approve line printed above. Then you run this command again; each gate in turn waits the same way.",
+  moved: "A preview moved after it was approved or decided, and its stacks were left as they were. Read the new preview, approve it with the approve line above when there is one, and run this command again.",
   noPromotion: (path: string): string =>
     `${path} sets no promotion, so there is no order to promote in. List the environments first to last, as promotion: [dev, staging, prod], and run '${PRODUCT} init' again.`,
   notAnEnvironment: (flag: string, env: string, promotion: readonly string[]): string =>

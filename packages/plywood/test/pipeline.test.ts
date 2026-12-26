@@ -190,7 +190,7 @@ describe("each stage's waves", () => {
     expect(staged.problems).toEqual([]);
     const first = withCanaryWave([wave("canary", ["shop/dev"], { environment: { name: "dev" } })], doc);
     expect(first[0]!.canary).toBe(true);
-    const { waves, problems } = await stageWaves(first, ["dev", "staging", "prod"], staged.byEnv);
+    const { waves, problems } = await stageWaves(first, ["dev", "staging", "prod"], staged);
     expect(problems).toEqual([]);
     expect(waves.staging![0]!.runs[0]!.target).toBe("shop/staging");
     expect(waves.staging![0]!.runs[0]!.input).toMatchObject({ stack: "staging" });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { toChantSettings } from "../src/chant-config";
 import { checkConfig, parseConfig } from "../src/config/index";
+import { productConfigWord } from "@intentius/chant/ci-product-words";
 import { readVocabulary } from "../src/config/vocabulary";
 
 const check = (text: string) => checkConfig(parseConfig(text));
@@ -68,6 +69,13 @@ describe("chant's product vocabulary in plywood.yml", () => {
     const text = "runners: [a]\nrunner: [b]\n";
     expect(errors(text).some((p) => p.key === "runners" && /both set/.test(p.message))).toBe(true);
     expect(errors('approval_rules:\n  "*": { quorum: 2, count: 2 }\n').map((p) => `${p.key} ${p.message}`)).toEqual(["approval_rules.*.quorum and approval_rules.*.count are both set; set approval_rules.*.count alone (approval_rules.<rule>.count)"]);
+  });
+
+  it("leaves apply.when and release.first to plywood's own check while chant's words lack plywood's values", () => {
+    // Once chant lists both, OWN_KEYS in src/config/vocabulary.ts goes.
+    expect(productConfigWord("apply.when")?.values).not.toContain("release");
+    expect(productConfigWord("release.first")?.products).not.toContain("plywood");
+    expect(check("stacks:\n  shop/dev: {}\n  shop/prod: {}\npromotion: [dev, prod]\napply: { when: release }\nrelease: { first: 1.0.0 }\n")).toEqual([]);
   });
 
   it("leaves a config with no vocabulary key as it was", () => {

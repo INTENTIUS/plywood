@@ -1,0 +1,242 @@
+/**
+ * `apply.when: release` (plywood#192): the keys in plywood.yml, the pipeline
+ * chant folds, and the workflows `plywood init` and `plywood ci` write on
+ * each forge. test/release-delivery.test.ts runs the result with pulumi.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { foldPipelineSource, type PipelineSpec } from "@intentius/chant/pipeline";
+import { parseYAML } from "@intentius/chant/yaml";
+import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
+import { applyWhenOf } from "../src/config/apply";
+import { checkConfig, parseConfig } from "../src/config/index";
+import { EXIT } from "../src/exit-codes";
+import { runInit } from "../src/init";
+import { promoteRelease } from "../src/stack-ops";
+import { ci, type StageIo } from "../src/stages";
+import { up } from "../src/up";
+import { CHANT_DEFAULTS } from "./chant-defaults";
+
+const YML = `stacks:
+  shop/dev: { dir: . }
+  shop/prod: { dir: ., gate: always }
+promotion: [dev, prod]
+`;
+const RELEASE = `${YML}apply: { when: release }\n`;
+const findings = (yml: string) => checkConfig(parseConfig(yml)).map((p) => `${p.severity} ${p.key} ${p.message}`);
+const errors = (yml: string) => findings(yml).filter((f) => f.startsWith("error"));
+
+afterEach(() => setChantProductForTests("reset"));
+
+describe("the keys", () => {
+  it("take apply.when: release with promotion, and the approval binding and the first version beside it", () => {
+    expect(findings(RELEASE)).toEqual([]);
+    for (const approval of ["per-wave", "pull-request", "promotion"]) expect(findings(`${RELEASE}promote: { approval: ${approval} }\n`)).toEqual([]);
+    expect(findings(`${RELEASE}release: { first: 1.0.0 }\n`)).toEqual([]);
+    expect(findings(`${YML}release: { first: v0.2.0 }\n`)).toEqual([]);
+  });
+
+  it("refuse a release with no promotion, an approval binding outside a release, and a value neither takes", () => {
+    expect(errors("stacks:\n  shop/dev: {}\napply: { when: release }\n").join("\n")).toContain("plywood.yml has no promotion");
+    expect(errors(`${YML}promote: { approval: promotion }\n`).join("\n")).toContain("set apply.when: release");
+    expect(errors(`${RELEASE}promote: { approval: each }\n`).join("\n")).toContain("per-wave, pull-request, promotion");
+    expect(errors(`${RELEASE}promote: { first: true }\n`).join("\n")).toContain("promote");
+    expect(errors(`${RELEASE}release: { first: soon }\n`).join("\n")).toContain("is a version such as 0.1.0");
+    expect(errors(`${YML}apply: { when: later }\n`).join("\n")).toContain("give one of merge, pull-request, release");
+    expect(errors(`${RELEASE.replace("when: release", "when: release, requires: [approval]")}`).join("\n")).toContain("apply.requires");
+  });
+
+  it("updates on merge where plywood.yml does not say, and a default of release would reach a repository with promotion alone", () => {
+    expect(applyWhenOf(parseConfig(YML).doc)).toBe("merge");
+    expect(applyWhenOf(parseConfig(YML).doc, "release")).toBe("release");
+    expect(applyWhenOf(parseConfig("stacks:\n  shop/dev: {}\n").doc, "release")).toBe("merge");
+    expect(applyWhenOf(parseConfig(`${YML}apply: { when: merge }\n`).doc, "release")).toBe("merge");
+  });
+});
+
+const FILES = {
+  github: { pr: ".github/workflows/plywood.yml", dir: ".github/workflows", ext: ".yml" },
+  forgejo: { pr: ".forgejo/workflows/plywood.yml", dir: ".forgejo/workflows", ext: ".yml" },
+  gitlab: { pr: ".gitlab-ci.yml", dir: ".", ext: ".gitlab-ci.yml" },
+} as const;
+type Forge = keyof typeof FILES;
+
+/** A repository of `yml` on `forge`, set up by `plywood init` with the installed chant. */
+async function repo(forge: Forge, yml: string, stacks: readonly string[] = ["dev", "prod"]) {
+  setChantProductForTests("reset");
+  const dir = mkdtempSync(join(tmpdir(), "plywood-release-mode-"));
+  mkdirSync(join(dir, ".git"));
+  writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: yaml\n");
+  for (const s of stacks) writeFileSync(join(dir, `Pulumi.${s}.yaml`), "config: {}\n");
+  const said: string[] = [];
+  const io = { cwd: dir, env: {}, out: (s: string) => void said.push(s), err: (s: string) => void said.push(s) };
+  const inside = async <T>(run: () => Promise<T>): Promise<T> => {
+    const was = process.cwd();
+    process.chdir(dir);
+    try {
+      return await run();
+    } finally {
+      process.chdir(was);
+    }
+  };
+  const init = async (text: string): Promise<void> => {
+    writeFileSync(join(dir, "plywood.yml"), `forge: ${forge}\n${text}`);
+    const r = await inside(() => runInit({ bucketCheck: false, dryRun: false, yes: true }, EXIT, io));
+    expect(r.ok, r.notes.join("\n")).toBe(true);
+  };
+  await init(yml);
+  const at = FILES[forge];
+  const file = (name: string): string => join(dir, at.dir, `plywood-${name}${at.ext}`);
+  return {
+    dir,
+    said,
+    init,
+    ci: (...args: string[]) => inside(() => ci(args, false, EXIT, io)),
+    has: (name: string) => existsSync(file(name)),
+    read: (name: string) => readFileSync(file(name), "utf8"),
+    pr: () => readFileSync(join(dir, at.pr), "utf8"),
+    ignore: () => readFileSync(join(dir, ".gitignore"), "utf8").split("\n"),
+    spec: (): PipelineSpec => {
+      const fold = foldPipelineSource(readFileSync(join(dir, ".chant", "pipeline.ts"), "utf8"));
+      if (!("spec" in fold)) throw new Error(fold.finding.message);
+      return fold.spec;
+    },
+  };
+}
+
+for (const forge of ["github", "forgejo", "gitlab"] as const) {
+  describe(`release delivery on ${forge}`, () => {
+    it("writes a promote job for every environment and a job that cuts on merge, and the merge updates nothing", async () => {
+      const r = await repo(forge, RELEASE);
+      const promote = r.read("promote");
+      for (const env of ["dev", "prod"]) {
+        expect(promote).toContain(`promote-${env}:`);
+        expect(promote).toContain(`plywood components promote --to ${env} --release`);
+      }
+      expect(r.has("dev")).toBe(false);
+      expect(r.has("dev-plans")).toBe(false);
+      for (const f of readdirSync(join(r.dir, FILES[forge].dir)).filter((n) => /\.ya?ml$/.test(n))) expect(readFileSync(join(r.dir, FILES[forge].dir, f), "utf8"), f).not.toContain("run wave");
+
+      const cut = parseYAML(r.read("release")) as Record<string, any>;
+      const command = "npx --no-install plywood release cut auto --first 0.1.0 --yes --wait-checks";
+      if (forge === "gitlab") {
+        const job = cut["release-cut"];
+        expect(job).toMatchObject({ stage: ".post", variables: { GIT_DEPTH: "0" }, resource_group: "plywood-release", rules: [{ if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"' }] });
+        // The cut is in the merge's own pipeline, so it names the job whose result it counts, as the root file names it.
+        expect(job.script.at(-1)).toBe(`${command} --own-run-jobs shop-record`);
+        expect(r.pr()).toMatch(/^shop-record:$/m);
+      } else {
+        const job = cut.jobs["release-cut"];
+        expect(cut.on).toEqual({ push: { branches: ["main"] } });
+        expect(cut.concurrency).toEqual({ group: "plywood-release", "cancel-in-progress": false });
+        expect(job["runs-on"]).toBe(forge === "github" ? "ubuntu-latest" : "docker");
+        expect(job.permissions).toEqual({ contents: "write", actions: "read", checks: "read", statuses: "read" });
+        expect(job.steps[0].with).toEqual({ "fetch-depth": 0 });
+        expect(job.steps.at(-1)).toMatchObject({ run: command, env: { GITHUB_TOKEN: "${{ github.token }}" } });
+      }
+      // The merge is recorded and marks the open pull requests' notes in the pull request workflow, whose checks the cut waits for.
+      expect(r.pr()).toContain("ci run record");
+      expect(r.pr()).toContain("components pr-post --stale");
+    }, 60_000);
+
+    it("declares the promote through the waves, each run with its project's target and component, and no approval binding until plywood.yml sets one", async () => {
+      const r = await repo(forge, RELEASE);
+      const spec = r.spec();
+      expect(spec.promote).toEqual({ through: "waves", first: true });
+      expect(spec.stages.map((s) => s.waves!.flatMap((w) => w.runs!.map((x) => [x.target, x.release, x.input])))).toEqual([
+        [["shop/dev", { env: "dev", component: "shop" }, { dir: ".", stack: "dev", member: "shop" }]],
+        [["shop/prod", { env: "prod", component: "shop" }, { dir: ".", stack: "prod", member: "shop" }]],
+      ]);
+      // A promote plans again, so neither the pull request's recorded plans nor its approval stand in for the wave's.
+      expect(spec.defaults?.approvals).not.toHaveProperty("preview");
+      for (const w of spec.stages.flatMap((s) => s.waves!)) {
+        expect(w).not.toHaveProperty("approval");
+        expect(w).not.toHaveProperty("variables");
+      }
+      expect(await r.ci("--check")).toBe(EXIT.done);
+
+      await r.init(`${RELEASE}promote: { approval: promotion }\nrelease: { first: 1.0.0, label: auto }\n`);
+      expect(r.spec().promote).toEqual({ through: "waves", first: true, approval: "promotion" });
+      expect(r.read("release")).toContain("release cut auto --first 1.0.0 --yes");
+    }, 60_000);
+
+    it("changes from merge to release and back, each time removing the files the other mode wrote", async () => {
+      const r = await repo(forge, YML);
+      const stageSpec = join(r.dir, ".chant", "op-waves", "plywood-dev.spec.json");
+      expect([r.has("dev"), r.has("release"), existsSync(stageSpec)]).toEqual([true, false, true]);
+      expect(r.spec().promote).toBeUndefined();
+      // The run's component is on the merge's record too, which plywood rollback reads.
+      expect(r.spec().stages[0]!.waves![0]!.runs![0]!.release).toEqual({ env: "dev", component: "shop" });
+
+      await r.init(RELEASE);
+      expect([r.has("dev"), r.has("dev-plans"), r.has("release"), existsSync(stageSpec)]).toEqual([false, false, true, false]);
+      expect(r.ignore()).toEqual(expect.arrayContaining([".chant/op-waves/*/", ".chant/op-waves/plywood-*.spec.json"]));
+      expect(r.said.join("\n")).toContain("a merge cuts a release and updates nothing");
+
+      await r.init(YML);
+      expect([r.has("dev"), r.has("release"), existsSync(stageSpec)]).toEqual([true, false, true]);
+      expect(r.ignore()).toContain(".chant/op-waves/*/");
+      expect(r.ignore()).not.toContain(".chant/op-waves/plywood-*.spec.json");
+    }, 120_000);
+
+    it("writes no cut job under release.cut: false, and removes the one it wrote", async () => {
+      const r = await repo(forge, RELEASE);
+      expect(r.has("release")).toBe(true);
+      await r.init(`${RELEASE}release: { cut: false }\n`);
+      expect(r.has("release")).toBe(false);
+      expect(r.has("promote")).toBe(true);
+      expect(r.said.join("\n")).toContain("'plywood release cut' cuts a release");
+    }, 60_000);
+  });
+}
+
+it("says that a control repo gets no dispatch, since the merge runs no waves", async () => {
+  const r = await repo("github", `${RELEASE}control: github.com/acme/control\n`);
+  expect(await r.ci()).toBe(EXIT.done);
+  expect(r.said.join("\n")).toContain("under apply.when: release a promote runs the waves, so none is sent");
+}, 60_000);
+
+it("keeps the first stage's workflow when an environment is named release", async () => {
+  const stacks = "stacks:\n  shop/release: { dir: . }\n  shop/prod: { dir: . }\npromotion: [release, prod]\n";
+  const r = await repo("github", stacks, ["release", "prod"]);
+  expect(r.read("release")).toContain("run wave");
+  await r.init(`${stacks}apply: { when: release }\n`);
+  expect(r.read("release")).toContain("release cut");
+}, 60_000);
+
+describe("the commands", () => {
+  const at = (yml: string) => {
+    const cwd = mkdtempSync(join(tmpdir(), "plywood-release-cli-"));
+    writeFileSync(join(cwd, "plywood.yml"), yml);
+    const text: string[] = [];
+    const io: StageIo = { cwd, env: {}, out: (s) => text.push(s), err: (s) => text.push(s) };
+    return { io, text };
+  };
+  const chant = (code: number) => {
+    const calls: string[][] = [];
+    setChantProductForTests({ assertProductWords: (w: unknown) => w, productPipelineJobs: () => ({}), approveLine: () => "", ...CHANT_DEFAULTS, runChantInProcess: async (argv: string[]) => (calls.push(argv), code) } as unknown as ChantProduct);
+    return calls;
+  };
+
+  it("promotes into the first environment, and says how each stop is cleared", async () => {
+    const calls = chant(EXIT.waiting);
+    const waits = at(RELEASE);
+    expect(await promoteRelease(["--to", "dev", "--release", "0.1.0"], false, EXIT, waits.io)).toBe(EXIT.waiting);
+    expect(calls).toEqual([["components", "promote", "--to", "dev", "--release", "0.1.0"]]);
+    expect(waits.text.join("\n")).toContain("approve line printed above");
+    chant(EXIT.moved);
+    const moved = at(RELEASE);
+    expect(await promoteRelease(["--to", "prod"], false, EXIT, moved.io)).toBe(EXIT.moved);
+    expect(moved.text.join("\n")).toContain("run this command again");
+    expect(moved.text.join("\n")).not.toContain("approve up");
+  });
+
+  it("points /plywood up at the promote", async () => {
+    chant(0);
+    const r = at(RELEASE);
+    expect(await up(["--pr", "7", "--base", "abc"], false, EXIT, r.io)).toBe(EXIT.failed);
+    expect(r.text.join("\n")).toContain("plywood promote --to <env>");
+  });
+});

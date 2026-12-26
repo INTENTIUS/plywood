@@ -27,6 +27,8 @@
  *   risk.approve_above, risk.questions the change risk the preview scores
  *   replan_dependents                  for every stage, and the waves on merge
  *   release.cut, release.label         the release the merge cuts
+ *   release.first                      the version an auto label starts at
+ *   promote.approval                   what an approval covers under apply.when: release
  *   recheck.schedule                   when a promotion a soak holds is tried again
  *   config_sets.<set>                  shared config and secret sets
  *
@@ -35,6 +37,7 @@
  */
 import type { ChantCiSettings } from "../chant-config";
 import { APPROVALS, GATES, approvalRulesProblems } from "./approval";
+import { applyWhenOf } from "./apply";
 import { error, isObject, oneOf, onlyKeys, stringList, type ConfigGroup, type ConfigProblem, type JsonSchema, type RawConfig } from "./types";
 
 /** The keys of a stage entry under `environments.<name>`. */
@@ -65,11 +68,16 @@ export const STAGE_ENTRY_KEYS = [
 
 export const ON_VERIFY_FAIL = ["hold", "rollback"] as const;
 export const QUEUES = ["replace"] as const;
+/** What an approval of a promotion covers (chant `PromoteApproval`). plywood writes the key only when plywood.yml sets it. */
+export const PROMOTE_APPROVALS = ["per-wave", "pull-request", "promotion"] as const;
+export type PromoteApprovalSetting = (typeof PROMOTE_APPROVALS)[number];
 export const SOAK_CHECK_KINDS = ["http", "prometheus", "cloudwatch-alarm", "command", "health", "drift", "apply", "policy"] as const;
 export const SOAK_ON_FAIL = ["restart", "hold"] as const;
 const SECRET_STORES = ["forge_secret", "aws_secrets_manager", "gcp_secret_manager", "azure_key_vault"] as const;
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const CRON_FIELDS = 5;
+/** A release version as chant's `--first` takes it. */
+const RELEASE_VERSION = /^v?[0-9]+\.[0-9]+\.[0-9]+$/;
 
 /** chant's words for a secret's place, from plywood.yml's snake_case (`EnvironmentSecretRef`). */
 const SECRET_WORDS: Readonly<Record<string, string>> = { forge_secret: "forgeSecret", aws_secrets_manager: "awsSecretsManager", gcp_secret_manager: "gcpSecretManager", azure_key_vault: "azureKeyVault", json_key: "jsonKey" };
@@ -337,6 +345,12 @@ export function environmentSetsOf(doc: RawConfig): NonNullable<ChantCiSettings["
   return { environments, ...(Object.keys(configSets).length ? { configSets } : {}) } as NonNullable<ChantCiSettings["environmentSets"]>;
 }
 
+/** `promote.approval`, or undefined when plywood.yml sets none and each wave waits at its own gate. */
+export function promoteApprovalSetting(doc: RawConfig): PromoteApprovalSetting | undefined {
+  const p = isObject(doc.promote) ? doc.promote : {};
+  return PROMOTE_APPROVALS.find((a) => a === p.approval);
+}
+
 /** `replan_dependents` at the top level: the stacks whose dependents are previewed again, or undefined. */
 export function replanDependentsOf(v: unknown): string[] | undefined {
   return Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === "string") ? [...(v as string[])] : undefined;
@@ -344,7 +358,7 @@ export function replanDependentsOf(v: unknown): string[] | undefined {
 
 export const stage: ConfigGroup = {
   name: "stage",
-  keys: ["risk", "replan_dependents", "release", "recheck", "config_sets"],
+  keys: ["risk", "replan_dependents", "release", "promote", "recheck", "config_sets"],
   schema: {
     risk: {
       type: "object",
@@ -372,10 +386,23 @@ export const stage: ConfigGroup = {
     release: {
       type: "object",
       additionalProperties: false,
-      description: "The release the merge cuts once the first environment of promotion updated.",
+      description: "The release a merge cuts: once the first environment of promotion updated, or with apply.when: release once the merge commit's checks passed.",
       properties: {
-        cut: { type: "boolean", default: true, description: "Cut a release once the first stage updated. On when plywood writes a pipeline." },
+        cut: { type: "boolean", default: true, description: "Cut a release on merge. On when plywood writes a pipeline." },
         label: { type: "string", default: "auto", description: "The release's label, or auto for the next version." },
+        first: { type: "string", pattern: RELEASE_VERSION.source, description: "The version of the first release, as major.minor.patch. 0.1.0 when absent and the label is auto." },
+      },
+    },
+    promote: {
+      type: "object",
+      additionalProperties: false,
+      description: "How a release is approved into an environment. Only with apply.when: release.",
+      properties: {
+        approval: {
+          type: "string",
+          enum: [...PROMOTE_APPROVALS],
+          description: "What one approval covers: the plan of one wave, the plans the pull request showed, or the plans of every wave of the promotion. A plan that moved since its approval stops the promote with exit 4. When absent, each wave waits at its own gate with exit 3.",
+        },
       },
     },
     recheck: {
@@ -413,9 +440,17 @@ export const stage: ConfigGroup = {
     if (doc.release !== undefined) {
       if (!isObject(doc.release)) out.push(error("release", "is a map with cut and label"));
       else {
-        out.push(...onlyKeys(doc.release, ["cut", "label"], "release"));
+        out.push(...onlyKeys(doc.release, ["cut", "label", "first"], "release"));
         if (doc.release.cut !== undefined && typeof doc.release.cut !== "boolean") out.push(error("release.cut", "is true or false"));
         if (doc.release.label !== undefined && (typeof doc.release.label !== "string" || doc.release.label === "")) out.push(error("release.label", "is a label, or auto"));
+        if (doc.release.first !== undefined && (typeof doc.release.first !== "string" || !RELEASE_VERSION.test(doc.release.first))) out.push(error("release.first", "is a version such as 0.1.0 or v1.0.0"));
+      }
+    }
+    if (doc.promote !== undefined) {
+      if (!isObject(doc.promote)) out.push(error("promote", "is a map with approval"));
+      else {
+        out.push(...onlyKeys(doc.promote, ["approval"], "promote"), ...oneOf(doc.promote.approval, PROMOTE_APPROVALS, "promote.approval"));
+        if (applyWhenOf(doc) !== "release") out.push(error("promote", "says what an approval of a release covers; set apply.when: release, or drop it"));
       }
     }
     if (doc.recheck !== undefined) {
@@ -432,7 +467,7 @@ export const stage: ConfigGroup = {
         }
       }
     }
-    const pipelineKeys = (["release", "recheck"] as const).filter((k) => doc[k] !== undefined);
+    const pipelineKeys = (["release", "promote", "recheck"] as const).filter((k) => doc[k] !== undefined);
     if (pipelineKeys.length && doc.promotion === undefined) out.push(error(pipelineKeys[0]!, "sets how the pipeline promotes a release, and plywood.yml has no promotion; list the environments in order under promotion"));
     return out;
   },

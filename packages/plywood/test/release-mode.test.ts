@@ -132,7 +132,8 @@ for (const forge of ["github", "forgejo", "gitlab"] as const) {
         expect(cut.on).toEqual({ push: { branches: ["main"] } });
         expect(cut.concurrency).toEqual({ group: "plywood-release", "cancel-in-progress": false });
         expect(job["runs-on"]).toBe(forge === "github" ? "ubuntu-latest" : "docker");
-        expect(job.permissions).toEqual({ contents: "write", actions: "read", checks: "read", statuses: "read" });
+        // The tag, the ledger line and the checks the cut reads; Forgejo takes no permissions block.
+        expect(cut.permissions).toEqual(forge === "github" ? { contents: "write", actions: "read", checks: "read", statuses: "read" } : undefined);
         expect(job.steps[0].with).toEqual({ "fetch-depth": 0 });
         expect(job.steps.at(-1)).toMatchObject({ run: command, env: { GITHUB_TOKEN: "${{ github.token }}" } });
       }

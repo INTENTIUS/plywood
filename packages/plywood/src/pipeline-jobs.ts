@@ -13,9 +13,10 @@
  * workflow outside a pipeline does.
  *
  * Under `apply.when: release` a merge updates nothing, so chant writes the
- * promote workflow alone, with a job for the first stage as well, and
- * plywood writes the job that cuts the release (src/release-workflow.ts).
- * Changing `apply.when` removes the workflow files the other mode wrote.
+ * promote workflow, with a job for the first stage as well, and the workflow
+ * that cuts the release on a push (`plywood-release`; `release.cut: false`
+ * writes none). Changing `apply.when` removes the workflow files the other
+ * mode wrote.
  *
  * `plywood ci --check` runs chant's `checkPipelineFile` and changes nothing.
  */
@@ -32,11 +33,10 @@ import { chantPipelineOptions } from "./images";
 import { detect } from "./init/detect";
 import { stepInput, type InitStack } from "./init/render";
 import { withJobSettings } from "./jobs";
-import { chantPipeline, PIPELINE_FILE, PIPELINE_SOURCE, pipelineFile, stagesByEnv, stageWaves, withCanaryWave, type SpecWave } from "./pipeline";
+import { chantPipeline, PIPELINE_FILE, PIPELINE_NAME, PIPELINE_SOURCE, pipelineFile, stagesByEnv, stageWaves, withCanaryWave, type SpecWave } from "./pipeline";
 import type { StageIo } from "./stages";
 import { verifyFailedFacts } from "./agent-triggers";
 import { rejectCommentWorkflow, REJECT_WORKFLOW } from "./reject-comment";
-import { RELEASE_WORKFLOW, releaseCutWorkflow } from "./release-workflow";
 import { generatedFor, WAVES_OUTPUT_DIR } from "./waves-workflow";
 import { BIN, OP_NAME, PRODUCT, type ProductWordsInput } from "./words";
 
@@ -49,7 +49,7 @@ export interface PipelineJobsInput {
   words: ProductWordsInput;
   /** The stale marking job of the pull request jobs, which the first stage's workflow runs on the merge's push (src/stages.ts `staleNotesOf`). */
   staleNotes?: PipelineGenerateOptions["staleNotes"];
-  /** The pull request workflow's job that records a merge, whose check the release cut of `apply.when: release` reads. */
+  /** The pull request workflow's job that records a merge, whose check the release cut of `apply.when: release` reads on GitLab. */
   recordJob?: string;
   /** The waves spec's `control`, from src/control.ts `wavesControl`. */
   control?: OpWavesSpec["control"];
@@ -140,8 +140,12 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
   const { GENERATED_MARKER } = await import("@intentius/chant/discovery/files");
   const { declaredCloudIdentityDeclaration, declaredEnvironmentSets } = await import("@intentius/chant/workspace/ci-cloud-identity");
   const [identity, environmentSets] = await Promise.all([declaredCloudIdentityDeclaration(io.cwd), declaredEnvironmentSets(io.cwd)]);
+  const spec = asPipelineSpec(structuredClone(declaration));
+  const fromRelease = spec.promote?.first === true;
   const result = await generatePipeline(asPipelineSpec(structuredClone(declaration)), i.forge, {
     ...pipelineGenerateOptions(i),
+    // GitLab's cut is in the merge's own pipeline, so it names the job there that it counts; chant refuses this elsewhere.
+    ...(fromRelease && i.forge === "gitlab" && i.recordJob ? { releaseCut: { ownRunJobs: [i.recordJob] } } : {}),
     ...(i.staleNotes ? { staleNotes: i.staleNotes } : {}),
     ...(identity ? { identity } : {}),
     ...(environmentSets ? { environmentSets } : {}),
@@ -167,27 +171,13 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
   const generated = (...names: string[]): string[] => names.filter((n) => !written.has(n)).map((n) => join(io.cwd, outDir, n)).filter((at) => existsSync(at) && readFileSync(at, "utf8").includes(GENERATED_MARKER));
   for (const f of result.files ?? []) write(f.name, f.yaml, "pipeline workflow");
 
-  const spec = asPipelineSpec(structuredClone(declaration));
   const first = spec.stages[0]!.name;
-  const fromRelease = spec.promote?.first === true;
-  const engine = chantPipelineOptions(i.settings.pipeline);
-  const jobSetup = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}) };
-  const cut = fromRelease
-    ? await releaseCutWorkflow({
-        forge: i.forge,
-        pipeline: spec,
-        branch: i.spec.branches?.[0] ?? "main",
-        ...(i.recordJob ? { recordJob: i.recordJob } : {}),
-        ...(spec.defaults?.runner !== undefined ? { runner: spec.defaults.runner } : {}),
-        ...jobSetup,
-      })
-    : undefined;
-  if (cut !== undefined) write(RELEASE_WORKFLOW[i.forge], cut, "release workflow");
-  else remove(generated(RELEASE_WORKFLOW[i.forge]), fromRelease ? "since release.cut is false" : `since the ${first} stage's last wave cuts the release`);
+  const extension = i.forge === "gitlab" ? ".gitlab-ci.yml" : ".yml";
+  // chant writes the release cut's workflow only under promote.first and release.cut, so one an earlier run wrote goes.
+  remove(generated(`${PIPELINE_NAME}-release${extension}`), fromRelease ? "since release.cut is false" : `since the ${first} stage's last wave cuts the release`);
 
   const stageSpec = stageSpecFile(spec, first, { pipelineStageSpecFile, stageWavesSpec });
   if (fromRelease) {
-    const extension = i.forge === "gitlab" ? ".gitlab-ci.yml" : ".yml";
     remove(generated(...["", "-plans", "-resume"].map((part) => `${PRODUCT}-${first}${part}${extension}`)), `since ${PRODUCT} promote updates ${first} from a release`);
     remove([join(io.cwd, stageSpec.path)].filter((at) => existsSync(at) && !ignored(io.cwd, STAGE_SPEC_FILES)), `which ${PRODUCT} promote writes for itself`);
   } else if (writeText(join(io.cwd, stageSpec.path), stageSpec.text)) {
@@ -197,6 +187,8 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
   if (ignoreLine(io.cwd, STAGE_SPEC_FILES, fromRelease)) io.err(`${PRODUCT} ci: ${fromRelease ? "added" : "removed"} ${STAGE_SPEC_FILES} ${fromRelease ? "to" : "from"} .gitignore, ${fromRelease ? "the stage specs a promote writes for its waves" : `since the ${first} stage's pull request plans job reads its spec`}; commit it with the workflow`);
   // The waves workflow `plywood ci` wrote before promotion: the first stage's workflow runs the merge in its place.
   remove(generatedFor(join(io.cwd, outDir), WAVES_SPEC), fromRelease ? `the waves workflow, since ${PRODUCT} promote runs the waves` : `the waves workflow the ${first} stage's workflow replaces`);
+  const engine = chantPipelineOptions(i.settings.pipeline);
+  const jobSetup = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}) };
   // chant#5354: `/plywood reject` on a pull request, answered by chant's comment job (src/reject-comment.ts); on GitLab the note poll answers it.
   let reject: string | undefined;
   try {
@@ -209,7 +201,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
   if (i.forge === "gitlab") io.err(`${PRODUCT} ci: GitLab reads one root file; include the pipeline's files from .gitlab-ci.yml (include: local: <file>)`);
   const after = `'${PRODUCT} promote --to <env>' carries it`;
   if (!fromRelease) io.err(`${PRODUCT} ci: the merge updates ${first} and cuts a release; ${after} on through each stage's gate`);
-  else io.err(`${PRODUCT} ci: ${cut === undefined ? `a merge updates nothing; '${PRODUCT} release cut' cuts a release` : "a merge cuts a release and updates nothing"}, and ${after} into ${first} and on through each stage's gate`);
+  else io.err(`${PRODUCT} ci: ${spec.release?.cut === false ? `a merge updates nothing; '${PRODUCT} release cut' cuts a release` : "a merge cuts a release and updates nothing"}, and ${after} into ${first} and on through each stage's gate`);
   return table.done;
 }
 

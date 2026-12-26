@@ -20,8 +20,8 @@
  *                 risk without `approve_above` takes the top-level one
  *   approval      a stage with rules and no `approval` anywhere takes
  *                 `pr-review` (src/config/approval.ts `approvalOf`)
- *   defaults      the waves spec's op, step, runner, notify, hooks, holds
- *                 and approvals; `replan_dependents` and `risk.approve_above`
+ *   defaults      the waves spec's op, step, branches, runner, notify,
+ *                 hooks, holds and approvals; `replan_dependents` and `risk.approve_above`
  *   release       cut once the first stage updated, as plywood's bin
  *   promote       under `apply.when: release`, every stage takes a release
  *                 by a promote through its waves, the first one included,
@@ -136,8 +136,8 @@ export function stagesByEnv(doc: RawConfig, stacks: ReadonlyArray<PromotionStack
 /**
  * A wave as a promote runs it from a release. No pull request covers its
  * plan, so it takes the stage's approval in place of the one plywood's words
- * give the merge's waves, and no workflow holds the token it would read the
- * merged pull request with.
+ * give the merge's waves, and drops the token that wave would read the merged
+ * pull request with: chant gives a promote job one where the stage reads it.
  */
 function releasedWave(wave: SpecWave): SpecWave {
   const { approval: _approval, variables, ...rest } = wave;
@@ -177,8 +177,8 @@ export function chantEnvironment(entry: Record<string, unknown> | undefined, doc
  * another moment.
  */
 export function pipelineDefaults(spec: OpWavesSpec, fromRelease = false): NonNullable<PipelineConfigInput["defaults"]> {
-  const { op, step, runner, notify, hooks, holds, point } = structuredClone(spec);
-  const out: NonNullable<PipelineConfigInput["defaults"]> = Object.fromEntries(Object.entries({ op, step, runner, notify, hooks, holds, point }).filter(([, v]) => v !== undefined));
+  const { op, step, branches, runner, notify, hooks, holds, point } = structuredClone(spec);
+  const out: NonNullable<PipelineConfigInput["defaults"]> = Object.fromEntries(Object.entries({ op, step, branches, runner, notify, hooks, holds, point }).filter(([, v]) => v !== undefined));
   if (spec.approvals) {
     const { quorum: _quorum, preview, ...rest } = spec.approvals;
     const approvals = { ...rest, ...(preview !== undefined && !fromRelease ? { preview } : {}) };

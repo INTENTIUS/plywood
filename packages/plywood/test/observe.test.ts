@@ -81,6 +81,22 @@ describe("telemetry", () => {
     }
   });
 
+  it("gives the preview's note job plywood.yml's trace_url, with an endpoint or without one", async () => {
+    // The note job runs chant's `components pr-post`, which links the trace a report names with this template.
+    const { activeTraceUrl, resetOtlp } = await import("@intentius/chant/otlp");
+    const at = "https://tempo.acme.internal/trace/{trace_id}";
+    try {
+      for (const endpoint of ["", 'endpoint: "http://127.0.0.1:4318", ']) {
+        const cwd = mkdtempSync(join(tmpdir(), "plywood-telemetry-"));
+        writeFileSync(join(cwd, "plywood.yml"), `telemetry: { ${endpoint}trace_url: "${at}" }\n`);
+        await applyTelemetry(cwd, {});
+        expect(activeTraceUrl({})).toBe(at);
+      }
+    } finally {
+      resetOtlp();
+    }
+  });
+
   /**
    * chant's exporter reads plywood's variables: traces go to the loopback
    * URL with /v1/traces, under the plywood prefix. The bench run that sends a

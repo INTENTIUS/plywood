@@ -167,7 +167,7 @@ describe("detection", () => {
     expect(forgeOfRemote("https://gitlab.com/acme/shop.git")).toEqual({ kind: "gitlab", because: "origin is on gitlab.com" });
     expect(forgeOfRemote("ssh://git@gitlab.acme.internal:2222/acme/shop.git")).toMatchObject({ kind: "gitlab", url: "https://gitlab.acme.internal" });
     expect(forgeOfRemote("https://codeberg.org/acme/shop.git")?.kind).toBe("forgejo");
-    expect(forgeOfRemote("http://forgejo.localhost:3000/acme/shop.git")).toMatchObject({ kind: "forgejo", url: "https://forgejo.localhost" });
+    expect(forgeOfRemote("http://forgejo.localhost:3000/acme/shop.git")).toMatchObject({ kind: "forgejo", url: "http://forgejo.localhost:3000" });
     expect(forgeOfRemote("https://git.example.com/acme/shop.git")).toBeUndefined();
   });
 

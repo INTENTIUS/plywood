@@ -16,7 +16,8 @@ import { checkConfig, parseConfig } from "../src/config/index";
 import { evidenceOf } from "../src/config/evidence";
 import { EXIT } from "../src/exit-codes";
 import { runInit, type InitOptions } from "../src/init";
-import { repoName, repositoryOfRemote } from "../src/init/detect";
+import { repoName } from "../src/init/detect";
+import { remoteRepoPath } from "@intentius/chant/forge-remote";
 import { trustText } from "@intentius/chant/product/trust-plan";
 import { refGateChecks, TRUST_FILE, trustPlanInput } from "../src/init/trust";
 import { workflowPlan } from "../src/stages";
@@ -99,10 +100,10 @@ describe("plywood.yml evidence: the config", () => {
 
 describe("plywood init's .chant/trust.json", () => {
   it("reads the repository path from the origin remote", () => {
-    expect(repositoryOfRemote("git@github.com:acme/shop.git")).toBe("acme/shop");
-    expect(repositoryOfRemote("https://gitlab.acme.internal/infra/team/shop.git")).toBe("infra/team/shop");
-    expect(repositoryOfRemote("ssh://git@codeberg.org:22/acme/shop")).toBe("acme/shop");
-    expect(repositoryOfRemote("/srv/git/shop.git")).toBeUndefined();
+    expect(remoteRepoPath("git@github.com:acme/shop.git")).toBe("acme/shop");
+    expect(remoteRepoPath("https://gitlab.acme.internal/infra/team/shop.git")).toBe("infra/team/shop");
+    expect(remoteRepoPath("ssh://git@codeberg.org:22/acme/shop")).toBe("acme/shop");
+    expect(remoteRepoPath("/srv/git/shop.git")).toBeUndefined();
   });
 
   it("on GitLab the identity is the CI config on the default branch of a self-hosted server", () => {

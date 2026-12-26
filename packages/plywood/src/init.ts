@@ -46,6 +46,7 @@
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
+import { remoteRepoPath } from "@intentius/chant/forge-remote";
 import { emitYAMLEntry } from "@intentius/chant/yaml";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import type { PulumiCostHold } from "@intentius/chant-lexicon-pulumi/cost-hold";
@@ -72,7 +73,7 @@ import { GITLAB_READ_TOKEN, withWavePreview } from "./chant-next";
 import { prJobsFor, withJobSettings } from "./jobs";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
-import { detect, originUrl, repoName, repositoryOfRemote, slug, type Detected } from "./init/detect";
+import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
 import { engineStep, INIT_ENGINES, type InitEngine } from "./init/engine";
 import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type PresetName } from "./init/presets";
 import {
@@ -543,7 +544,7 @@ async function trustStep(root: string, detected: Detected, doc: RawConfig, forge
     return [{ file: TRUST_FILE, status: "failed", note: `the check hooks in ${DECLARATION_FILE}: ${(e as Error).message}` }];
   }
   const origin = originUrl(root);
-  const repository = origin ? repositoryOfRemote(origin) : undefined;
+  const repository = remoteRepoPath(origin);
   const server = isObject(doc.forge) && typeof doc.forge.url === "string" ? doc.forge.url : detected.forge?.url;
   const member = memberOfDir(declaration, ".");
   let plan;

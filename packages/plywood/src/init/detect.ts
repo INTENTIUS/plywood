@@ -12,6 +12,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { forgeOfRemote as remoteForge } from "@intentius/chant/forge-remote";
 import { parseYAML } from "@intentius/chant/yaml";
 import type { ForgeKind } from "../chant-product";
 
@@ -227,43 +228,17 @@ function gitFile(root: string, name: string): string | undefined {
   }
 }
 
-/** The host of a remote URL: `https://host/...`, `ssh://git@host:22/...` or `git@host:owner/repo`. */
-export function remoteHost(url: string): string | undefined {
-  const scp = /^[^@/\s]+@([^:/\s]+):/.exec(url);
-  if (scp) return scp[1]!.toLowerCase();
-  try {
-    return new URL(url).hostname.toLowerCase() || undefined;
-  } catch {
-    return undefined;
-  }
-}
+/** The public hosts, whose URL a config does not need to name. */
+const PUBLIC_HOSTS: readonly string[] = ["gitlab.com", "codeberg.org"];
 
-/** The repository path a remote URL names (`owner/repo`, or a GitLab group path), without `.git`. */
-export function repositoryOfRemote(url: string): string | undefined {
-  const scp = /^[^@/\s]+@[^:/\s]+:(.+)$/.exec(url);
-  let path: string;
-  if (scp && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) path = scp[1]!;
-  else {
-    try {
-      path = new URL(url).pathname;
-    } catch {
-      return undefined;
-    }
-  }
-  const out = path.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
-  return /^[^\s/]+(\/[^\s/]+)+$/.test(out) ? out : undefined;
-}
-
-/** The forge a remote URL names, from its host. */
+/** The forge a remote URL names, as chant reads it (`@intentius/chant/forge-remote`), with the base URL of a self-hosted GitLab or Forgejo. */
 export function forgeOfRemote(url: string): DetectedForge | undefined {
-  const host = remoteHost(url);
-  if (!host) return undefined;
-  if (host === "github.com" || host.endsWith(".github.com") || host.startsWith("github.")) return { kind: "github", because: `origin is on ${host}` };
-  if (host === "gitlab.com") return { kind: "gitlab", because: `origin is on ${host}` };
-  if (host === "codeberg.org") return { kind: "forgejo", because: `origin is on ${host}` };
-  if (/(^|[.-])gitlab([.-]|$)/.test(host)) return { kind: "gitlab", because: `origin is on ${host}`, url: `https://${host}` };
-  if (/(^|[.-])(forgejo|gitea)([.-]|$)/.test(host)) return { kind: "forgejo", because: `origin is on ${host}`, url: `https://${host}` };
-  return undefined;
+  const forge = remoteForge(url);
+  // chant names no Azure DevOps remote by its host, and plywood runs on none.
+  if (!forge || forge.kind === "azure-devops") return undefined;
+  const { kind, host } = forge;
+  const selfHosted = kind !== "github" && !PUBLIC_HOSTS.includes(host);
+  return { kind, because: `origin is on ${host}`, ...(selfHosted ? { url: forge.url } : {}) };
 }
 
 /** The forge: from the origin remote's host, else from the CI files the repository has. */

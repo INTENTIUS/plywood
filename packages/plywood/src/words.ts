@@ -95,6 +95,14 @@ export const REJECT_COMMAND: Readonly<Record<string, ChantCommand>> = Object.fre
 export const COMMENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...ACTION_COMMAND, ...REJECT_COMMAND } });
 
 /**
+ * plywood's words with the agent command, for `plywood agent prepare` and
+ * `plywood agent land`: both read the comment again under the words they run
+ * with, and refuse one that maps no command onto `agent`. GitLab's note poll
+ * keeps {@link COMMENT_WORDS}, since chant's `pr-notes` starts no agent job.
+ */
+export const AGENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, agent: "agent" } } satisfies ProductWordsInput);
+
+/**
  * The words for a pipeline that has jobs for `jobs` only. chant refuses a
  * comment command with no job to answer it, so `/plywood up` is left out
  * until a pipeline applies, and `/plywood lock` until it locks at preview.

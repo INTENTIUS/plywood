@@ -81,7 +81,7 @@ drift: { schedule: "0 6 * * *" }
 | `agent.max_cost_usd` | none | the most US dollars each agent's runs may cost per day, from the costs its runs recorded; checked before a run starts |
 | `agent.max_turns` | `30` | the turn limit of the default model command |
 | `agent.<alert, apply-failed, verify-failed or schedule>.max_runs`, `.max_cost_usd`, `.max_turns` | `agent`'s | that agent's own limits |
-| `agent.token_env` | the job token on GitHub and Forgejo, `CHANT_FORGE_TOKEN` on GitLab | the secret holding the token the agent's push job pushes with; a GitHub push with the job token starts no workflow, so name a user's or app's token here for the agent's commit to get a preview |
+| `agent.token_env` | the job token on GitHub and Forgejo, `CHANT_FORGE_TOKEN` on GitLab | the secret holding the token the agent's push job pushes with; a GitHub push with the job token starts no workflow, so name a user's or app's token here for the agent's commit to get a preview. On GitLab the push job also reads the merge request note with it to name the requester, so it needs the `api` scope |
 | `comment_allow.preview`, `comment_allow.agent` | everyone with write access | on GitHub and Forgejo, the logins and `team:<org>/<team>` entries that may comment `/plywood preview` or `/plywood agent` ([Re-preview from a comment](/plywood/guides/re-preview-from-a-comment/#limit-who-may-ask)) |
 | `branches` | none | branch name to stack globs; a stack a glob matches updates from that branch alone |
 | `labels` | none | pull request label to stack globs; a labelled pull request previews only the stacks its labels match |

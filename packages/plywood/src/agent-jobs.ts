@@ -175,6 +175,10 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   io.err(`${PRODUCT} ci: the agent job reads the model's key from ${a.keyEnv}; set it from a secret${a.maxRuns === undefined && a.maxCostUsd === undefined ? ", and set agent.max_runs to limit how often it runs" : ""}`);
   if (forge === "github" && a.tokenEnv === undefined) io.err(`${PRODUCT} ci: the push job pushes with the job token, which starts no workflow on GitHub, so the agent's commit gets no preview; set agent.token_env to a secret holding a user's or app's token`);
   else if (a.tokenEnv !== undefined) io.err(`${PRODUCT} ci: the push job pushes with ${a.tokenEnv}; set it from a secret`);
-  if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab a pipeline of the default branch started with CHANT_AGENT_PR and CHANT_AGENT_ASK runs the agent; scope CHANT_FORGE_TOKEN to environment ${AGENT_OP}-push`);
+  if (forge === "gitlab") {
+    io.err(`${PRODUCT} ci: on GitLab a pipeline of the default branch that a person starts from the web form with CHANT_AGENT_PR and CHANT_AGENT_ASK runs the agent, and that person is the requester`);
+    // chant's agent jobs read who asked from GitLab: the first with a read token, the push job with the push token.
+    io.err(`${PRODUCT} ci: a pipeline that names a note in CHANT_AGENT_NOTE takes the requester from it: the agent job reads the note with CHANT_GITLAB_TOKEN (read_api), and the push job with ${a.tokenEnv ?? "CHANT_FORGE_TOKEN"}, which needs the api scope; limit that one to the push job's environment, *-${AGENT_OP}-push`);
+  }
   return table.done;
 }

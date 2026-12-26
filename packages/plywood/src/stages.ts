@@ -50,7 +50,7 @@ import { writeAgentJobs } from "./agent-jobs";
 import { commentAllowFor } from "./config/comment-allow";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
 import { prLoopJobOptions, withJobSettings, type PrLoopJobOptions } from "./jobs";
-import { BIN, COMMENT_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
+import { AGENT_WORDS, BIN, COMMENT_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
 export interface StageIo {
@@ -108,8 +108,8 @@ export async function withChant(_what: string, _table: ExitTable, _io: StageIo, 
 /** A chant verb a generated job runs through the bin: passed to chant unchanged, with plywood's words. */
 export function passthrough(argv: string[], table: ExitTable, io: StageIo): Promise<number> {
   if (argv[0] === "run" && argv[1] === "wave") return runWave(argv, table, io);
-  // chant#5354: the comment jobs record `/plywood reject` under words that map it.
-  const words = argv[0] === "components" && (argv[1] === "pr-comment" || argv[1] === "pr-notes") ? COMMENT_WORDS : PRODUCT_WORDS;
+  // chant#5354: the comment jobs record `/plywood reject` under words that map it, and the agent's jobs read `/plywood agent` again.
+  const words = argv[0] === "agent" ? AGENT_WORDS : argv[0] === "components" && (argv[1] === "pr-comment" || argv[1] === "pr-notes") ? COMMENT_WORDS : PRODUCT_WORDS;
   return withChant(`${PRODUCT} ${argv[0]}`, table, io, (chant) => chant.runChantInProcess(argv, argv[0] === "components" ? deliveryWords(io.cwd, words) : words));
 }
 

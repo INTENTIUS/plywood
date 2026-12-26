@@ -11,7 +11,7 @@ import type { ChantProduct, ProductPipelineOptions } from "../src/chant-product"
 import { checkConfig, parseConfig } from "../src/config/index";
 import { driftOpSpec } from "../src/drift";
 import { EXIT } from "../src/exit-codes";
-import type { StageIo } from "../src/stages";
+import { passthrough, type StageIo } from "../src/stages";
 import { PRODUCT_WORDS } from "../src/words";
 import { fakeOf } from "./fake-of";
 
@@ -108,6 +108,29 @@ describe("the comment agent against the installed chant (plywood#43)", () => {
       process.chdir(was);
     }
   }, 60_000);
+});
+
+describe("the words `plywood agent` runs under", () => {
+  it.each(["prepare", "land"])("map /plywood agent for agent %s, which reads the comment again", async (sub) => {
+    const { parseProductComment, resolveProductWords } = await import("@intentius/chant/ci-product-words");
+    let words: unknown;
+    setChantProductForTests(fakeOf<ChantProduct>({ runChantInProcess: async (_argv, w) => ((words = w), 0) }));
+    try {
+      expect(await passthrough(["agent", sub, "--forge", "gitlab"], EXIT, io(repo()))).toBe(0);
+    } finally {
+      setChantProductForTests("reset");
+    }
+    expect(parseProductComment(resolveProductWords(words as never), "/plywood agent rename the queue")).toEqual({ kind: "agent", ask: "rename the queue" });
+  });
+
+  it("name GitLab's two ways to say who asked, and the token that reads a note", async () => {
+    const chant = fakeChant();
+    const err = io(repo());
+    await writeAgentJobs(chant.api, "gitlab", "production", parseConfig(YML).doc, PRODUCT_WORDS, EXIT, err);
+    const said = err.stderr.join("\n");
+    expect(said).toContain("starts from the web form with CHANT_AGENT_PR and CHANT_AGENT_ASK");
+    expect(said).toContain("CHANT_FORGE_TOKEN, which needs the api scope");
+  });
 });
 
 describe("the drift agent and the drift runner", () => {

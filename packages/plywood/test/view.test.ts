@@ -36,8 +36,8 @@ describe("BEHOLD_PIN", () => {
   it("names an exact behold release and the pulumi lexicon range behold depends on", () => {
     expect(BEHOLD_PIN.behold).toMatch(/^@intentius\/behold@\d+\.\d+\.\d+$/);
     expect(BEHOLD_PIN.lexicon).toMatch(/^@intentius\/chant-lexicon-pulumi@\^\d+\.\d+\.\d+$/);
-    expect(BEHOLD_PIN).toEqual({ behold: "@intentius/behold@0.34.2", lexicon: "@intentius/chant-lexicon-pulumi@^0.124.102" });
-    expect(beholdVersion()).toBe("0.34.2");
+    expect(BEHOLD_PIN).toEqual({ behold: "@intentius/behold@0.34.3", lexicon: "@intentius/chant-lexicon-pulumi@^0.124.103" });
+    expect(beholdVersion()).toBe("0.34.3");
   });
 });
 
@@ -57,7 +57,7 @@ describe("view", () => {
     const { deps, printed, spawned } = fakeDeps();
     expect(await view({ root: "/repo", export: "/out" }, deps)).toBe(0);
     expect(spawned[0]).toMatchObject({ cmd: "npx" });
-    expect(printed[0]).toContain("0.34.2");
+    expect(printed[0]).toContain("0.34.3");
   });
 
   it("serves once behold answers, opens the browser and returns 0 when it stops", async () => {

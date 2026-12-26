@@ -162,7 +162,9 @@ describe("Dockerfiles", () => {
     expect(text).toContain(recordedSha256("plunge", "0.2.2")!.arm64);
     expect(text).toMatch(/^FROM node:22-bookworm-slim@sha256:[0-9a-f]{64}$/m);
     // Each download is checked in the same RUN line, before the node stage copies it.
-    for (const line of text.split("\n").filter((l) => l.includes("curl -fsSLo"))) expect(line).toContain("sha256sum -c");
+    const fetches = text.split("\n").filter((l) => l.includes("curl -fsSL "));
+    expect(fetches.length).toBeGreaterThan(0);
+    for (const line of fetches) expect(line).toContain("sha256sum -c");
   });
 
   it("carry the AWS CLI for s3:// reports, a release that reads AWS_ENDPOINT_URL, checked by its recorded sum (plywood#22)", () => {
@@ -186,8 +188,8 @@ describe("Dockerfiles", () => {
     writeFileSync(join(dir, f), "not the archive");
     writeFileSync(join(dir, "sums"), `${"0".repeat(64)}  ${f}\n`);
     const run = dockerfile("plunge").split("\n").find((l) => l.startsWith("RUN set -e;"))!.slice(4)
-      .replace(/curl -fsSLo "\$t\/\$f" "[^"]+"/, `cp "${dir}/$f" "$t/$f"`)
-      .replace(/curl -fsSLo "\$t\/sums" "\$CHECKSUMS_URL"/, `cp "${dir}/sums" "$t/sums"`);
+      .replace(/curl -fsSL [^|]*?-o "\$t\/\$f" "[^"]+"/, `cp "${dir}/$f" "$t/$f"`)
+      .replace(/curl -fsSL [^|]*?-o "\$t\/sums" "\$CHECKSUMS_URL"/, `cp "${dir}/sums" "$t/sums"`);
     let failed = false;
     try {
       execFileSync("sh", ["-c", run], { env: { ...process.env, TARGETARCH: "amd64" }, stdio: "pipe" });

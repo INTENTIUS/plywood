@@ -20,8 +20,8 @@ import { dirname, join, resolve } from "node:path";
 
 /** The behold `plywood view` runs, and the pulumi lexicon it reads stacks with. Tested together; move them together. */
 export const BEHOLD_PIN = {
-  behold: "@intentius/behold@0.34.2",
-  lexicon: "@intentius/chant-lexicon-pulumi@^0.124.102",
+  behold: "@intentius/behold@0.34.3",
+  lexicon: "@intentius/chant-lexicon-pulumi@^0.124.103",
 } as const;
 
 /** behold's own default port. */

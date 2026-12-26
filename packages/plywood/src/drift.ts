@@ -60,6 +60,7 @@ import { environmentFor, jobVariables, secretReference } from "./jobs";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import { driftResponseOf, driftSettingsOf, driftStacksOf, DRIFT_RESPONSES, type DriftResponse } from "./config/drift";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
+import { FORGES } from "./config/routing";
 import { stacksOf } from "./config/stacks";
 import { slug } from "./init/detect";
 import { memberOfDir } from "./init/render";
@@ -164,7 +165,10 @@ export async function drift(args: string[], json: boolean, table: ExitTable, io:
   if (unknown.length) return usage(`drift does not take ${unknown.join(" ")}`, table, io);
   let forge: ForgeKind | undefined;
   try {
-    forge = forgeTargetOptionsFromFlags({ forge: forgeFlag.value }).kind;
+    // chant also takes azure-devops, which plywood writes no jobs for.
+    const kind = forgeTargetOptionsFromFlags({ forge: forgeFlag.value }).kind;
+    if (kind === "azure-devops") return usage(`--forge ${kind} is not one of ${FORGES.join(", ")}`, table, io);
+    forge = kind;
   } catch (e) {
     if (e instanceof ForgeFlagError) return usage(e.message, table, io);
     throw e;

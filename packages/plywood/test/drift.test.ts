@@ -194,6 +194,11 @@ describe("plywood drift", () => {
     expect(f.comments).toEqual(["plywood's drift check at 2026-10-27T07:00:00Z found shop/dev matching its state, so this issue is closed."]);
   });
 
+  it("refuses a forge chant takes and plywood writes no jobs for", async () => {
+    const out = io(repo(YML));
+    expect(await drift(["shop/dev", "--forge", "azure-devops"], false, EXIT, out)).toBe(EXIT.failed);
+  });
+
   it("exits failed when a read cannot run, and maps --op back to its stack", async () => {
     const chant = fakeChant({ shop: "fail" });
     setChantProductForTests(chant.api);

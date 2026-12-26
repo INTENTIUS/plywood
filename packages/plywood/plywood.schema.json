@@ -190,7 +190,7 @@
           "required": [
             "on"
           ],
-          "description": "Runs the updates of a merge on a machine started for each one, with the machine's own identity. The forge's runner when absent. Only with when: merge and no promotion.",
+          "description": "Runs the updates of a merge on a machine started for each one, with the machine's own identity. The forge's runner when absent. Only with when: merge; under promotion that is the first environment.",
           "properties": {
             "on": {
               "type": "string",

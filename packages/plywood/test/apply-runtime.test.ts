@@ -12,6 +12,7 @@ import { jobBlocks } from "@intentius/chant/ci-own-jobs";
 import { memoryGateLedgerPort } from "@intentius/chant/op/gate";
 import { fakeRunMachineHost, memoryRunLedger } from "@intentius/chant/op/host/fake";
 import { createMachinePerRunRuntime } from "@intentius/chant/op/host/machine-runtime";
+import type { OpWavesSpec } from "@intentius/chant/op";
 import { runOpWave, type OpWaveExec } from "@intentius/chant/op/op-waves-run";
 import { afterEach, describe, expect, it } from "vitest";
 import { setChantProductForTests } from "../src/chant-product";
@@ -32,6 +33,8 @@ type Forge = (typeof FORGES)[number];
 const ROLE = "arn:aws:iam::111111111111:role";
 const YML = `stacks: { shop/dev: {}, shop/prod: {} }\nidentity:\n  preview: { aws: "${ROLE}/preview" }\n  up: { aws: "${ROLE}/up" }\n`;
 const FLY = "apply: { runtime: { on: fly, profile: prod } }\n";
+/** A merge updates dev on the runtime and cuts the release a promote carries into prod. */
+const PROMOTED = `${YML}promotion: [dev, prod]\napply: { when: merge, runtime: { on: fly, profile: prod } }\n`;
 const problems = (yml: string, severity = "error") => checkConfig(parseConfig(yml)).filter((p) => p.severity === severity && p.key.startsWith("apply.runtime"));
 
 /** The key as chant.config.ts holds a runtime's profile. */
@@ -75,13 +78,15 @@ describe("the key", () => {
     expect(applyRuntimeOf(parseConfig(`${YML}apply: { runtime: { on: k8s } }\n`).doc)).toEqual({ on: "k8s" });
   });
 
-  it("refuses an update before the merge, a promotion in either mode, and a runtime or profile chant cannot take", () => {
+  it("refuses an update before the merge, delivery by release, and a runtime or profile chant cannot take", () => {
     expect(problems(`${YML}apply: { when: pull-request, runtime: { on: fly } }\n`)[0]!.message).toContain("set apply.when: merge");
-    for (const when of ["", "when: merge, ", "when: release, "]) {
+    for (const when of ["", "when: release, "]) {
       const yml = `${YML}promotion: [dev, prod]\napply: { ${when}runtime: { on: fly } }\n`;
-      expect(problems(yml)[0]!.message, when).toContain("without promotion");
+      expect(problems(yml)[0]!.message, when).toContain("plywood promote updates every environment");
       expect(applyRuntimeOf(parseConfig(yml).doc), when).toBeUndefined();
     }
+    expect(problems(PROMOTED)).toEqual([]);
+    expect(applyRuntimeOf(parseConfig(PROMOTED).doc)).toEqual({ on: "fly", profile: "prod" });
     expect(problems(`${YML}apply: { runtime: { on: local } }\n`)[0]!.message).toContain("fly, k8s, aws");
     expect(problems(`${YML}apply: { runtime: { profile: prod } }\n`).map((p) => p.key)).toContain("apply.runtime.on");
     expect(problems(`${YML}apply: { runtime: { on: fly, profile: "a b" } }\n`)[0]!.key).toBe("apply.runtime.profile");
@@ -113,6 +118,35 @@ describe("the merge's jobs", () => {
     }
     expect([...jobs.values()].join("\n")).not.toContain(`${ROLE}/up`);
     expect(notes.join("\n")).toContain('install @intentius/chant-lexicon-fly in the project, and in chant.config.ts add "fly" to lexicons');
+  }, 60_000);
+
+  it.each(FORGES)("on %s under promotion, start the machine for the first environment alone and cut the release on the forge's job", async (forge) => {
+    const { dir } = await repo(forge, PROMOTED, FLY_CONFIG);
+    const file = (name: string) => readFileSync(join(dir, WORKFLOW[forge].replace("pulumi-up", name)), "utf8");
+    const jobs = new Map(jobBlocks(file("plywood-dev"), forge));
+    expect(jobs.get("wave-1-dev-share-1")).toContain("--on fly --profile prod --share 1");
+    expect([...jobs.values()].join("\n")).not.toContain(`${ROLE}/up`);
+    const spec = JSON.parse(readFileSync(join(dir, ".chant/op-waves/plywood-dev.spec.json"), "utf8")) as OpWavesSpec;
+    expect(spec.waves.at(-1)!.hooks!.after!.apply!.find((h) => h.name === "release-cut")).toMatchObject({ runsOn: "forge" });
+    // prod's update runs in its promote job, on the forge's runner, with the up identity.
+    const promote = file("plywood-promote");
+    expect(promote).toContain(`${ROLE}/up`);
+    expect(promote).not.toContain("--on fly");
+    expect(readFileSync(join(dir, ".chant/pipeline.ts"), "utf8").match(/"?runtime"?:/g)).toHaveLength(1);
+
+    const t = io(dir, { FLY_ORG: "acme" });
+    const identities = async (env: string) => {
+      t.out.length = 0;
+      expect(await configIdentities(["--forge", forge, "--repo", "acme/infra", "--env", env], true, EXIT, t.stageIo), t.err.join("\n")).toBe(0);
+      return JSON.parse(t.out[0]!) as { runtime?: { updates: Array<{ job: string; machine: string }> }; trust: { aws: Array<{ role: string }> } };
+    };
+    const dev = await identities("dev");
+    expect(dev.runtime!.updates.map((u) => u.job)).toEqual(["wave-1-dev-share-1"]);
+    expect(dev.runtime!.updates[0]!.machine).toContain("plywood-dev");
+    expect(dev.trust.aws.map((a) => a.role)).toEqual([`${ROLE}/preview`, `${ROLE}/machine`]);
+    const prod = await identities("prod");
+    expect(prod.runtime).toBeUndefined();
+    expect(prod.trust.aws.map((a) => a.role)).toContain(`${ROLE}/up`);
   }, 60_000);
 
   it("keep each stack's forge environment, a job group each, and no group holds an identity", async () => {

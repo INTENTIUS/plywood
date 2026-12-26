@@ -136,6 +136,7 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
  * machine, unless a drift job updates with the branch's token.
  */
 export function withStackJobs(contract: ForgeCheckContract, i: IdentityJobsInput, own: readonly ForgeCheckJob[]): ForgeCheckContract {
-  if (!i.cloud || !wavesAlone(i.doc) || (i.runtime ? driftUpOnBranch(i) : !stacksInEnvironments(i))) return contract;
+  // Under promotion a runtime is the first stage's, which no promote updates, so there too the machines are every update.
+  if (!i.cloud || (i.runtime ? hasActions(i.doc) || driftUpOnBranch(i) : !wavesAlone(i.doc) || !stacksInEnvironments(i))) return contract;
   return { ...contract, jobs: contract.jobs.filter((j) => j.identity === "plan" || own.includes(j)) };
 }

@@ -30,11 +30,13 @@
  * and `profile` its profile in chant.config.ts. The job on the forge starts
  * the machine and holds no up identity (src/jobs.ts `withJobSettings`). Off
  * when absent. chant takes a runtime on the waves of a merge alone, so an
- * update before the merge refuses the key here, and so does `promotion`: a
- * promote updates in its own job, and the release a merge cuts is a hook of
- * the update, which on a machine has no forge token to read the checks with.
+ * update before the merge refuses the key here, and so does delivery by
+ * release, where `plywood promote` updates every environment. Under
+ * `promotion` with `when: merge` the first environment's waves run on it,
+ * and the job on the forge cuts the release once the machine updated.
  */
 import { IDENTITY_CLOUDS, identityRules } from "./identity";
+import { globMatches } from "./images";
 import { error, isObject, oneOf, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantCiWorkflow } from "../chant-config";
 
@@ -70,7 +72,7 @@ export interface ApplyRuntime {
 export function applyRuntimeOf(doc: RawConfig): ApplyRuntime | undefined {
   const r = isObject(doc.apply) && isObject(doc.apply.runtime) ? doc.apply.runtime : undefined;
   const on = APPLY_RUNTIMES.find((name) => name === r?.on);
-  return on && applyWhenOf(doc) === "merge" && doc.promotion === undefined ? { on, ...(typeof r!.profile === "string" ? { profile: r!.profile } : {}) } : undefined;
+  return on && applyWhenOf(doc) === "merge" ? { on, ...(typeof r!.profile === "string" ? { profile: r!.profile } : {}) } : undefined;
 }
 
 function runtimeProblems(doc: RawConfig, runtime: unknown): ConfigProblem[] {
@@ -81,9 +83,11 @@ function runtimeProblems(doc: RawConfig, runtime: unknown): ConfigProblem[] {
   else out.push(...oneOf(runtime.on, APPLY_RUNTIMES, "apply.runtime.on"));
   if (runtime.profile !== undefined && !(typeof runtime.profile === "string" && PROFILE_NAME.test(runtime.profile))) out.push(error("apply.runtime.profile", 'is the name of a profile in chant.config.ts: letters, digits, ".", "-" and "_"'));
   if (applyWhenOf(doc) === "pull-request") out.push(error("apply.runtime", "is for the updates a merge runs, and an update before merge runs in the pull request's own job, on the forge's runner; set apply.when: merge, or drop it"));
-  else if (doc.promotion !== undefined) out.push(error("apply.runtime", "is for the updates a merge runs without promotion: plywood promote updates an environment, and a merge cuts its release, on the forge's runner; drop apply.runtime, or drop promotion"));
-  // The machine takes one identity, its profile's. A rule for review stacks alone (`pr-*`) is no merge's.
-  const several = IDENTITY_CLOUDS.filter((c) => new Set(identityRules(doc, c).filter((r) => !r.environments?.length || r.environments.some((e) => !e.startsWith("pr-"))).map((r) => r.up)).size > 1);
+  else if (applyWhenOf(doc) === "release") out.push(error("apply.runtime", "is for the updates a merge runs, and plywood promote updates every environment of promotion on the forge's runner; set apply.when: merge to run the first environment's updates on it, or drop it"));
+  // The machine takes one identity, its profile's. A rule for review stacks alone (`pr-*`) is no merge's, and neither is one for another stage of promotion.
+  const first = Array.isArray(doc.promotion) ? String(doc.promotion[0]) : undefined;
+  const merges = (glob: string): boolean => (first === undefined ? !glob.startsWith("pr-") : globMatches(glob, first));
+  const several = IDENTITY_CLOUDS.filter((c) => new Set(identityRules(doc, c).filter((r) => !r.environments?.length || r.environments.some(merges)).map((r) => r.up)).size > 1);
   if (several.length) out.push(warning("apply.runtime", `updates every stack with the identity of one profile, and identity gives the stacks several up identities (${several.join(", ")}); each of them stays on the other jobs that update`));
   return out;
 }
@@ -147,7 +151,7 @@ export const apply: ConfigGroup = {
           type: "object",
           additionalProperties: false,
           required: ["on"],
-          description: "Runs the updates of a merge on a machine started for each one, with the machine's own identity. The forge's runner when absent. Only with when: merge and no promotion.",
+          description: "Runs the updates of a merge on a machine started for each one, with the machine's own identity. The forge's runner when absent. Only with when: merge; under promotion that is the first environment.",
           properties: {
             on: { type: "string", enum: [...APPLY_RUNTIMES], description: "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons." },
             profile: { type: "string", pattern: PROFILE_NAME.source, description: "The runtime's profile in chant.config.ts: the machine's identity, image and region. The lexicon's default profile when absent." },

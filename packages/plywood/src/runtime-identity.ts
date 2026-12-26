@@ -17,7 +17,8 @@
 import type { ForgeCheckJob, ForgeCheckRepository } from "@intentius/chant/forge-check";
 import { applyRuntimeOf, type ApplyRuntime } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
-import type { ForgeKind } from "./chant-product";
+import { promotionOf } from "./config/promotion";
+import { PIPELINE_NAME } from "./pipeline";
 import { readWavesSpec } from "./stages";
 
 /** One job that starts a machine, and the identity that machine holds. */
@@ -75,20 +76,26 @@ function flyClouds(profile: Record<string, unknown>): RuntimeIdentity["clouds"] 
   };
 }
 
-/** The repository's URL as a job's checkout names it, which chant makes the machine's name from: GitLab's ends in `.git`. */
-const cloneUrl = (forge: ForgeKind, r: Pick<ForgeCheckRepository, "host" | "path">): string => `https://${r.host}/${r.path}${forge === "gitlab" ? ".git" : ""}`;
+/** The repository's URL, which chant makes the machine's name from. A clone URL's trailing `.git` changes no name. */
+const repositoryUrl = (r: Pick<ForgeCheckRepository, "host" | "path">): string => `https://${r.host}/${r.path}`;
 
 /** Who updates in `repository` under plywood.yml's `apply.runtime`. */
-export type RuntimeIdentityOf = (forge: ForgeKind, repository: Pick<ForgeCheckRepository, "host" | "path">) => RuntimeIdentity;
+export type RuntimeIdentityOf = (repository: Pick<ForgeCheckRepository, "host" | "path">) => RuntimeIdentity;
 
-/** Reads the runtime's profile and the waves spec beside plywood.yml, in `root`. Undefined without `apply.runtime`. */
-export async function loadRuntimeIdentity(doc: RawConfig, root: string, env: NodeJS.ProcessEnv): Promise<RuntimeIdentityOf | undefined> {
+/**
+ * Reads the runtime's profile and the waves spec beside plywood.yml, in
+ * `root`. Undefined without `apply.runtime`, and for an `environment` of
+ * `promotion` after the first, which a promote updates on the forge's
+ * runner. Under promotion the machines are named for the first stage's spec.
+ */
+export async function loadRuntimeIdentity(doc: RawConfig, root: string, env: NodeJS.ProcessEnv, environment: string): Promise<RuntimeIdentityOf | undefined> {
   const r = applyRuntimeOf(doc);
-  if (!r) return undefined;
+  const first = promotionOf(doc)?.[0];
+  if (!r || (first !== undefined && first !== environment)) return undefined;
   const { profile, problem } = await profileOf(root, r);
   const { opWaveMachines } = await import("@intentius/chant/cli/handlers/wave-host");
-  const spec = readWavesSpec(root);
-  return (forge, repository) => runtimeIdentity({ r, profile, problem, spec, opWaveMachines, env }, forge, repository);
+  const spec = readWavesSpec(root, first !== undefined ? `${PIPELINE_NAME}-${first}` : undefined);
+  return (repository) => runtimeIdentity({ r, profile, problem, spec, opWaveMachines, env }, repository);
 }
 
 interface RuntimeSources {
@@ -100,8 +107,8 @@ interface RuntimeSources {
   env: NodeJS.ProcessEnv;
 }
 
-function runtimeIdentity({ r, profile, problem, spec, opWaveMachines, env }: RuntimeSources, forge: ForgeKind, repository: Pick<ForgeCheckRepository, "host" | "path">): RuntimeIdentity {
-  const machines = spec ? opWaveMachines(spec, text(profile.repo) ?? cloneUrl(forge, repository)) : [];
+function runtimeIdentity({ r, profile, problem, spec, opWaveMachines, env }: RuntimeSources, repository: Pick<ForgeCheckRepository, "host" | "path">): RuntimeIdentity {
+  const machines = spec ? opWaveMachines(spec, text(profile.repo) ?? repositoryUrl(repository)) : [];
   const started = machines.map((m) => {
     const wave = spec!.waves[m.wave - 1];
     const runs = m.group !== undefined ? wave?.jobs?.find((g) => g.name === m.group)?.runs : wave?.runs?.map((x) => x.target);

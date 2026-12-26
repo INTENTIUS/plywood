@@ -28,7 +28,7 @@ import type { PipelineGenerateOptions } from "@intentius/chant/pipeline/generate
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
 import { agentOf } from "./config/agents";
-import { applyWhenOf } from "./config/apply";
+import { applyRuntimeOf, applyWhenOf } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
@@ -74,11 +74,13 @@ export async function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings
   const { waves, problems } = await stageWaves(first, [...staged.byEnv.keys()], staged);
   const jobs = i.settings.pipeline.jobs;
   const cloud = i.settings.ci.identity?.cloud;
-  const merged = cloud && applyWhenOf(i.doc) === "merge" ? staged.byEnv.keys().next().value : undefined;
+  const merges = applyWhenOf(i.doc) === "merge" ? staged.byEnv.keys().next().value : undefined;
+  const runtime = applyRuntimeOf(i.doc);
   for (const [env, w] of Object.entries(waves)) {
     // plywood#14: the merge's waves log in one identity to a job, so where the stage's stacks take several, each wave names its own.
-    const identity = cloud && env === merged && !oneIdentity(cloud, env, targetsOf(w)) ? { cloud, env } : undefined;
-    if (jobs || identity) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge, identity).waves;
+    const identity = cloud && env === merges && !oneIdentity(cloud, env, targetsOf(w)) ? { cloud, env } : undefined;
+    // apply.runtime is the merge's alone: chant refuses a runtime on a wave a promote runs.
+    if (jobs || identity || runtime) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge, identity, env === merges ? runtime : undefined).waves;
   }
   return { waves, problems };
 }

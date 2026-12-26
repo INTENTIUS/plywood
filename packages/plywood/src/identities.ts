@@ -172,8 +172,8 @@ export async function configIdentities(args: string[], json: boolean, table: Exi
     ...(flags["--repo"] ? { repo: flags["--repo"] } : {}),
     ...(flags["--default-branch"] ? { branch: flags["--default-branch"] } : {}),
   });
-  const runtimeOf = await loadRuntimeIdentity(config.doc, dirname(path), io.env);
-  const runtime = target ? runtimeOf?.(target.forge, target.repository) : undefined;
+  const runtimeOf = await loadRuntimeIdentity(config.doc, dirname(path), io.env, environment);
+  const runtime = target ? runtimeOf?.(target.repository) : undefined;
   const trust = await identityTrust(config, dirname(path), environment, target, runtime);
   if (json) io.out(jsonLine("config identities", table.done, { file: path, env: environment, identity, stacks: rows, trust: trust ?? null, ...(runtime ? { runtime } : {}) }));
   else for (const line of [...identityLines(config, environment, rows), ...(runtime ? runtimeLines(runtime) : []), ...(trust ? trustLines(trust) : [])]) io.out(line);
@@ -353,7 +353,7 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   const tokens = await import("@intentius/chant/forge-check");
   // chant#4913, #4964: with evidence the pull request workflow renders the ref gate job, so the default branch requires its status.
   const refGate = settings.pipeline.evidence ? await import("@intentius/chant/ref-gate-rules") : undefined;
-  const runtimeOf = await loadRuntimeIdentity(config.doc, dirname(path), io.env);
+  const runtimeOf = await loadRuntimeIdentity(config.doc, dirname(path), io.env, env);
   let uncompared: ForgeCheckResult["rows"] = [];
   const read = await fc.forgeCheck(
     {
@@ -372,7 +372,7 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
           ...(live.ownerId ? { ownerId: live.ownerId } : {}),
           ...(live.repoId ? { repoId: live.repoId } : {}),
         };
-        const runtime = runtimeOf?.(target.kind as ForgeKind, repository);
+        const runtime = runtimeOf?.(repository);
         const contract = identityContract(fc, tokens, {
           config,
           root: dirname(path),

@@ -22,16 +22,18 @@ apply:
 
 ## Delivery modes
 
-A runtime works with `apply.when: merge` in a repository without `promotion`. That is the default delivery when `plywood.yml` has no `promotion`.
+A runtime works with `apply.when: merge`. That is the default delivery when `plywood.yml` has no `promotion`.
 
 | Delivery | Updates run on |
 |---|---|
 | `merge`, no `promotion` | the forge's runner, or a runtime |
+| `merge` with `promotion` | the first environment on the forge's runner or a runtime, the later ones on the forge's runner |
 | `release`, the default with `promotion` | the forge's runner, in the `plywood promote` job |
-| `merge` with `promotion` | the forge's runner |
 | `pull-request` | the forge's runner, in the pull request's job |
 
-`plywood config check` refuses `apply.runtime` in the last three.
+`plywood config check` refuses `apply.runtime` in the last two.
+
+With `promotion`, a merge updates the first environment on the machine. The forge's job then cuts the release, once the machine reports the update done. `plywood config identities --env dev` prints the machines of an environment named `dev`.
 
 ## Set it up
 
@@ -110,7 +112,7 @@ The git token clones the repository and pushes the ledger branch, `chant/lifecyc
       trust  issuer https://oidc.fly.io/acme, subject acme:acme-updates:chant-pulumi-up-wave-1-share-1-5c1e0f7a
 ```
 
-A machine's name stays the same for every run of its job, so the trust can name it exactly. The name follows from the wave's number and its job group. Print the identities again after you change `waves`.
+A machine's name stays the same for every run of its job, so the trust can name it exactly. The name follows from the repository's address, the wave's number and its job group. Copy the subject from `plywood config identities`, and print the identities again after you change `waves`, move the repository or upgrade plywood.
 
 Set `FLY_ORG` to the organization's slug, and plywood fills in `<org>`. `plywood forge check` then compares each cloud's trust with the machines. A subject with a placeholder left in it shows as not checked, and `--require-clouds` fails on it.
 

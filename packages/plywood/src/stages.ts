@@ -47,11 +47,12 @@ import { unwrapWavesSpec, wavesEngine, writeWaveJobs } from "./waves-workflow";
 import { writeDriftJobs } from "./drift";
 import { waveMovedLine } from "./refusals";
 import { writeReviewJobs } from "./agents";
-import { writeAgentJobs } from "./agent-jobs";
+import { AGENT_OP, chantAgentOptions, writeAgentJobs } from "./agent-jobs";
+import { agentOf } from "./config/agents";
 import { commentAllowFor } from "./config/comment-allow";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
 import { prLoopJobOptions, recordPlansLogin, withJobSettings, type PrLoopJobOptions } from "./jobs";
-import { AGENT_WORDS, BIN, COMMENT_WORDS, NOTE_SCHEDULE, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
+import { AGENT_WORDS, BIN, COMMENT_WORDS, NOTE_SCHEDULE, NOTE_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
 export interface StageIo {
@@ -110,7 +111,8 @@ export async function withChant(_what: string, _table: ExitTable, _io: StageIo, 
 export function passthrough(argv: string[], table: ExitTable, io: StageIo): Promise<number> {
   if (argv[0] === "run" && argv[1] === "wave") return runWave(argv, table, io);
   // chant#5354: the comment jobs record `/plywood reject` under words that map it, and the agent's jobs read `/plywood agent` again.
-  const words = argv[0] === "agent" ? AGENT_WORDS : argv[0] === "components" && (argv[1] === "pr-comment" || argv[1] === "pr-notes") ? COMMENT_WORDS : PRODUCT_WORDS;
+  const forComments = argv[0] !== "components" ? undefined : argv[1] === "pr-comment" ? COMMENT_WORDS : argv[1] === "pr-notes" ? NOTE_WORDS : undefined;
+  const words = argv[0] === "agent" ? AGENT_WORDS : (forComments ?? PRODUCT_WORDS);
   return withChant(`${PRODUCT} ${argv[0]}`, table, io, (chant) => chant.runChantInProcess(argv, argv[0] === "components" ? deliveryWords(io.cwd, words) : words));
 }
 
@@ -528,11 +530,15 @@ export function workflowPlan(
   const { member, reportUrl, options: repository } = opts.repository ?? { options: {} };
   // plywood#39: with actions declared, chant's action job answers /plywood action, and a dispatch or a GitLab pipeline with the stack and the action.
   const actionJob = hasActions(doc);
-  const jobsWanted: ChantCommand[] = actionJob ? [...shape.jobs, "action"] : shape.jobs;
+  // On GitLab the note poll starts the agent's jobs too, which src/agent-jobs.ts writes to a file of their own.
+  const polled = forge === "gitlab" ? agentOf(doc) : undefined;
+  const pollsAgent = polled?.comment === true;
+  const jobsWanted: ChantCommand[] = [...shape.jobs, ...(actionJob ? ["action" as const] : []), ...(pollsAgent ? ["agent" as const] : [])];
   const words = wordsForJobs(jobsWanted);
   const requires = shape.applyBeforeMerge ? requiredChecks(chant, doc) : undefined;
   const facts = shape.applyBeforeMerge ? applyFailedFacts(pipeline.agent) : undefined;
   const reviewStacks = doc.review_stacks !== undefined;
+  const allow = commentAllowFor(doc, "preview", ...(pollsAgent ? ["agent" as const] : []));
   const options: WorkflowOptions = {
     words,
     ...repository,
@@ -575,8 +581,10 @@ export function workflowPlan(
     // chant#4629: the responses to a refused wave, a failed update and the description.
     ...respondOptions(pipeline, notes),
     ...(actionJob ? { actionJob: true } : {}),
-    // comment_allow.preview: who may preview again from a comment, checked before the job checks anything out.
-    ...(commentAllowFor(doc, "preview") ? { commentAllow: commentAllowFor(doc, "preview")! } : {}),
+    // comment_allow: who may preview again from a comment, checked before the job checks anything out. The note poll
+    // answers /plywood agent as well, so it takes that list beside this one.
+    ...(allow ? { commentAllow: allow } : {}),
+    ...(pollsAgent ? { agent: { name: AGENT_OP, ...chantAgentOptions(polled, doc) } } : {}),
     // chant#4785: GitLab starts no pipeline on a note, so a scheduled note-commands job answers the comments.
     ...(forge === "gitlab" ? { noteCommands: true, noteCommandsJob: { schedule: { ...NOTE_SCHEDULE } } } : {}),
     // chant#4870, #4869: plywood.yml evidence, the runner identity the plan and policy checks are signed with.

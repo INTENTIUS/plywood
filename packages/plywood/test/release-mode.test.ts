@@ -351,7 +351,7 @@ it.each([["release", RELEASE], ["merge", MERGE]])("runs the note poll and no oth
 
 it("refuses a comment_allow list no job reads", () => {
   expect(errors("forge: gitlab\ncomment_allow: { preview: [alice] }\n")).toEqual([]);
-  expect(errors("forge: gitlab\nagent: { comment: true }\ncomment_allow: { agent: [alice] }\n").join("\n")).toContain("on GitLab a person starts it from a pipeline");
+  expect(errors("forge: gitlab\nagent: { comment: true }\ncomment_allow: { agent: [alice] }\n")).toEqual([]);
   expect(errors("comment_allow: { up: [alice], default: [alice] }\n")).toHaveLength(2);
   expect(errors("comment_allow: { agent: [alice] }\n").join("\n")).toContain("agent.comment: true");
   expect(errors("comment_allow: { preview: ['team:acme'] }\n").join("\n")).toMatch(/comment_allow\.preview \[0\] .*not a team/);

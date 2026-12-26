@@ -97,7 +97,7 @@ The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood 
 |---|---|
 | `/plywood up [wave]` | updates from the pull request, with `apply.when: pull-request` |
 | `/plywood lock`, `/plywood unlock` | takes or frees the pull request's locks |
-| `/plywood agent <ask>` | hands the ask to the agent, with `agent.comment: true` on GitHub and Forgejo; on GitLab a person [starts the agent from a pipeline](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) |
+| `/plywood agent <ask>` | hands the ask to the agent, with `agent.comment: true`; on GitLab the [note-commands job](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) reads the note and starts it |
 
 ## JSON output
 

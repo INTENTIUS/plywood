@@ -1259,7 +1259,7 @@
     "comment_allow": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Who may run a comment command beyond write access. On GitLab only preview takes a list. Read from the workflow on the default branch.",
+      "description": "Who may run a comment command beyond write access. Read from the workflow on the default branch.",
       "properties": {
         "preview": {
           "type": "array",

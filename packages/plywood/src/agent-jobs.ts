@@ -26,7 +26,7 @@ import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import { agentOf, type AgentCaps, type AgentSettings } from "./config/agents";
-import { commentAllowFor, GITLAB_AGENT_LIST } from "./config/comment-allow";
+import { commentAllowFor } from "./config/comment-allow";
 import { CONFIG_NAMES, type RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
@@ -150,12 +150,8 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   const a = agentOf(doc);
   if (!a?.comment) return table.done;
   const forAgent = agentWords(words);
-  const allow = commentAllowFor(doc, "agent");
-  // The config check knows the forge only when plywood.yml names it.
-  if (allow && forge === "gitlab") {
-    io.err(`${PRODUCT} ci: comment_allow.agent ${GITLAB_AGENT_LIST}`);
-    return table.failed;
-  }
+  // On GitLab the note poll starts these jobs and holds the list (src/stages.ts workflowPlan).
+  const allow = forge === "gitlab" ? undefined : commentAllowFor(doc, "agent");
   let spec: ScheduledOpSpec | undefined;
   try {
     spec = chant.productPipelineJobs(forge, env, { words: forAgent, agent: { name: AGENT_OP, ...chantAgentOptions(a, doc) }, ...(allow ? { commentAllow: allow } : {}) }).agent?.spec;
@@ -181,9 +177,9 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   if (forge === "github" && a.tokenEnv === undefined) io.err(`${PRODUCT} ci: the push job pushes with the job token, which starts no workflow on GitHub, so the agent's commit gets no preview; set agent.token_env to a secret holding a user's or app's token`);
   else if (a.tokenEnv !== undefined) io.err(`${PRODUCT} ci: the push job pushes with ${a.tokenEnv}; set it from a secret`);
   if (forge === "gitlab") {
-    io.err(`${PRODUCT} ci: on GitLab a pipeline of the default branch that a person starts from the web form with CHANT_AGENT_PR and CHANT_AGENT_ASK runs the agent, and that person is the requester`);
+    io.err(`${PRODUCT} ci: on GitLab the note-commands job reads /${PRODUCT} agent <ask> on a merge request and starts the agent, with the note's author as the requester`);
     // chant's agent jobs read who asked from GitLab: the first with a read token, the push job with the push token.
-    io.err(`${PRODUCT} ci: a pipeline that names a note in CHANT_AGENT_NOTE takes the requester from it: the agent job reads the note with CHANT_GITLAB_TOKEN (read_api), and the push job with ${a.tokenEnv ?? "CHANT_FORGE_TOKEN"}, which needs the api scope; limit that one to the push job's environment, *-${AGENT_OP}-push`);
+    io.err(`${PRODUCT} ci: the agent job reads that note with CHANT_GITLAB_TOKEN (read_api), and the push job with ${a.tokenEnv ?? "CHANT_FORGE_TOKEN"}, which needs the api scope; limit that one to the push job's environment, *-${AGENT_OP}-push`);
   }
   return table.done;
 }

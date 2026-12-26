@@ -104,10 +104,16 @@ export const COMMENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PR
 /**
  * plywood's words with the agent command, for `plywood agent prepare` and
  * `plywood agent land`: both read the comment again under the words they run
- * with, and refuse one that maps no command onto `agent`. GitLab's note poll
- * keeps {@link COMMENT_WORDS}, since chant's `pr-notes` starts no agent job.
+ * with, and refuse one that maps no command onto `agent`.
  */
 export const AGENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, agent: "agent" } } satisfies ProductWordsInput);
+
+/**
+ * {@link COMMENT_WORDS} with the agent command, for `plywood components
+ * pr-notes`: GitLab's one note poll answers every command, and starts the
+ * agent's jobs where its line says the pipeline has them (`--agent-job`).
+ */
+export const NOTE_WORDS = Object.freeze({ ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: "agent" } } satisfies ProductWordsInput);
 
 /**
  * The words for a pipeline that has jobs for `jobs` only. chant refuses a
@@ -115,7 +121,7 @@ export const AGENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PROD
  * until a pipeline applies, and `/plywood lock` until it locks at preview.
  */
 export function wordsForJobs(jobs: readonly ChantCommand[]): ProductWordsInput {
-  const commands = Object.fromEntries(Object.entries({ ...PRODUCT_WORDS.commands, ...ACTION_COMMAND }).filter(([, c]) => jobs.includes(c)));
+  const commands = Object.fromEntries(Object.entries({ ...AGENT_WORDS.commands, ...ACTION_COMMAND }).filter(([, c]) => jobs.includes(c)));
   return { ...PRODUCT_WORDS, commands };
 }
 

@@ -11,8 +11,10 @@ import type { ChantProduct, ProductPipelineOptions } from "../src/chant-product"
 import { checkConfig, parseConfig } from "../src/config/index";
 import { driftOpSpec } from "../src/drift";
 import { EXIT } from "../src/exit-codes";
-import { passthrough, type StageIo } from "../src/stages";
-import { PRODUCT_WORDS } from "../src/words";
+import { parseYAML } from "@intentius/chant/yaml";
+import { renderWorkflow } from "../src/init/workflow";
+import { passthrough, workflowPlan, type StageIo } from "../src/stages";
+import { AGENT_WORDS, NOTE_WORDS, PRODUCT_WORDS } from "../src/words";
 import { fakeOf } from "./fake-of";
 
 /** A fake chant with the agent job (chant#4616). */
@@ -123,22 +125,121 @@ describe("the words `plywood agent` runs under", () => {
     expect(parseProductComment(resolveProductWords(words as never), "/plywood agent rename the queue")).toEqual({ kind: "agent", ask: "rename the queue" });
   });
 
-  it("write no agent jobs on GitLab under a comment_allow.agent list, which no comment there reads", async () => {
+  it("write the agent's jobs on GitLab with no comment_allow list, which the note poll holds", async () => {
     const chant = fakeChant();
-    const err = io(repo());
     const doc = parseConfig(`${YML}comment_allow: { agent: [alice] }\n`).doc;
-    expect(await writeAgentJobs(chant.api, "gitlab", "production", doc, PRODUCT_WORDS, EXIT, err)).toBe(EXIT.failed);
-    expect(err.stderr.join("\n")).toContain("comment_allow.agent limits the comments");
-    expect(chant.calls).toEqual([]);
+    expect(await writeAgentJobs(chant.api, "gitlab", "production", doc, PRODUCT_WORDS, EXIT, io(repo()))).toBe(EXIT.done);
+    expect(chant.options[0]).not.toHaveProperty("commentAllow");
   });
 
-  it("name GitLab's two ways to say who asked, and the token that reads a note", async () => {
+  it("say that the note poll starts the agent on GitLab, for the note's author, and which token reads the note", async () => {
     const chant = fakeChant();
     const err = io(repo());
     await writeAgentJobs(chant.api, "gitlab", "production", parseConfig(YML).doc, PRODUCT_WORDS, EXIT, err);
     const said = err.stderr.join("\n");
-    expect(said).toContain("starts from the web form with CHANT_AGENT_PR and CHANT_AGENT_ASK");
+    expect(said).toContain("the note-commands job reads /plywood agent <ask> on a merge request and starts the agent, with the note's author as the requester");
     expect(said).toContain("CHANT_FORGE_TOKEN, which needs the api scope");
+  });
+});
+
+describe("/plywood agent in a GitLab note, from plywood's rendered poll", () => {
+  const NOW = new Date("2026-12-01T12:00:00Z");
+  const HEAD = "c".repeat(40);
+  const at = "2026-12-01T11:55:00Z";
+  const written = (by: string, over: object = {}) => ({ id: 44, body: "/plywood agent rename the queue", author: by, created: at, updated: at, ...over });
+  const edited = { updated: "2026-12-01T11:58:00Z" };
+
+  /** The poll job's line, as plywood renders it for `more`. */
+  async function pollLine(more = ""): Promise<string> {
+    setChantProductForTests("reset");
+    const doc = parseConfig(`stacks: { shop/dev: { dir: infra } }\nagent: { comment: true, max_runs: 3 }\n${more}`).doc;
+    const plan = workflowPlan((await chantProduct())!, doc, "gitlab", "production", undefined);
+    const jobs = parseYAML(await renderWorkflow("gitlab", "production", plan.options)) as Record<string, { script?: string[] }>;
+    return jobs["note-commands"]!.script!.find((l) => l.includes("pr-notes"))!;
+  }
+
+  /** Runs chant's poll over one note, with the jobs and the list the line gives it. */
+  async function poll(line: string, note: ReturnType<typeof written>) {
+    const { chantNoteRuns, memoryNoteLog, pollNoteCommands } = await import("@intentius/chant/ci-note-commands");
+    const { resolveProductWords } = await import("@intentius/chant/ci-product-words");
+    const allow = /CHANT_COMMENT_ALLOW='([^']*)'/.exec(line)?.[1];
+    const started: Array<Record<string, string>> = [];
+    const replies: string[] = [];
+    const got = await pollNoteCommands({
+      reads: {
+        kind: "gitlab",
+        tokenUser: async () => ({ login: "poll-bot", id: 900 }),
+        pullRequestsUpdated: async () => [{ number: 3, title: "", body: "", state: "open", head: "feat", headSha: HEAD, base: "main", sameRepo: true }],
+        pullRequestNotes: async () => [note],
+        permission: async () => "developer",
+      } as never,
+      forge: { upsertComment: async (_pr: number, _marker: string, text: string) => void replies.push(text) } as never,
+      pipelines: { start: async (_ref: string, variables: Record<string, string>) => (started.push(variables), {}), startPipeline: async (_ref: string, variables: Record<string, string>) => (started.push(variables), {}) } as never,
+      words: resolveProductWords(NOTE_WORDS),
+      base: "main",
+      runs: chantNoteRuns(line.includes(" --agent-job") ? { agent: true } : {}),
+      log: memoryNoteLog(),
+      now: NOW,
+      ...(allow ? { allow: JSON.parse(allow) } : {}),
+    });
+    return { outcome: got.outcomes[0]!, started, replies: replies.join("\n") };
+  }
+
+  /** The agent job's decision in the pipeline the poll started, whose token is the poll's. */
+  async function prepared(sent: Record<string, string>, note: ReturnType<typeof written>) {
+    const { prepareAgentRun, resolveAgentSpec } = await import("@intentius/chant/ci-agent");
+    const { resolveProductWords } = await import("@intentius/chant/ci-product-words");
+    return prepareAgentRun({
+      settings: resolveAgentSpec(AGENT_OP, { on: "comment", comment: "/plywood agent", maxRuns: 3 } as never, "plywood"),
+      words: resolveProductWords(AGENT_WORDS),
+      dir: mkdtempSync(join(tmpdir(), "plywood-agent-prepare-")),
+      env: { GITLAB_CI: "true", CI_PIPELINE_SOURCE: "api", GITLAB_USER_LOGIN: "poll-bot", ...sent },
+      notes: () => ({ pullRequestNotes: async () => [note] }) as never,
+      // The run stops here, after it settled who asked.
+      readRuns: async () => {
+        throw new Error("no ledger in this test");
+      },
+      git: {} as never,
+      now: NOW,
+    });
+  }
+
+  it("starts the agent, whose requester is the note's author and never the poll token's owner", async () => {
+    const got = await poll(await pollLine(), written("alice"));
+    expect(got.outcome).toMatchObject({ ran: true, author: "alice" });
+    expect(got.started).toEqual([{ CHANT_AGENT_PR: "3", CHANT_AGENT_NOTE: "44", CHANT_AGENT_ASK: "rename the queue" }]);
+    expect(await prepared(got.started[0]!, written("alice"))).toMatchObject({ pr: 3, user: "alice" });
+  });
+
+  it("holds comment_allow.agent against the note's author", async () => {
+    const line = await pollLine("comment_allow: { preview: [bo], agent: [alice, poll-bot] }\n");
+    expect(line).toContain(`CHANT_COMMENT_ALLOW='{"plan":["bo"],"agent":["alice","poll-bot"]}'`);
+    expect(line).not.toContain("PLYWOOD_TEAM_TOKEN");
+    const refused = await poll(line, written("bo"));
+    expect(refused.outcome).toMatchObject({ ran: false, replied: true, author: "bo" });
+    expect(refused.replies).toContain("bo may not run `agent` here");
+    expect(refused.started).toEqual([]);
+    expect((await poll(line, written("alice"))).outcome).toMatchObject({ ran: true });
+    expect(await pollLine('comment_allow: { agent: ["team:acme/platform"] }\n')).toContain('CHANT_COMMENT_ALLOW_TOKEN="$PLYWOOD_TEAM_TOKEN"');
+  });
+
+  it("refuses an edited note, in the poll and again in the agent's job", async () => {
+    for (const more of ["", "comment_allow: { agent: [alice] }\n"]) {
+      const got = await poll(await pollLine(more), written("alice", edited));
+      expect(got.outcome).toMatchObject({ ran: false, replied: true });
+      expect(got.replies).toContain("was edited after it was written");
+      expect(got.started).toEqual([]);
+    }
+    expect(await prepared({ CHANT_AGENT_PR: "3", CHANT_AGENT_NOTE: "44" }, written("alice", edited))).toMatchObject({ go: false, reason: expect.stringContaining("was edited") });
+  });
+
+  it("starts none without agent.comment, and says the command is off", async () => {
+    const plan = workflowPlan((await chantProduct())!, parseConfig("stacks: { shop/dev: { dir: infra } }\n").doc, "gitlab", "production", undefined);
+    const line = plan.jobs.noteCommands!.command;
+    expect(line).not.toContain("--agent-job");
+    const got = await poll(line, written("alice"));
+    expect(got.started).toEqual([]);
+    expect(got.replies).toContain("the agent command is off in this project");
   });
 });
 

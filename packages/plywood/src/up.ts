@@ -31,6 +31,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PendingApproval } from "@intentius/chant/ci-product";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { applyMergeOf, applyWhenOf } from "./config/apply";
 import type { RawConfig } from "./config/types";
@@ -38,6 +39,7 @@ import { checkConfig, findConfig, loadConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
 import { RELEASE_GATE } from "./init/render";
 import { FORGES } from "./config/routing";
+import { jsonLine } from "./envelope";
 import type { ExitTable } from "./exit-codes";
 import { explainRefusal } from "./refusals";
 import type { ChantProduct, PendingGateByPlan } from "./chant-product";
@@ -115,7 +117,9 @@ function passFlags(args: string[], valued: readonly string[], switches: readonly
 /**
  * `plywood approve <gate> [--plan <digest>] [--pr <n>] [--stack <stack>]
  * [--op <op>] [--approver <name>] [--note <text>] [--sign] [--yes]
- * [--expire] [--json]`.
+ * [--expire] [--resume] [--dry-run] [--json]`. With no gate, the wave or
+ * environment that waits on the ledger ({@link waitingApproval}).
+ * `--dry-run` says the line it would run and records nothing.
  */
 export async function approve(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
   const pr = takeFlag(args, "--pr");
@@ -127,11 +131,13 @@ export async function approve(args: string[], json: boolean, table: ExitTable, i
     if (f.missing) return usage(`${flag} takes a value`, table, io);
   }
   if (forgeFlag.value !== undefined && !(FORGES as readonly string[]).includes(forgeFlag.value)) return usage(`--forge ${forgeFlag.value} is not one of ${FORGES.join(", ")}`, table, io);
-  const passed = passFlags(branchFlag.rest, APPROVE_PASS, APPROVE_SWITCHES);
+  const dryRun = branchFlag.rest.includes("--dry-run");
+  const passed = passFlags(branchFlag.rest.filter((a) => a !== "--dry-run"), APPROVE_PASS, APPROVE_SWITCHES);
   if (passed.missing) return usage(`${passed.missing} takes a value`, table, io);
   const named = positionals(passed.rest);
   const unknown = passed.rest.filter((a) => a.startsWith("-"));
   if (unknown.length) return usage(`approve does not take ${unknown.join(" ")}`, table, io);
+  if (named.length === 0 && op.value === undefined && !pr.value && !stack.value && !passed.argv.includes("--expire")) return approveWaiting(passed.argv, { dryRun, json }, table, io);
   if (named.length !== 1) return usage(`approve takes one gate: '${PRODUCT} approve ${PR_GATE} --pr <n> --plan <digest>' or '${PRODUCT} approve wave-<k> --plan <digest>'`, table, io);
   const prNumber = pr.value ?? io.env.PR_NUMBER;
   const gate = named[0]!;
@@ -154,6 +160,7 @@ export async function approve(args: string[], json: boolean, table: ExitTable, i
       to = { op: found.op, gate: PR_GATE };
     }
     const argv = ["approve", to.op, to.gate, ...passed.argv, ...(json ? ["--json"] : [])];
+    if (dryRun) return wouldApprove(argv, { json, gate: to.gate, op: to.op, digest: plan }, table, io);
     const code = explainRefusal(await chant.runChantInProcess(argv, PRODUCT_WORDS), table, io.err);
     // Only a recorded approval of a pull request's up gate goes further; --expire records none.
     if (code !== table.done || to.gate !== PR_GATE || !PR_OP.test(to.op) || !passed.argv.includes("--plan") || passed.argv.includes("--expire")) return code;
@@ -168,6 +175,59 @@ export async function approve(args: string[], json: boolean, table: ExitTable, i
     }
     if (spec) await refreshApprovalStatus(chant, spec, { forge: forgeFlag.value, branch: branchFlag.value, json }, io);
     return code;
+  });
+}
+
+/** `--dry-run`: the approval that would be recorded, and nothing written. */
+function wouldApprove(argv: readonly string[], o: { json: boolean; gate: string; op: string; digest: string | undefined }, table: ExitTable, io: StageIo): number {
+  if (o.json) io.out(jsonLine("approve", table.done, { dryRun: true, op: o.op, gate: o.gate, ...(o.digest !== undefined ? { digest: o.digest } : {}) }));
+  else io.err(`${PRODUCT} approve: --dry-run, nothing recorded. It would record ${argv.slice(1).join(" ")}`);
+  return table.done;
+}
+
+/**
+ * The approvals waiting on the ledger, newest first: the merge's waves, and
+ * under `promotion` each environment's gate and waves, from chant's
+ * `pendingApprovals` (chant#5480). A pull request's `up` gate is not among
+ * them: it is named with its pull request.
+ */
+export async function waitingApprovals(cwd: string, plan?: string): Promise<PendingApproval[]> {
+  const { pendingApprovals } = await import("@intentius/chant/ci-product");
+  const path = findConfig(cwd);
+  const doc = path ? loadConfig(path).doc : {};
+  const found: PendingApproval[] = [];
+  // chant names a wave's environment after the wave, and a stage's after the stage.
+  const envs = new Set([...(promotionOf(doc) ?? [planEnvironment(doc)]), ...(wavesSpecAt(cwd)?.waves ?? []).map((w) => w.name)]);
+  for (const env of envs) {
+    for (const p of await pendingApprovals({ cwd, env, ops: [OP_NAME], ...(plan !== undefined ? { plan } : {}) })) {
+      if (!found.some((f) => f.op === p.op && f.gate === p.gate && f.environment === p.environment)) found.push(p);
+    }
+  }
+  return found.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+}
+
+/**
+ * `plywood approve [--plan <digest>]` with no gate: approve the one gate
+ * that waits, on the digest its newest waiting fact binds. The approval
+ * names that digest, so a preview that moves afterwards waits again.
+ * Without `--plan` a person confirms the digest, so `--yes` needs `--plan`.
+ */
+async function approveWaiting(flags: readonly string[], o: { dryRun: boolean; json: boolean }, table: ExitTable, io: StageIo): Promise<number> {
+  const plan = flags.includes("--plan") ? flags[flags.indexOf("--plan") + 1] : undefined;
+  if (plan === undefined && flags.includes("--yes")) return usage("approve --yes needs --plan <digest>, since nobody confirms the digest it finds", table, io);
+  return withChant(`${PRODUCT} approve`, table, io, async (chant) => {
+    const waiting = (await waitingApprovals(io.cwd, plan)).filter((p) => p.digest !== undefined);
+    if (waiting.length === 0) return usage(plan === undefined ? "no wave waits for an approval on chant/lifecycle; fetch it, or name a pull request's gate with 'approve up --pr <n> --plan <digest>'" : `no wave waits on ${plan}; the plans moved since that digest, or it is approved already. Fetch chant/lifecycle, or name the gate`, table, io);
+    if (waiting.length > 1) {
+      io.err(`${PRODUCT} approve: ${waiting.length} gates wait; name one:`);
+      for (const p of waiting) io.err(`  ${PRODUCT} approve ${p.gate} --plan ${p.digest}`);
+      return table.failed;
+    }
+    const p = waiting[0]!;
+    if (!o.json) io.err(`${PRODUCT} approve: ${p.gate} waits on ${p.digest} since ${p.timestamp}${p.description ? ` (${p.description})` : ""}`);
+    const argv = [...p.approve.slice(1), ...flags.filter((f, i) => f !== "--plan" && flags[i - 1] !== "--plan"), ...(o.json ? ["--json"] : [])];
+    if (o.dryRun) return wouldApprove(argv, { json: o.json, gate: p.gate, op: p.op, digest: p.digest }, table, io);
+    return explainRefusal(await chant.runChantInProcess(argv, PRODUCT_WORDS), table, io.err);
   });
 }
 

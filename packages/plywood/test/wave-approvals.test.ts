@@ -1,11 +1,12 @@
 /**
  * Who may override a policy denial (plywood#194): `.chant/overriders` at
- * base. The spec is the one `plywood init` writes, with the engine's step
- * swapped for a plan the policy denied, and the override and the wave run
- * through plywood's own commands and the installed chant.
+ * base; and `plywood approve` with no gate, which finds the wave that waits.
+ * The spec is the one `plywood init` writes, with the engine's step swapped
+ * for a plan file, and the commands run through plywood and the installed
+ * chant on a real ledger.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,7 +14,7 @@ import { setChantProductForTests } from "../src/chant-product";
 import { main } from "../src/cli";
 import { EXIT } from "../src/exit-codes";
 import { runInit } from "../src/init";
-import { override, WAVES_SPEC_FILE } from "../src/up";
+import { approve, override, WAVES_SPEC_FILE } from "../src/up";
 import { unwrapWavesSpec } from "../src/waves-workflow";
 
 const RULE = "main.deny_public_bucket";
@@ -24,8 +25,8 @@ afterEach(() => {
   setChantProductForTests("reset");
 });
 
-/** A repository whose first wave's plan a policy denied, with `overriders` committed at base. */
-async function denied(overriders: string): Promise<string> {
+/** A repository whose one wave changes shop/dev, with `files` committed at base; `denied` has a policy deny the plan. */
+async function repository(o: { gate: string; denied?: boolean; files?: Record<string, string> }): Promise<string> {
   setChantProductForTests("reset");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "plywood-override-")));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: "pipe" });
@@ -34,24 +35,24 @@ async function denied(overriders: string): Promise<string> {
   git("config", "user.email", "ci@example.com");
   writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: nodejs\n");
   writeFileSync(join(dir, "Pulumi.dev.yaml"), "config: {}\n");
-  writeFileSync(join(dir, "plywood.yml"), "forge: github\ngate: never\npreview: false\n");
+  writeFileSync(join(dir, "plywood.yml"), `forge: github\ngate: ${o.gate}\npreview: false\n`);
   process.chdir(dir);
   const r = await runInit({ preset: "merge", bucketCheck: false, dryRun: false, yes: true, forge: "github" }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} });
   expect(existsSync(join(dir, WAVES_SPEC_FILE)), JSON.stringify(r.files)).toBe(true);
   const { step: _step, ...spec } = unwrapWavesSpec(JSON.parse(readFileSync(join(dir, WAVES_SPEC_FILE), "utf8"))) as { step?: unknown; override?: unknown };
   // plywood names no file of its own, so chant reads its default.
   expect(spec.override).toBeUndefined();
-  writeFileSync(join(dir, "plan.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], JSON.stringify({ runs: [{ target: "shop/dev", planDigest: "sha256:${"a".repeat(64)}", denied: { rules: ["${RULE}"] } }] }));\n`);
+  writeFileSync(join(dir, "plan.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(process.argv[2], JSON.stringify({ runs: [{ target: "shop/dev", planDigest: "sha256:${"a".repeat(64)}", ${o.denied ? `denied: { rules: ["${RULE}"] }` : ""} }] }));\n`);
   writeFileSync(join(dir, WAVES_SPEC_FILE), JSON.stringify({ ...spec, planWave: ["node", "plan.mjs", "{plans}"], applyWave: ["node", "-e", "require('fs').writeFileSync('updated','')", "{runs}"] }));
-  mkdirSync(join(dir, ".chant"), { recursive: true });
-  writeFileSync(join(dir, ".chant/overriders"), overriders);
+  for (const [file, text] of Object.entries(o.files ?? {})) writeFileSync(join(dir, file), text);
   git("add", "-A");
   git("commit", "-q", "-m", "one");
   git("commit", "-q", "--allow-empty", "-m", "two");
   return dir;
 }
 
-const io = (dir: string) => ({ cwd: dir, env: {}, out: () => {}, err: () => {} });
+const denied = (overriders: string) => repository({ gate: "never", denied: true, files: { ".chant/overriders": overriders } });
+const io = (dir: string, said: string[] = []) => ({ cwd: dir, env: {}, out: (s: string) => void said.push(s), err: (s: string) => void said.push(s) });
 /** The command the generated wave job runs. */
 const wave = (dir: string) => main(["run", "wave", "--spec", WAVES_SPEC_FILE, "--wave", "1"], io(dir));
 const overrides = (dir: string, who: string) => override(["shop/dev", "--rule", RULE, "--reason", "launch day", "--approver", who], false, EXIT, io(dir));
@@ -73,5 +74,30 @@ describe("an override of a policy denial", () => {
     expect(await wave(dir)).toBe(EXIT.denied);
     expect(await override(["shop/dev", "--rule", "main.other", "--reason", "launch day", "--approver", "alice"], false, EXIT, io(dir))).toBe(EXIT.failed);
     expect(await wave(dir)).toBe(EXIT.denied);
+  }, 90_000);
+});
+
+describe("plywood approve with no gate", () => {
+  it("finds the wave that waits, says what --dry-run would record, and approves the digest it printed", async () => {
+    const dir = await repository({ gate: "always" });
+    const run = async (...args: string[]) => {
+      const said: string[] = [];
+      return { code: await approve(args, false, EXIT, io(dir, said)), said: said.join("\n") };
+    };
+    expect((await run()).said).toContain("no wave waits for an approval");
+    expect(await wave(dir)).toBe(EXIT.waiting);
+    const dry = await run("--dry-run");
+    expect(dry.code).toBe(EXIT.done);
+    const digest = /wave-1 waits on (\S+) since/.exec(dry.said)?.[1];
+    expect(digest).toMatch(/sha256:[0-9a-f]{64}$/);
+    expect(dry.said).toContain(`nothing recorded. It would record pulumi-up wave-1 --plan ${digest}`);
+    expect(await wave(dir)).toBe(EXIT.waiting);
+    // Nobody confirms a digest --yes found, so it is named.
+    expect(await run("--yes")).toMatchObject({ code: EXIT.failed, said: expect.stringContaining("--yes needs --plan") });
+    expect((await run("--plan", "sha256:0000", "--yes")).said).toContain("no wave waits on sha256:0000");
+    expect((await run("--plan", digest!, "--yes", "--approver", "alice")).code).toBe(EXIT.done);
+    expect(await wave(dir)).toBe(EXIT.done);
+    expect(existsSync(join(dir, "updated"))).toBe(true);
+    expect((await run()).said).toContain("no wave waits for an approval");
   }, 90_000);
 });

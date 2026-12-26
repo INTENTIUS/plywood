@@ -15,6 +15,8 @@ With `notify` set, the chat channel hears it too. Read the preview, then approve
 npx plywood approve wave-2 --plan sha256:0a6f...
 ```
 
+`npx plywood approve` with no gate finds the wave or the environment that waits, prints its digest and approves that digest once you confirm. When several wait it lists the line for each. Add `--dry-run` to any approve line to see the approval it would record. Fetch `chant/lifecycle` first, so your clone holds the newest waiting digests.
+
 At a terminal plywood shows the plan and asks for the target's name before it records anything. `--yes` skips the question. plywood records the approval as a row in the [chant workspace ledger](https://intentius.io/chant/cli/ledger/), and chant's [gate decision](https://intentius.io/chant/guide/decision-points/) reads it. The scheduled resume job then starts the wave; `npx plywood resume --wave 2` or `npx plywood up --wave 2` starts it at once. Each approval counts once, for that digest only.
 
 ## In a promote

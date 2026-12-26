@@ -92,6 +92,7 @@ export function helpText(): string {
     "  approve <gate> --plan <digest> [--pr <n>] [--yes]   approve up (a pull request), review (its review stack) or wave-<k>;",
     "                                                      up finds its pull request from the digest when --pr is left out",
     "    [--forge <kind>] [--branch <b>]                   then post plywood/approval again on the open pull requests into <b>",
+    "  approve [--dry-run]                                 with no gate, the wave or environment that waits; --dry-run records nothing",
     "  override <stack> --rule <id>... --reason <text>     override a policy denial, spent once its update runs",
     "",
     "Stack operations (each waits for a second person's approval):",

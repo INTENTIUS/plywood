@@ -15,7 +15,7 @@
  * place of the text.
  */
 import { configCheck } from "./config-check";
-import { EXIT, type ExitTable } from "./exit-codes";
+import { EXIT, exitLines, type ExitTable } from "./exit-codes";
 import { action } from "./actions";
 import { audit } from "./audit";
 import { mcp } from "./agents";
@@ -148,6 +148,9 @@ export function helpText(): string {
     "  --json     print one JSON object on stdout",
     "  --help     show this help",
     "  --version  print the version",
+    "",
+    "Exit codes:",
+    ...exitLines(),
   ].join("\n");
 }
 

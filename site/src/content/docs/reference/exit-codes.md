@@ -16,5 +16,6 @@ plywood exits with the codes of chant's one exit-code table and passes each thro
 | 6 | `superseded` | a newer push applies in its place |
 | 7 | `denied` | policy denied the preview and no override counts |
 | 8 | `declined` | a decision point got an answer the gate does not pass on |
+| 9 | `misplaced` | an update job ran where its spec does not allow it to run, so it applied nothing |
 
 Pulumi's own codes never pass through raw. A mandatory CrossGuard violation (Pulumi's 5) is `denied` and changes under `--expect-no-changes` (Pulumi's 7) are `drift`. Every other nonzero Pulumi code is `failed`. plunge's exit 40, a saved plan whose records moved, is `moved`, as is a stock preview that no longer matches its approved shape.

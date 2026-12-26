@@ -26,6 +26,11 @@ describe("plywood CLI", () => {
     expect(helpText()).toContain("Pulumi ops and governance.");
   });
 
+  it("lists each exit code of chant's table in --help", () => {
+    const listed = helpText().split("Exit codes:\n")[1]!.split("\n").map((l) => l.trim().split(/ +/).slice(0, 2));
+    expect(listed).toEqual(Object.entries(EXIT).map(([name, code]) => [String(code), name]));
+  });
+
   it("prints one JSON object with --json", async () => {
     const io = capture();
     expect(await main(["apply", "--json"], io)).toBe(EXIT.failed);

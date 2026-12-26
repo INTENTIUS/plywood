@@ -29,4 +29,6 @@ With `approvals.preview` in the spec, a merged wave also compares its fresh dige
 
 `plywood init` sets `approvals.preview` and gives each wave job the token it needs, and a repository that sets `preview: false` in `plywood.yml` leaves the comparison out of its waves spec.
 
+After each wave a job of its own posts the `plywood/up` status on the merged commit: pending until the last wave has updated, passed after it, and failed when a stack failed. The job runs at the default branch's commit and holds `statuses: write` and no cloud identity. On GitLab it posts with `CHANT_FORGE_TOKEN`, which then needs the `api` scope. A pipeline whose token lacks it goes on without the status.
+
 The pull request's approval carries over to each wave whose plans it covers. Any other wave waits at its own gate. Its job prints the `plywood approve wave-<k>` line for its digest. `gate` decides which waves ask at all. A failed stack holds only the stacks that depend on it, through chant's [failed member blocks](https://intentius.io/chant/guide/failed-member-blocks/).

@@ -276,6 +276,18 @@ describe.each(["github", "forgejo", "gitlab"] as const)("plywood init with a con
   }, 60_000);
 });
 
+describe.each(["github", "forgejo", "gitlab"] as const)("the plywood/up status on %s", (forge) => {
+  const all = (dir: string) => readdirSync(join(dir, FILES[forge].dir), { withFileTypes: true }).filter((f) => f.isFile() && f.name.endsWith(FILES[forge].ext)).map((f) => readFileSync(join(dir, FILES[forge].dir, f.name), "utf8")).join("\n");
+
+  it("is posted after each wave a merge runs, with and without promotion, and by no job of a release", async () => {
+    const plain = all((await repo(forge, "stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\n")).dir);
+    for (const k of [1, 2]) expect(plain).toMatch(new RegExp(`plywood run wave --op pulumi-up --wave ${k} --of 2 --apply-status plywood/up/shop --at \\S+ --forge ${forge}`));
+    const merge = all((await repo(forge, MERGE)).dir);
+    expect(merge).toMatch(/--op plywood-dev --wave 1 --of 1 --apply-status plywood\/up\/shop /);
+    expect(all((await repo(forge, RELEASE)).dir)).not.toContain("--apply-status");
+  }, 90_000);
+});
+
 describe("the scopes a release cut reads the commit's checks with on GitHub", () => {
   type Jobs = Record<string, { permissions?: Record<string, string> }>;
   const doc = (text: string) => parseYAML(text) as { permissions?: Record<string, string>; jobs: Jobs };
@@ -290,6 +302,8 @@ describe("the scopes a release cut reads the commit's checks with on GitHub", ()
     expect(merge["wave-1-dev"]).toEqual({ ...cut, "pull-requests": "read" });
     // The other job of the merge keeps the scopes it had.
     expect(merge["stale-notes"]).toEqual({ contents: "read", "pull-requests": "write", statuses: "write" });
+    // The status job runs none of the change's code and holds nothing else.
+    expect(merge["apply-status-1"]).toEqual({ contents: "read", statuses: "write" });
   }, 60_000);
 
   it("stay off a merge that cuts no release", async () => {

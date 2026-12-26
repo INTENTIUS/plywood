@@ -392,7 +392,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         forge,
         spec: waveJobs.spec,
         words: plan.words,
-        ...staleNotesOf(plan),
+        ...mergeJobsOf(plan),
         ...recordJobOf(plan, forge),
         env,
         ...(controlled.control ? { control: controlled.control } : {}),
@@ -451,7 +451,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const wavesCode = promoted
       ? await pipelineJobs(false)
       : waveJobs
-        ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...staleNotesOf(plan) })
+        ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...mergeJobsOf(plan) })
         : table.done;
     if (wavesCode !== table.done) return wavesCode;
     // The scheduled drift jobs, when plywood.yml sets drift.schedule (plywood#8).
@@ -487,10 +487,10 @@ export function repositoryUses(doc: RawConfig, image: string | undefined): NonNu
   return { applyBeforeMerge: applyWhenOf(doc) === "pull-request", reviewStacks: doc.review_stacks !== undefined, ...(image ? { image } : {}) };
 }
 
-/** The stale marking job of a plan whose waves run on merge: the waves workflow runs it on the push (chant#4987). */
-export function staleNotesOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "staleNotes"> {
-  const staleNotes = plan.jobs.waves?.pipeline.staleNotes;
-  return staleNotes ? { staleNotes } : {};
+/** The jobs beside the waves of a plan that runs them on merge: the stale marking, and the job after each wave that posts `plywood/up` on the merged commit (chant#4987). */
+export function mergeJobsOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "staleNotes" | "applyStatus"> {
+  const { staleNotes, applyStatus } = plan.jobs.waves?.pipeline ?? {};
+  return { ...(staleNotes ? { staleNotes } : {}), ...(applyStatus ? { applyStatus } : {}) };
 }
 
 /** The job that records a merge which updates nothing, as the pull request workflow on `forge` names it. */
@@ -549,7 +549,7 @@ export function workflowPlan(
       ...(forge === "forgejo" ? { concurrency: { cancelInProgress: !reviewStacks } } : {}),
     },
     ...(member !== undefined ? { header: [`# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`] } : {}),
-    ...(shape.waves ? { waves } : {}),
+    ...(shape.waves ? { waves, applyStatus: true } : {}),
     ...(shape.locks ? { locks: shape.locks } : {}),
     // chant#4607, chant#4636, chant#5399: an update before merge asks apply.requires, merges after it under
     // apply.merge: auto, and records a failed update for agent.apply-failed, as a wave job does.
@@ -585,11 +585,11 @@ export function workflowPlan(
 /**
  * The pull request workflow's options under promotion, where chant's pipeline
  * generator writes the merge's jobs from .chant/pipeline.ts, the stale marking
- * among them (`mergeWorkflow`, {@link staleNotesOf}). With no waves of its own
+ * among them (`mergeWorkflow`, {@link mergeJobsOf}). With no waves of its own
  * the pull request workflow answers no `/plywood up`.
  */
 function withoutWaves(options: WorkflowOptions, jobs: readonly ChantCommand[]): WorkflowOptions {
-  const { waves: _waves, ...rest } = options;
+  const { waves: _waves, applyStatus: _status, ...rest } = options;
   return { ...rest, productPlan: { ...rest.productPlan, mergeWorkflow: true }, words: wordsForJobs(jobs.filter((j) => j !== "apply")) };
 }
 

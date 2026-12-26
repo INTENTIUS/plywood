@@ -40,7 +40,6 @@ const SRC = dirname(fileURLToPath(import.meta.url));
 const ISSUE = (n: number): string => `INTENTIUS/plywood#${n}`;
 const gap = (n: number, ...ids: string[]): Record<string, Support> => Object.fromEntries(ids.map((id) => [id, { gap: ISSUE(n) }]));
 
-const NO_WAVE_STATUS = `${ISSUE(195)}: the merge's wave jobs post no plywood/up status`;
 /** chant puts a workspace member's name in front of its jobs in GitLab's one file. */
 const MEMBER_JOBS = `${ISSUE(197)}: the job's name starts with the member's, such as shop-plan`;
 
@@ -49,12 +48,9 @@ const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: 
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
-    "stage.plan", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.release plans", "stage.release targets",
+    "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.release plans", "stage.release targets",
     "stage.approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
-  // A merge applies in the wave jobs, which post no status under the stage's word; an update before merge posts plywood/up.
-  "stage.apply": { supported: true, except: { github: NO_WAVE_STATUS, forgejo: NO_WAVE_STATUS } },
-  ...gap(195, "status.apply"),
   // The pull request workflow has a check job only with `evidence`.
   ...gap(194, "stage.check"),
   ...supported(
@@ -106,7 +102,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   "job.plan": { supported: true, except: { gitlab: MEMBER_JOBS } },
   "job.plan note": { supported: true, except: { gitlab: MEMBER_JOBS } },
   ...gap(197, "job.replan", "job.replan note"),
-  ...supported("status.plan", "status.approval", "status.lock"),
+  ...supported("status.plan", "status.apply", "status.approval", "status.lock"),
   ...supported("credential.plan", "credential.plan note", "credential.drift"),
   // The preview, drift and update-before-merge jobs log in with the identity plywood.yml names. The wave and review stack jobs render no login.
   ...gap(14, "credential.apply", "credential.ephemeral"),
@@ -164,7 +160,7 @@ function filesUnder(root: string, dir = root): Record<string, string> {
 /** The stage whose status each of chant's commands posts, as the generated jobs run them. */
 const POSTS: ReadonlyArray<readonly [RegExp, CiProductStage]> = [
   [/ components pr-post /, "plan"],
-  [/ ci run apply | components pr-apply /, "apply"],
+  [/ --apply-status plywood\/up\b| components pr-apply /, "apply"],
   [/ --approval-status /, "approval"],
   [/ lock --from-report /, "lock"],
 ];

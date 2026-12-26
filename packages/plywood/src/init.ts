@@ -99,7 +99,7 @@ import {
 import { repositoryPipeline, writeWorkflow } from "./init/workflow";
 import { reviewSuffixOf } from "./review-stacks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
-import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, staleNotesOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
+import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, mergeJobsOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
 import { orderLines, orderWaves, stackOrder } from "./stack-order";
 import { importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
@@ -502,7 +502,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   todo.push(...todoLines(detected, doc, forge.kind, io.env, required));
   // With `preview: true` the waves apply what the pull request previewed, so the wave job reads the merged request: GitLab needs a token for that.
   if (forge.kind === "gitlab" && stacks.length > 0 && previewOf(doc)) {
-    todo.push(`Add a ${GITLAB_READ_TOKEN} CI/CD variable (a project access token with the read_api scope, masked and protected) so a wave can read the merge request it applies; without it the wave refuses`);
+    todo.push(`Add a ${GITLAB_READ_TOKEN} CI/CD variable (a project access token with the read_api scope, masked and protected) so a wave can read the merge request it applies; without it the wave refuses. With the api scope it also posts the ${PRODUCT}/up status`);
   }
   const failed = files.find((f) => f.status === "failed");
   return {
@@ -689,7 +689,7 @@ async function workflowStep(
   const controlled = plan ? await wavesWithControl(root, doc, plan.jobs) : {};
   if ("error" in controlled) return [{ file: output, status: "failed", note: `control: ${controlled.error}` }];
   const waveJobs = controlled.waves;
-  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promoted ? staleNotesOf(plan) : {}) };
+  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promoted ? mergeJobsOf(plan) : {}) };
   const out: InitFile[] = spec
     ? [
         put(root, WAVES_SPEC_FILE, wavesSpecText((promoted ? plan?.jobs.waves : waveJobs)?.spec ?? spec, engine), opts.dryRun),
@@ -707,7 +707,7 @@ async function workflowStep(
     // plywood#156: under promotion, .chant/pipeline.ts and chant's pipeline workflows, as plywood ci writes them.
     const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
     const stageIo = { ...io, cwd: root };
-    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: waveJobs.spec, words: plan.words, ...staleNotesOf(plan), ...recordJobOf(plan, forge), ...(controlled.control ? { control: controlled.control } : {}), env, check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
+    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: waveJobs.spec, words: plan.words, ...mergeJobsOf(plan), ...recordJobOf(plan, forge), ...(controlled.control ? { control: controlled.control } : {}), env, check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
     if (code !== table.done) out.push({ file: ".chant/pipeline.ts", status: "failed", note: `the pipeline: exit ${code}` });
   } else if (waveJobs) {
     const code = await writeWaveJobs(chant, forge, waveJobs, plan.words, table, { ...io, cwd: root }, engine);

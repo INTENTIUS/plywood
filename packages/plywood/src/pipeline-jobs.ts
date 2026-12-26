@@ -48,8 +48,10 @@ export interface PipelineJobsInput {
   /** The waves spec, with the hooks and the job settings on it, as `plywood ci` hands the waves generator. */
   spec: OpWavesSpec;
   words: ProductWordsInput;
-  /** The stale marking job of the pull request jobs, which the first stage's workflow runs on the merge's push (src/stages.ts `staleNotesOf`). */
+  /** The stale marking job of the pull request jobs, which the first stage's workflow runs on the merge's push (src/stages.ts `mergeJobsOf`). */
   staleNotes?: PipelineGenerateOptions["staleNotes"];
+  /** The status each wave of the first stage's workflow posts on the merged commit, from the same place. */
+  applyStatus?: PipelineGenerateOptions["applyStatus"];
   /** The pull request workflow's job that records a merge, whose check the release cut of `apply.when: release` reads on GitLab. */
   recordJob?: string;
   /** The waves spec's `control`, from src/control.ts `wavesControl`. */
@@ -155,6 +157,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
     // GitLab's cut is in the merge's own pipeline, so it names the job there that it counts; chant refuses this elsewhere.
     ...(fromRelease && i.forge === "gitlab" && i.recordJob ? { releaseCut: { ownRunJobs: [i.recordJob] } } : {}),
     ...(i.staleNotes ? { staleNotes: i.staleNotes } : {}),
+    ...(i.applyStatus ? { applyStatus: i.applyStatus } : {}),
     ...(identity ? { identity } : {}),
     ...(environmentSets ? { environmentSets } : {}),
   });

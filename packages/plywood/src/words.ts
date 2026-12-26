@@ -32,6 +32,13 @@ export const VERBS: readonly VerbWords[] = [
   { verb: "override", summary: "Override a policy denial on a pull request" },
 ];
 
+/**
+ * The variable GitLab's note poll schedule sets. chant's pipeline generator
+ * keeps every other scheduled job out of that schedule's pipelines, so a
+ * variable set on the schedule reaches the poll job alone.
+ */
+export const NOTE_SCHEDULE = Object.freeze({ variable: "CHANT_NOTE_COMMANDS", value: "1" });
+
 /** The command a generated job runs in place of `chant`; the bin passes the rest to chant in process. */
 export const BIN = "npx --no-install plywood";
 

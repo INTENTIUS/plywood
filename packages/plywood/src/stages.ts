@@ -51,7 +51,7 @@ import { writeAgentJobs } from "./agent-jobs";
 import { commentAllowFor } from "./config/comment-allow";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
 import { prLoopJobOptions, recordPlansLogin, withJobSettings, type PrLoopJobOptions } from "./jobs";
-import { AGENT_WORDS, BIN, COMMENT_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
+import { AGENT_WORDS, BIN, COMMENT_WORDS, NOTE_SCHEDULE, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
 export interface StageIo {
@@ -578,7 +578,7 @@ export function workflowPlan(
     // comment_allow.preview: who may preview again from a comment, checked before the job checks anything out.
     ...(commentAllowFor(doc, "preview") ? { commentAllow: commentAllowFor(doc, "preview")! } : {}),
     // chant#4785: GitLab starts no pipeline on a note, so a scheduled note-commands job answers the comments.
-    ...(forge === "gitlab" ? { noteCommands: true } : {}),
+    ...(forge === "gitlab" ? { noteCommands: true, noteCommandsJob: { schedule: { ...NOTE_SCHEDULE } } } : {}),
     // chant#4870, #4869: plywood.yml evidence, the runner identity the plan and policy checks are signed with.
     // chant#4964: with evidence, the check job signs the check hooks and the ref gate job sets chant/ref-gate.
     ...(pipeline.evidence ? { evidence: pipeline.evidence, refGateStatus: true } : {}),

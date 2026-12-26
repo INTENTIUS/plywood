@@ -333,6 +333,22 @@ it("gives GitLab's note poll the preview list, and the team token to no other jo
   expect(text.split("PLYWOOD_TEAM_TOKEN")).toHaveLength(2);
 }, 60_000);
 
+it.each([["release", RELEASE], ["merge", MERGE]])("runs the note poll and no other job in the poll's own schedule on GitLab, with apply.when: %s", async (_when, yml) => {
+  const r = await repo("gitlab", `${yml}recheck: { schedule: "*/15 * * * *" }\ncontrol: github.com/acme/control\nreview_stacks: { template: shop/dev, ttl: 72h }\n`);
+  expect(await r.ci()).toBe(EXIT.done);
+  const scheduled = readdirSync(r.dir).filter((f) => f.endsWith(".gitlab-ci.yml")).flatMap((f) =>
+    Object.entries(parseYAML(readFileSync(join(r.dir, f), "utf8")) as Record<string, { rules?: Array<{ if?: string }> }>)
+      .filter(([name]) => name !== "workflow")
+      .flatMap(([name, job]) => (Array.isArray(job?.rules) ? job.rules : []).filter((rule) => rule.if?.includes("schedule")).map((rule) => ({ name, if: rule.if! }))),
+  );
+  // A rule that asks for a variable of its own schedule matches in that schedule alone.
+  const others = scheduled.filter((s) => s.name !== "note-commands" && !/\$CHANT_(PLAN_NOTES|APPROVAL_STATUS) == "1"/.test(s.if));
+  expect(others.map((s) => s.name).sort()).toEqual(expect.arrayContaining(["shop-env-sweep"]));
+  expect(others.length).toBeGreaterThan(1);
+  for (const s of others) expect(s.if, s.name).toContain('$CHANT_NOTE_COMMANDS != "1"');
+  expect(scheduled.filter((s) => s.if.includes('$CHANT_NOTE_COMMANDS == "1"')).map((s) => s.name)).toEqual(["note-commands"]);
+}, 60_000);
+
 it("refuses a comment_allow list no job reads", () => {
   expect(errors("forge: gitlab\ncomment_allow: { preview: [alice] }\n")).toEqual([]);
   expect(errors("forge: gitlab\nagent: { comment: true }\ncomment_allow: { agent: [alice] }\n").join("\n")).toContain("on GitLab a person starts it from a pipeline");

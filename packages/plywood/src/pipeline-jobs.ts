@@ -40,7 +40,7 @@ import type { StageIo } from "./stages";
 import { verifyFailedFacts } from "./agent-triggers";
 import { rejectCommentWorkflow, REJECT_WORKFLOW } from "./reject-comment";
 import { generatedFor, WAVES_OUTPUT_DIR } from "./waves-workflow";
-import { BIN, OP_NAME, PRODUCT, type ProductWordsInput } from "./words";
+import { BIN, NOTE_SCHEDULE, OP_NAME, PRODUCT, type ProductWordsInput } from "./words";
 
 export interface PipelineJobsInput {
   doc: RawConfig;
@@ -180,6 +180,8 @@ export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "sett
     ...(engine.image ? { image: engine.image } : {}),
     ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}),
     ...(facts ? { agentFacts: { triggers: ["verify-failed"], ...facts } } : {}),
+    // The note poll's schedule starts no recheck and no control dispatch.
+    ...(i.forge === "gitlab" ? { noteSchedule: { ...NOTE_SCHEDULE } } : {}),
   };
 }
 

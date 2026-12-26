@@ -16,3 +16,5 @@ Each value names a variable; the URL itself never goes in `plywood.yml`. `teams:
 `plywood drift` sends one `drift` event per run that finds drift. The event names the drifted stacks and carries the run's fingerprint. A run whose finding matches the last one sends nothing. The drift issues hold the last finding: with `--forge`, a run sends again only once a stack's finding changes. A run that keeps no issues sends on every drift. The scheduled drift job maps each notify variable from the secret of the same name, as the waves workflow does.
 
 Set `relay` to the variable holding a relay key, and a waiting wave's Slack message gets Approve and Decline buttons. Its Teams card gets a reply that approves. `plywood notify relay` receives them and records the approval on the ledger.
+
+Teams reaches the relay by a mention. Set `relay_name` to the name people mention it by, such as `relay_name: plywood-relay`, and the card spells out the whole reply to send.

@@ -25,6 +25,17 @@ describe("notify", () => {
     expect(errors("notify: { on: [drift] }")[0]!.key).toBe("notify");
   });
 
+  it("names the relay as Teams mentions it, in the card chant writes", async () => {
+    const notify = chantNotifyOf(parseConfig("notify: { teams: TEAMS_URL, relay_key: RELAY_KEY, relay_name: plywood relay }").doc);
+    expect(notify).toEqual({ teams: "TEAMS_URL", relay: "RELAY_KEY", relayName: "plywood relay" });
+    const { notifyConfigProblem } = await import("@intentius/chant/notify");
+    expect(notifyConfigProblem(notify, "notify")).toBeUndefined();
+    const keys = (yml: string): string[] => errors(yml).map((p) => `${p.key} ${p.message}`);
+    expect(keys("notify: { teams: T, relay_name: plywood }")[0]).toContain("needs notify.relay_key");
+    expect(keys("notify: { slack: S, relay_key: K, relay_name: plywood }")[0]).toContain("needs notify.teams");
+    for (const name of ["@plywood", "a<b>", " plywood", "x".repeat(81)]) expect(keys(`notify: { teams: T, relay_key: K, relay_name: "${name}" }`)[0], name).toContain("one line of at most 80 characters");
+  });
+
   it("goes into the waves spec, where chant's op waves send it", () => {
     const spec = wavesSpec({ stacks: [{ key: "shop/dev", project: "shop", stack: "dev", dir: "." }], gate: "always", branch: "main", notify: { slack: "SLACK_WEBHOOK_URL" } });
     expect(spec.notify).toEqual({ slack: "SLACK_WEBHOOK_URL" });

@@ -725,6 +725,11 @@
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "description": "The variable holding the relay key."
         },
+        "relay_name": {
+          "type": "string",
+          "pattern": "^[^\\s@<>](?:[^\\r\\n@<>]{0,78}[^\\s@<>])?$",
+          "description": "The relay's name as people mention it in Teams. A waiting wave's Teams card then spells out the whole reply that approves it. Needs relay_key and teams."
+        },
         "on": {
           "type": "array",
           "items": {

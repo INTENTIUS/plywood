@@ -58,6 +58,7 @@ drift: { schedule: "0 6 * * *" }
 | `notify.webhook`, `notify.webhook_key` | off | the variables holding a generic webhook's URL and its signing key |
 | `notify.events` | every event | the events to send: `waiting`, `refused`, `failed`, `drift` |
 | `notify.relay_key` | off | the variable holding the relay key, so a waiting wave's Slack and Teams messages carry an approval `plywood notify relay` records |
+| `notify.relay_name` | none | the relay's name as people mention it in Teams, so a waiting wave's card spells out the whole reply that approves it; needs `relay_key` and `teams` |
 | `telemetry.endpoint` | off | the OTLP/HTTP base URL; `/v1/traces` is added |
 | `telemetry.headers_secret` | none | the variable holding the OTLP headers |
 | `telemetry.service_name` | `plywood` | the trace's `service.name` |

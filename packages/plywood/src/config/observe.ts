@@ -6,6 +6,8 @@
  *   notify.teams.webhook   the same for Microsoft Teams
  *   notify.webhook         { url, key }: the variables holding a generic
  *                          webhook's URL and the key its events are signed with
+ *   notify.relay_name      the relay's name as people mention it in Teams, so a
+ *                          waiting wave's card spells out `@<name> approve ...`
  *   notify.on              wave-waiting, up-refused, up-failed, drift
  *                          (default: all four)
  *   notify.relay           the variable holding the relay key: a waiting
@@ -52,6 +54,8 @@ export interface TelemetrySettings {
 }
 
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** A Teams mention, as chant's notify config takes `relayName`: one line of at most 80 characters, without @, < or >. */
+const RELAY_NAME = /^[^\s@<>](?:[^\r\n@<>]{0,78}[^\s@<>])?$/;
 export const DEFAULT_SERVICE_NAME = "plywood";
 
 /** The report URL schemes chant reads (`pr-report-url`, chant#4554). */
@@ -77,6 +81,7 @@ export function chantNotifyOf(doc: RawConfig): NotifyConfig | undefined {
     ...(typeof teams === "string" ? { teams } : {}),
     ...(on ? { events: [...new Set(on.map((w) => NOTIFY_EVENTS[w]))] } : {}),
     ...(typeof n.relay === "string" ? { relay: n.relay } : {}),
+    ...(typeof n.relay_name === "string" ? { relayName: n.relay_name } : {}),
   };
   return out.webhook || out.slack || out.teams ? out : undefined;
 }
@@ -126,6 +131,7 @@ export const observe: ConfigGroup = {
         webhook_key: { type: "string", pattern: VARIABLE.source, description: "The variable holding the key the webhook's events are signed with." },
         events: { type: "array", items: { type: "string", enum: Object.keys(EVENT_WORDS_OF) }, description: "The events to send: waiting, refused, failed, drift. Default: all of them." },
         relay_key: { type: "string", pattern: VARIABLE.source, description: "The variable holding the relay key." },
+        relay_name: { type: "string", pattern: RELAY_NAME.source, description: "The relay's name as people mention it in Teams. A waiting wave's Teams card then spells out the whole reply that approves it. Needs relay_key and teams." },
         on: { type: "array", items: { type: "string", enum: Object.keys(NOTIFY_EVENTS) }, description: "The events to send. Default: all of them." },
         relay: { type: "string", pattern: VARIABLE.source, description: "The variable holding the relay key. A waiting wave's Slack and Teams messages then carry the approval that plywood notify relay records." },
       },
@@ -159,11 +165,16 @@ export const observe: ConfigGroup = {
     if (n !== undefined) {
       if (!isObject(n)) out.push(error("notify", "must be a mapping of slack, teams, webhook and on"));
       else {
-        out.push(...onlyKeys(n, ["slack", "teams", "webhook", "on", "relay"], "notify"));
+        out.push(...onlyKeys(n, ["slack", "teams", "webhook", "on", "relay", "relay_name"], "notify"));
         if (n.relay !== undefined) {
           out.push(...variable(n.relay, "notify.relay"));
           // The relay answers a click in Slack or a reply in Teams; the generic webhook has neither.
           if (n.slack === undefined && n.teams === undefined) out.push(error("notify.relay", "needs notify.slack or notify.teams: approvals come back from a chat message"));
+        }
+        if (n.relay_name !== undefined) {
+          if (typeof n.relay_name !== "string" || !RELAY_NAME.test(n.relay_name)) out.push(error("notify.relay_name", "is the relay's name as Teams mentions it: one line of at most 80 characters without @, < or >"));
+          if (n.relay === undefined) out.push(error("notify.relay_name", "needs notify.relay_key: without it no message carries an approval"));
+          if (n.teams === undefined) out.push(error("notify.relay_name", "needs notify.teams: the name goes in a Teams card's reply"));
         }
         for (const chat of ["slack", "teams"] as const) {
           const c = n[chat];

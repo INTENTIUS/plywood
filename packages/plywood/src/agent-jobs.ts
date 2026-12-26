@@ -117,14 +117,25 @@ export function driftOpFields(chant: ChantProduct, doc: RawConfig, op: string, r
   return { ...(runner !== undefined ? { runner } : {}), ...(agent ? { agent } : {}) };
 }
 
+/**
+ * On GitLab, the file of one Op's jobs. chant names every Op file
+ * `ops.gitlab-ci.yml` there unless told otherwise, and each run of its
+ * generator writes one, so the drift jobs keep that name and each agent's
+ * jobs take their own.
+ */
+export function ownOpsFile(forge: ForgeKind, op: string): { opsFileName?: string } {
+  return forge === "gitlab" ? { opsFileName: `${op}.gitlab-ci.yml` } : {};
+}
+
 /** The agent's spec file: productPipelineJobs' Op spec, with plywood's image and lines. */
-export function agentOpSpec(spec: ScheduledOpSpec, doc: RawConfig): { ops: unknown[]; options: Record<string, unknown> } {
+export function agentOpSpec(spec: ScheduledOpSpec, doc: RawConfig, forge: ForgeKind = "github"): { ops: unknown[]; options: Record<string, unknown> } {
   const p = toChantSettings({ doc }).pipeline;
   const engine = chantPipelineOptions({ ...(p.image ? { image: p.image } : {}), ...(p.engineSetup ? { engineSetup: p.engineSetup } : {}) });
   const runner = stageRunner(p.runner, "preview");
   return {
     ops: [{ ...spec, ...(runner !== undefined && spec.runner === undefined ? { runner } : {}) }],
     options: {
+      ...ownOpsFile(forge, spec.name),
       ...(engine.beforeScript ? { beforeScript: engine.beforeScript } : {}),
       ...(engine.image ? { image: engine.image } : {}),
     },
@@ -164,7 +175,7 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
     return table.done;
   }
   if (writeIfChanged(io.cwd, AGENT_OP_FILE, agentOpFile())) io.err(`${PRODUCT} ci: wrote ${AGENT_OP_FILE}; commit it with the workflow`);
-  if (writeIfChanged(io.cwd, AGENT_SPEC_FILE, JSON.stringify(agentOpSpec(spec, doc), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${AGENT_SPEC_FILE}`);
+  if (writeIfChanged(io.cwd, AGENT_SPEC_FILE, JSON.stringify(agentOpSpec(spec, doc, forge), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${AGENT_SPEC_FILE}`);
   const outDir = OP_OUTPUT_DIR[forge];
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", AGENT_SPEC_FILE, "--output", outDir], forAgent);
   if (code !== table.done) return code;

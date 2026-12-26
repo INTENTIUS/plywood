@@ -270,9 +270,9 @@ export const WORKFLOW_FILE: Readonly<Record<ForgeKind, string>> = {
   gitlab: ".gitlab-ci.yml",
 };
 
-/** The waves spec the merge applies, `.chant/op-waves/pulumi-up.spec.json`, when the repository has one. */
-export function readWavesSpec(cwd: string): OpWavesSpec | undefined {
-  const file = join(cwd, ".chant/op-waves", `${OP_NAME}.spec.json`);
+/** The waves spec the merge applies, `.chant/op-waves/pulumi-up.spec.json`, or a stage's (`plywood-<stage>`), when the repository has one. */
+export function readWavesSpec(cwd: string, name: string = OP_NAME): OpWavesSpec | undefined {
+  const file = join(cwd, ".chant/op-waves", `${name}.spec.json`);
   return existsSync(file) ? (unwrapWavesSpec(JSON.parse(readFileSync(file, "utf8"))) as OpWavesSpec) : undefined;
 }
 
@@ -449,31 +449,41 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     }
     if (!json && controlled.repo !== undefined) io.err(`  control   after ${applyWhenOf(config.doc) === "release" ? "the first environment's promote" : "the last wave"}, tells ${controlled.repo} how the waves ended`);
     if (dryRun) return table.done;
-    const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });
-    const code = written.status === "failed" ? table.failed : table.done;
-    if (!json && written.kept.length) io.err(`  kept your own jobs: ${written.kept.join(", ")}`);
-    if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept }));
-    if (code !== table.done) {
-      io.err(`${PRODUCT} ci: chant's generator wrote no ${output}, and any file there before is as it was: ${written.error}`);
+    /** The workflow files beside the pull request's. */
+    const others = async (): Promise<number> => {
+      const wavesCode = promoted
+        ? await pipelineJobs(false)
+        : waveJobs
+          ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...mergeJobsOf(plan), ...noteScheduleOf(plan), ...recordPlansLogin(waveIdentity, waveJobs.spec) })
+          : table.done;
+      if (wavesCode !== table.done) return wavesCode;
+      // The scheduled drift jobs, when plywood.yml sets drift.schedule (plywood#8).
+      const driftCode = await writeDriftJobs(chant, forge, config.doc, plan.words, table, io, env);
+      if (driftCode !== table.done) return driftCode;
+      // The review agent's jobs, when plywood.yml sets review (plywood#19).
+      const reviewCode = await writeReviewJobs(chant, forge, config.doc, plan.words, table, io);
+      if (reviewCode !== table.done) return reviewCode;
+      // The agent's jobs, when plywood.yml sets agent.comment (plywood#19, chant#4616).
+      const agentCode = await writeAgentJobs(chant, forge, env, config.doc, plan.words, table, io);
+      if (agentCode !== table.done) return agentCode;
+      // The agents a production alert, a failed update and a schedule start, when plywood.yml sets them (plywood#157, chant#5329, chant#5357).
+      return writeTriggerAgentJobs(chant, forge, config.doc, plan.words, table, io);
+    };
+    const pullRequest = async (): Promise<number> => {
+      const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });
+      const code = written.status === "failed" ? table.failed : table.done;
+      if (!json && written.kept.length) io.err(`  kept your own jobs: ${written.kept.join(", ")}`);
+      if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept }));
+      if (code !== table.done) io.err(`${PRODUCT} ci: chant's generator wrote no ${output}, and any file there before is as it was: ${written.error}`);
       return code;
+    };
+    // GitLab's root file admits the pipelines of the files it includes, so it is written after them.
+    const steps = forge === "gitlab" ? [others, pullRequest] : [pullRequest, others];
+    for (const step of steps) {
+      const code = await step();
+      if (code !== table.done) return code;
     }
-    const wavesCode = promoted
-      ? await pipelineJobs(false)
-      : waveJobs
-        ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...mergeJobsOf(plan), ...recordPlansLogin(waveIdentity, waveJobs.spec) })
-        : table.done;
-    if (wavesCode !== table.done) return wavesCode;
-    // The scheduled drift jobs, when plywood.yml sets drift.schedule (plywood#8).
-    const driftCode = await writeDriftJobs(chant, forge, config.doc, plan.words, table, io, env);
-    if (driftCode !== table.done) return driftCode;
-    // The review agent's jobs, when plywood.yml sets review (plywood#19).
-    const reviewCode = await writeReviewJobs(chant, forge, config.doc, plan.words, table, io);
-    if (reviewCode !== table.done) return reviewCode;
-    // The agent's jobs, when plywood.yml sets agent.comment (plywood#19, chant#4616).
-    const agentCode = await writeAgentJobs(chant, forge, env, config.doc, plan.words, table, io);
-    if (agentCode !== table.done) return agentCode;
-    // The agents a production alert, a failed update and a schedule start, when plywood.yml sets them (plywood#157, chant#5329, chant#5357).
-    return writeTriggerAgentJobs(chant, forge, config.doc, plan.words, table, io);
+    return table.done;
   });
 }
 
@@ -500,6 +510,12 @@ export function repositoryUses(doc: RawConfig, image: string | undefined): NonNu
 export function mergeJobsOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "staleNotes" | "applyStatus"> {
   const { staleNotes, applyStatus } = plan.jobs.waves?.pipeline ?? {};
   return { ...(staleNotes ? { staleNotes } : {}), ...(applyStatus ? { applyStatus } : {}) };
+}
+
+/** On GitLab, the note poll's schedule, which the waves' resume job leaves to the poll. */
+export function noteScheduleOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "noteSchedule"> {
+  const noteSchedule = plan.jobs.waves?.pipeline.noteSchedule;
+  return noteSchedule ? { noteSchedule } : {};
 }
 
 /** The job that records a merge which updates nothing, as the pull request workflow on `forge` names it. */

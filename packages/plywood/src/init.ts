@@ -101,7 +101,7 @@ import {
 import { repositoryPipeline, writeWorkflow } from "./init/workflow";
 import { reviewSuffixOf } from "./review-stacks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
-import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, mergeJobsOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
+import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, mergeJobsOf, noteScheduleOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
 import { orderLines, orderWaves, stackOrder } from "./stack-order";
 import { importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
@@ -702,7 +702,7 @@ async function workflowStep(
   if ("error" in controlled) return [{ file: output, status: "failed", note: `control: ${controlled.error}` }];
   const waveJobs = controlled.waves;
   const identity = settings.ci.identity;
-  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promoted ? { ...mergeJobsOf(plan), ...(waveJobs ? recordPlansLogin(identity ? { cloud: identity.cloud, env } : undefined, waveJobs.spec) : {}) } : {}) };
+  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promoted ? { ...mergeJobsOf(plan), ...noteScheduleOf(plan), ...(waveJobs ? recordPlansLogin(identity ? { cloud: identity.cloud, env } : undefined, waveJobs.spec) : {}) } : {}) };
   const out: InitFile[] = spec
     ? [
         put(root, WAVES_SPEC_FILE, wavesSpecText((promoted ? plan?.jobs.waves : waveJobs)?.spec ?? spec, engine), opts.dryRun),
@@ -712,10 +712,19 @@ async function workflowStep(
     : [];
   if (!plan) return [...out, { file: output, status: "failed", ...(problem ? { note: problem } : {}) }];
   if (opts.dryRun) return [...out, { file: output, status: "skipped", note: "--dry-run: chant's generator was not run" }];
-  const written = await writeWorkflow({ root, forge, env, output, options: plan.options });
-  if (written.status === "failed") return [...out, { file: output, status: "failed", note: `chant's generator refused, and any file there before is as it was: ${written.error}` }];
-  const notes = [...(written.kept.length ? [`kept your own jobs: ${written.kept.join(", ")}`] : []), ...plan.notes];
-  out.push({ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) });
+  /** The pull request workflow; false when chant's generator refused it. */
+  const pullRequest = async (): Promise<boolean> => {
+    const written = await writeWorkflow({ root, forge, env, output, options: plan.options });
+    if (written.status === "failed") {
+      out.push({ file: output, status: "failed", note: `chant's generator refused, and any file there before is as it was: ${written.error}` });
+      return false;
+    }
+    const notes = [...(written.kept.length ? [`kept your own jobs: ${written.kept.join(", ")}`] : []), ...plan.notes];
+    out.push({ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) });
+    return true;
+  };
+  // GitLab's root file admits the pipelines of the files it includes, so it is written after them.
+  if (forge !== "gitlab" && !(await pullRequest())) return out;
   if (waveJobs && promoted) {
     // plywood#156: under promotion, .chant/pipeline.ts and chant's pipeline workflows, as plywood ci writes them.
     const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
@@ -726,6 +735,7 @@ async function workflowStep(
     const code = await writeWaveJobs(chant, forge, waveJobs, plan.words, table, { ...io, cwd: root }, engine);
     if (code !== table.done) out.push({ file: WAVES_OUTPUT_DIR[forge], status: "failed", note: `the waves workflow: chant exited ${code}` });
   }
+  if (forge === "gitlab") await pullRequest();
   return out;
 }
 

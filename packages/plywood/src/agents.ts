@@ -27,6 +27,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { McpToolContribution, ProductMcpContext, ProductMcpHook } from "@intentius/chant/product/api";
+import { ownOpsFile } from "./agent-jobs";
 import { toChantSettings } from "./chant-config";
 import { type ChantProduct, type ForgeKind } from "./chant-product";
 import { configCheck } from "./config-check";
@@ -210,7 +211,7 @@ export function reviewOpFile(doc: RawConfig): string {
 }
 
 /** chant's scheduled Op spec for the review jobs. */
-export function reviewOpSpec(doc: RawConfig): { ops: unknown[]; options: Record<string, unknown> } {
+export function reviewOpSpec(doc: RawConfig, forge: ForgeKind = "github"): { ops: unknown[]; options: Record<string, unknown> } {
   const settings = toChantSettings({ doc });
   const p = settings.pipeline;
   const engine = chantPipelineOptions({ ...(p.image ? { image: p.image } : {}), ...(p.engineSetup ? { engineSetup: p.engineSetup } : {}) });
@@ -223,6 +224,7 @@ export function reviewOpSpec(doc: RawConfig): { ops: unknown[]; options: Record<
       },
     ],
     options: {
+      ...ownOpsFile(forge, REVIEW_OP),
       ...(engine.beforeScript ? { beforeScript: engine.beforeScript } : {}),
       ...(engine.image ? { image: engine.image } : {}),
     },
@@ -243,7 +245,7 @@ function writeIfChanged(cwd: string, file: string, text: string): boolean {
 export async function writeReviewJobs(chant: ChantProduct, forge: ForgeKind, doc: RawConfig, words: ProductWordsInput, table: ExitTable, io: StageIo): Promise<number> {
   if (!reviewOf(doc)) return table.done;
   if (writeIfChanged(io.cwd, REVIEW_OP_FILE, reviewOpFile(doc))) io.err(`${PRODUCT} ci: wrote ${REVIEW_OP_FILE}; commit it with the workflow`);
-  if (writeIfChanged(io.cwd, REVIEW_SPEC_FILE, JSON.stringify(reviewOpSpec(doc), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${REVIEW_SPEC_FILE}`);
+  if (writeIfChanged(io.cwd, REVIEW_SPEC_FILE, JSON.stringify(reviewOpSpec(doc, forge), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${REVIEW_SPEC_FILE}`);
   const outDir = OP_OUTPUT_DIR[forge];
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", REVIEW_SPEC_FILE, "--output", outDir], words);
   if (code !== table.done) return code;

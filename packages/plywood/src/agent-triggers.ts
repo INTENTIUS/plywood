@@ -121,7 +121,7 @@ export async function writeTriggerAgentJobs(chant: ChantProduct, forge: ForgeKin
     }
     const specFile = triggerSpecFile(t);
     if (writeIfChanged(io.cwd, triggerOpFile(t), triggerOpFileText(t))) io.err(`${PRODUCT} ci: wrote ${triggerOpFile(t)}; commit it with the workflow`);
-    if (writeIfChanged(io.cwd, specFile, JSON.stringify(agentOpSpec(spec, doc), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${specFile}`);
+    if (writeIfChanged(io.cwd, specFile, JSON.stringify(agentOpSpec(spec, doc, forge), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${specFile}`);
     const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", specFile, "--output", outDir], forAgent);
     if (code !== table.done) return code;
     const dir = join(io.cwd, outDir);

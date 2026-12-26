@@ -8,15 +8,16 @@
  * (`keepOwnJobs`, chant#4769), and says whether anything changed. The old
  * file stays as it is when the generator refuses.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { keepOwnJobs } from "@intentius/chant/ci-own-jobs";
+import { GENERATED_MARKER } from "@intentius/chant/discovery/files";
 import { readDeclarationText } from "@intentius/chant/components/product-hooks";
 import type { ForgeKind, ProductPipelineOptions } from "../chant-product";
 import { PRODUCT } from "../words";
 
 /** What chant's product plan generators take: the pipeline's options, with the plan, and the image and lines every job runs. */
-export type WorkflowOptions = ProductPipelineOptions & { productPlan: NonNullable<ProductPipelineOptions["productPlan"]>; image?: string; beforeScript?: string[]; header?: string[] };
+export type WorkflowOptions = ProductPipelineOptions & { productPlan: NonNullable<ProductPipelineOptions["productPlan"]>; image?: string; beforeScript?: string[]; header?: string[]; includedFiles?: string[] };
 
 /** What the repository says about its pull request jobs, in chant's options. */
 export interface RepositoryPipeline {
@@ -109,6 +110,25 @@ export interface WriteWorkflowResult {
   error?: string;
 }
 
+/**
+ * The text of each GitLab file chant generated beside the root file: the
+ * waves, a stage's waves, the promotes and rechecks, the scheduled drift
+ * jobs and the agents'. GitLab creates a pipeline from the root's
+ * `workflow: rules` alone, so chant's generator reads which pipelines these
+ * files have jobs for and admits those, and no other.
+ */
+export function includedGitlabFiles(root: string, rootFile: string): string[] {
+  return readdirSync(root)
+    .filter((f) => f.endsWith(".gitlab-ci.yml") && f !== ".gitlab-ci.yml" && join(root, f) !== rootFile)
+    .sort()
+    .map((f) => readFileSync(join(root, f), "utf8"))
+    .filter((text) => (text.split("\n", 1)[0] ?? "").includes(GENERATED_MARKER));
+}
+
+/**
+ * Writes the workflow file. On GitLab it goes last, after the files it
+ * includes ({@link includedGitlabFiles}).
+ */
 export async function writeWorkflow(input: WriteWorkflowInput): Promise<WriteWorkflowResult> {
   const file = isAbsolute(input.output) ? input.output : join(input.root, input.output);
   const previous = existsSync(file) ? readFileSync(file, "utf8") : undefined;
@@ -116,7 +136,8 @@ export async function writeWorkflow(input: WriteWorkflowInput): Promise<WriteWor
   let kept: string[];
   try {
     const bin = input.options.words.bin;
-    ({ text, kept } = keepOwnJobs(previous, await renderWorkflow(input.forge, input.env, input.options), input.forge, { bins: bin ? [bin] : [PRODUCT] }));
+    const options = input.forge === "gitlab" ? { ...input.options, includedFiles: includedGitlabFiles(input.root, file) } : input.options;
+    ({ text, kept } = keepOwnJobs(previous, await renderWorkflow(input.forge, input.env, options), input.forge, { bins: bin ? [bin] : [PRODUCT] }));
   } catch (e) {
     return { file, status: "failed", kept: [], error: (e as Error).message };
   }

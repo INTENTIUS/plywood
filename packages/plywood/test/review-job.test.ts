@@ -48,7 +48,7 @@ async function review(forge: Forge): Promise<{ text: string; job: Job }> {
   } finally {
     process.chdir(was);
   }
-  const file = readdirSync(join(dir, DIRS[forge])).find((f) => (forge === "gitlab" ? f === "shop-ops.gitlab-ci.yml" : f.includes("plywood-review")))!;
+  const file = readdirSync(join(dir, DIRS[forge])).find((f) => (forge === "gitlab" ? f === "shop-plywood-review.gitlab-ci.yml" : f.includes("plywood-review")))!;
   const text = readFileSync(join(dir, DIRS[forge], file), "utf8");
   const doc = parseYAML(text) as { jobs?: Record<string, Job> } & Record<string, Job>;
   return { text, job: forge === "gitlab" ? doc["shop-plywood-review"]! : doc.jobs!["plywood-review"]! };

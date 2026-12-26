@@ -26,7 +26,6 @@ import {
   imageReference,
   installLine,
   parsePlugin,
-  recordedSha256,
   TOOL_VERSIONS,
 } from "../src/images";
 import { publishedImage } from "./published-image";
@@ -35,13 +34,13 @@ const ROOT = join(import.meta.dirname, "../../..");
 const settings = (text: string) => toChantSettings(parseConfig(text));
 const problems = (text: string) => checkConfig(parseConfig(text));
 const errors = (text: string) => problems(text).filter((p) => p.severity === "error");
-/** The sums a pin is checked against: plywood's record for a release chant records none for, else chant's. */
-const sumsOf = (tool: "pulumi" | "plunge" | "aws-cli", version: string) => recordedSha256(tool, version) ?? ciToolSha256(tool, version);
+/** The sums a pin is checked against: chant's. */
+const sumsOf = (tool: "pulumi" | "plunge" | "aws-cli", version: string) => ciToolSha256(tool, version);
 
 describe("engine pins", () => {
   it("pins stock Pulumi and plunge at published releases", () => {
     expect(TOOL_VERSIONS).toEqual({ pulumi: "3.277.0", plunge: "0.2.2" });
-    // Both pins have recorded sums for both architectures: chant's (CI_TOOL_SHA256), or plywood's for a release chant lacks.
+    // Both pins have recorded sums for both architectures: chant's (CI_TOOL_SHA256).
     for (const engine of ["pulumi", "plunge"] as const) {
       const sums = sumsOf(engine, TOOL_VERSIONS[engine]);
       for (const arch of ["amd64", "arm64"] as const) expect(sums[arch], `${engine} ${arch}`).toMatch(/^[0-9a-f]{64}$/);
@@ -159,7 +158,7 @@ describe("Dockerfiles", () => {
   it("verify each archive against the release checksums and chant's recorded sum", () => {
     const text = dockerfile("plunge");
     expect(text).toContain("ARG CHECKSUMS_URL=https://github.com/INTENTIUS/plunge/releases/download/plunge-v0.2.2/plunge-v0.2.2-checksums.txt");
-    expect(text).toContain(recordedSha256("plunge", "0.2.2")!.arm64);
+    expect(text).toContain(sumsOf("plunge", "0.2.2").arm64!);
     expect(text).toMatch(/^FROM node:22-bookworm-slim@sha256:[0-9a-f]{64}$/m);
     // Each download is checked in the same RUN line, before the node stage copies it.
     const fetches = text.split("\n").filter((l) => l.includes("curl -fsSL "));

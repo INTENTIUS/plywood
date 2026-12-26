@@ -32,7 +32,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { findConfig, loadConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
-import { REGISTRY } from "./images";
+import { PRODUCT_REGISTRY } from "@intentius/chant/product/image-ref";
 import { takeFlag, type StageIo } from "./stages";
 import { PRODUCT } from "./words";
 
@@ -189,7 +189,7 @@ export function imageNote(doc: Record<string, unknown>, version: string): string
   const image = doc.image;
   const name = typeof image === "string" ? image : isObject(image) && typeof image.name === "string" ? image.name : undefined;
   if (name === undefined) return undefined;
-  const m = new RegExp(`^${REGISTRY.replace(/[.]/g, "\\.")}/plywood-(pulumi|plunge):([^@]+)`).exec(name);
+  const m = new RegExp(`^${PRODUCT_REGISTRY.replace(/[.]/g, "\\.")}/plywood-(pulumi|plunge):([^@]+)`).exec(name);
   if (m && m[2].startsWith(`${version}-`)) return undefined;
   if (m) return `plywood.yml's image is plywood's ${m[1]} image at ${m[2]}; name the ${version} image in it (its tag starts ${version}-), or drop the key to take the release's own`;
   return `plywood.yml's image is your own (${name}); rebuild it FROM plywood's ${version} image and name the new digest in it`;

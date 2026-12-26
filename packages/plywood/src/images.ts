@@ -16,7 +16,7 @@
  *
  * Every install checks the release's own checksums file (plunge's
  * `plunge-v<ver>-checksums.txt`, Pulumi's `pulumi-<ver>-checksums.txt`), and
- * for the pinned releases also that the file lists the sha256 plywood
+ * for the pinned releases also that the file lists the sha256 chant
  * recorded, so a tampered checksums file fails the install as a tampered
  * archive does. The recorded sums are chant's (`CI_TOOL_SHA256` in
  * `@intentius/chant/ci-image`, chant#4784).
@@ -53,12 +53,11 @@ const digests: Record<string, string> = typeof __PLYWOOD_IMAGE_DIGESTS__ !== "un
 import * as ciImage from "@intentius/chant/ci-image";
 import { ciToolInstallLine, derivedImageDockerfile, productImageDockerfile, type ProductImageSpec } from "@intentius/chant/ci-image";
 import { plungeInstallLine, pulumiInstallLine } from "@intentius/chant-lexicon-pulumi/ci-setup";
+import { carriesImageSet, IMAGE_SETS, imageReference, inSet, PRODUCT_REGISTRY, productImage, productImageTag, type ImageRef, type ImageSet } from "@intentius/chant/product/image-ref";
 import type { ComponentPipelineOptions } from "@intentius/chant/product/api";
 import type { ChantRunner } from "./chant-config";
 
 export type EngineName = "pulumi" | "plunge";
-
-export const REGISTRY = "ghcr.io/intentius";
 
 /**
  * The two image sets a release publishes (plywood#181). `debian` is
@@ -66,11 +65,7 @@ export const REGISTRY = "ghcr.io/intentius";
  * Chainguard's `node` and `wolfi-base` (chant's `base: "chainguard"`), which
  * runs Node 26 and ends as user 65532. `image_base` in plywood.yml picks one.
  */
-export type ImageSet = "debian" | "chainguard";
-export const IMAGE_SETS: readonly ImageSet[] = ["debian", "chainguard"];
-
-/** The tag suffix of the Chainguard set: the same repository, `<version>-<engine><release>-chainguard`. */
-export const CHAINGUARD_TAG_SUFFIX = "-chainguard";
+export { IMAGE_SETS, imageReference, type ImageSet } from "@intentius/chant/product/image-ref";
 
 /** The first plywood release whose images include the Chainguard set, which a refusal names. */
 export const CHAINGUARD_IMAGES_SINCE = "0.4.2";
@@ -116,37 +111,6 @@ export const TOOL_VERSIONS: Readonly<Record<EngineName, string>> = {
  */
 export const IMAGE_PLUGINS: readonly PluginPin[] = [{ kind: "resource", name: "command", version: "1.3.0" }];
 
-/** The two architectures a release file is recorded for, in chant's ci-image words. */
-type Arch = "amd64" | "arm64";
-
-/**
- * The sha256 plywood records for a pinned release chant records none for
- * (chant's `CI_TOOL_SHA256` holds the others), by `<tool>-<version>` and
- * architecture. Pulumi's and plunge's are copied from `pulumi-<ver>-checksums.txt` and `plunge-v<ver>-checksums.txt` and
- * match the downloaded archives; the AWS CLI, which publishes no checksums
- * file, has the sums of its archives, whose signatures check against the AWS
- * CLI team's key. The images' fetch stage and every install line check them.
- */
-export const RECORDED_SHA256: Readonly<Record<string, Readonly<Record<Arch, string>>>> = {
-  "pulumi-3.277.0": {
-    amd64: "1e38f0fb69a14a326cf3acfaf975770e8de5d0771042f26292f0013d237b8393",
-    arm64: "b9c2708bd13ffdcba79f555a0532893a9b5a44efca8e225d171b8f7b605b16ce",
-  },
-  "plunge-0.2.2": {
-    amd64: "8e43586f39446c37f95c0c90c2d53ecd1f3249e994ab35b9275e2f998dc9ef21",
-    arm64: "36348959f4f5bbfef16aa49ce98b96446fda155a91299edae3df9f587a599ea9",
-  },
-  "aws-cli-2.42.1": {
-    amd64: "ff2631c32c5db291b099600f404bc493454ec66c125ff4604625da90480c1f47",
-    arm64: "98f5f03bb6508a06ce9d9d6d2db97932dce735f3b7ad85616324a95edf4b815f",
-  },
-};
-
-/** plywood's recorded sums for `tool` at `version`, or undefined when chant's are the ones to use. */
-export function recordedSha256(tool: EngineName | "aws-cli", version: string): Readonly<Record<Arch, string>> | undefined {
-  return RECORDED_SHA256[`${tool}-${version}`];
-}
-
 /** Where plywood's images and install lines keep each release: the `engineRoot` a pinned step names. */
 export const ENGINE_ROOT = "/opt/plywood";
 
@@ -170,10 +134,8 @@ export function engineBin(engine: EngineName, version: string): string {
 export function installLine(engine: EngineName, version: string, link = true, set: ImageSet = "debian"): string {
   // The Chainguard set has no curl and its user cannot write /usr/local/bin: node downloads, and the link goes
   // into /opt/plywood/bin, which the image puts first on PATH and its user can make (chant's ciToolInstallLine).
-  const sums = recordedSha256(engine, version);
-  if (set === "chainguard") return ciToolInstallLine(engine, version, { root: ENGINE_ROOT, link, binDir: CHAINGUARD_BIN_DIR, download: "node", ...(sums ? { sha256: sums } : {}) });
-  // The pulumi lexicon names the architectures as Pulumi's archives do: x64 for amd64.
-  const options = { root: ENGINE_ROOT, link, ...(sums ? { sha256: { x64: sums.amd64, arm64: sums.arm64 } } : {}) };
+  if (set === "chainguard") return ciToolInstallLine(engine, version, { root: ENGINE_ROOT, link, binDir: CHAINGUARD_BIN_DIR, download: "node" });
+  const options = { root: ENGINE_ROOT, link };
   return engine === "pulumi" ? pulumiInstallLine(version, options) : plungeInstallLine(version, options);
 }
 
@@ -199,13 +161,6 @@ export function installLines(pins: readonly EnginePin[], set: ImageSet = "debian
   return out;
 }
 
-export interface ImageRef {
-  repository: string;
-  tag: string;
-  /** The registry digest, known once the image is published. */
-  digest?: string;
-}
-
 /** The image name for an engine. */
 export function imageName(engine: EngineName): string {
   return `plywood-${engine}`;
@@ -213,15 +168,12 @@ export function imageName(engine: EngineName): string {
 
 /** The tag: plywood's version and the engine release it carries, with `-chainguard` on the Chainguard set's. */
 export function imageTag(engine: EngineName, version = PLYWOOD_VERSION, set: ImageSet = "debian"): string {
-  return `${version}-${engine}${TOOL_VERSIONS[engine]}${set === "chainguard" ? CHAINGUARD_TAG_SUFFIX : ""}`;
+  return productImageTag(version, [[engine, TOOL_VERSIONS[engine]]], set);
 }
 
 /** The image a job for `engine` runs in, from `set`. */
 export function imageFor(engine: EngineName, table: Record<string, string> = digests, set: ImageSet = "debian"): ImageRef {
-  const repository = `${REGISTRY}/${imageName(engine)}`;
-  const tag = imageTag(engine, PLYWOOD_VERSION, set);
-  const digest = table[`${repository}:${tag}`];
-  return { repository, tag, ...(digest ? { digest } : {}) };
+  return productImage(imageName(engine), imageTag(engine, PLYWOOD_VERSION, set), table);
 }
 
 /** Tests stand in a release's digest table. `reset` goes back to the one the build carries. */
@@ -242,9 +194,7 @@ export function publishedImageFor(engine: EngineName, set: ImageSet): ImageRef {
  * so nothing stops it.
  */
 export function imageSetRefusal(set: ImageSet): string | undefined {
-  if (set !== "chainguard") return undefined;
-  const keys = Object.keys(active);
-  if (keys.length === 0 || keys.some((k) => k.endsWith(CHAINGUARD_TAG_SUFFIX))) return undefined;
+  if (carriesImageSet(set, active)) return undefined;
   return `plywood ${PLYWOOD_VERSION} publishes no Chainguard images, so its digest table has none to name; ${CHAINGUARD_IMAGES_SINCE} is the first release that does (plywood upgrade ${CHAINGUARD_IMAGES_SINCE}), or name your own image in image`;
 }
 
@@ -264,30 +214,22 @@ export const ENGINES: readonly EngineName[] = ["pulumi", "plunge"];
 
 /** Where the image's Dockerfile is, from the repository root: the Chainguard set has a directory beside the Debian one. */
 export function imageDockerfilePath(engine: EngineName, set: ImageSet = "debian"): string {
-  return `images/${imageName(engine)}${set === "chainguard" ? "-chainguard" : ""}/Dockerfile`;
+  return `images/${inSet(imageName(engine), set)}/Dockerfile`;
 }
 
 /** The images a release builds: each engine's image in each set, Debian first. The name is the engine's, with `-chainguard` on the Chainguard set's. */
 export function releaseImages(): ReleaseImage[] {
   return IMAGE_SETS.flatMap((set) =>
     ENGINES.map((engine) => ({
-      name: set === "chainguard" ? `${engine}${CHAINGUARD_TAG_SUFFIX}` : engine,
+      name: inSet(engine, set),
       engine,
       set,
       dockerfile: imageDockerfilePath(engine, set),
-      repository: `${REGISTRY}/${imageName(engine)}`,
+      repository: `${PRODUCT_REGISTRY}/${imageName(engine)}`,
       tag: (version?: string) => imageTag(engine, version, set),
     })),
   );
 }
-
-/** How a pipeline names the image: by digest when it is known, with the tag kept beside it. */
-export function imageReference(ref: ImageRef): string {
-  return ref.digest ? `${ref.repository}:${ref.tag}@${ref.digest}` : `${ref.repository}:${ref.tag}`;
-}
-
-/** A full image digest, as a pipeline pins one. */
-export const DIGEST = /@sha256:[0-9a-f]{64}$/;
 
 // ---------------------------------------------------------------------------
 // The images' Dockerfiles, which `chant dev render src/images.ts dockerfiles` writes.
@@ -338,8 +280,8 @@ export function imageSpec(engine: EngineName, set: ImageSet = "debian"): Product
     source: "https://github.com/INTENTIUS/plywood",
     ...(chainguard ? { base: "chainguard" as const } : {}),
     tools: [
-      { tool: engine, version, checksumsArg: "CHECKSUMS_URL", ...sha256Of(engine, version) },
-      { tool: "aws-cli", version: AWS_CLI_VERSION, ...sha256Of("aws-cli", AWS_CLI_VERSION) },
+      { tool: engine, version, checksumsArg: "CHECKSUMS_URL" },
+      { tool: "aws-cli", version: AWS_CLI_VERSION },
     ],
     toolRoot: ENGINE_ROOT,
     // The Chainguard set's job installs link into CHAINGUARD_BIN_DIR, ahead of the image's own /usr/local/bin.
@@ -353,12 +295,6 @@ export function imageSpec(engine: EngineName, set: ImageSet = "debian"): Product
     bundle: { tarball, check: "plywood --version" },
     versionArg: RELEASE_LABEL_ARG,
   };
-}
-
-/** plywood's recorded sums as an image tool's `sha256`, or nothing when chant records the release. */
-function sha256Of(tool: EngineName | "aws-cli", version: string): { sha256?: Record<Arch, string> } {
-  const sums = recordedSha256(tool, version);
-  return sums ? { sha256: { ...sums } } : {};
 }
 
 /** The comment lines on top of each rendered Dockerfile. */

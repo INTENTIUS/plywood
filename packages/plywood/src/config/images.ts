@@ -18,8 +18,9 @@
  * install lines are src/images.ts's (chant's for a linked release) and check
  * the release checksums.
  */
+import { IMAGE_DIGEST } from "@intentius/chant/product/image-ref";
 import { withVocabularyKeys } from "./vocabulary";
-import { DIGEST, ENGINE_ROOT, IMAGE_SETS, imageReference, imageSetRefusal, installLines, engineBin, parsePlugin, PLUGIN, publishedImageFor, TOOL_VERSIONS, type EngineName, type EnginePin, type ImageSet } from "../images";
+import { ENGINE_ROOT, IMAGE_SETS, imageReference, imageSetRefusal, installLines, engineBin, parsePlugin, PLUGIN, publishedImageFor, TOOL_VERSIONS, type EngineName, type EnginePin, type ImageSet } from "../images";
 import type { ChantRunner } from "../chant-config";
 import { error, isObject, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type JsonSchema, type RawConfig } from "./types";
 
@@ -105,7 +106,7 @@ function runnersProblems(v: unknown, forge: unknown): ConfigProblem[] {
 function imageProblems(v: unknown): ConfigProblem[] {
   if (v === undefined) return [];
   const unpinned = (name: string): ConfigProblem[] =>
-    DIGEST.test(name) ? [] : [warning("image", `${name} is not pinned by digest, so a push to its tag changes what the jobs run; name it as <image>@sha256:<digest>`)];
+    IMAGE_DIGEST.test(name) ? [] : [warning("image", `${name} is not pinned by digest, so a push to its tag changes what the jobs run; name it as <image>@sha256:<digest>`)];
   if (typeof v === "string") return v.trim() === "" ? [error("image", "must be an image reference")] : unpinned(v);
   if (!isObject(v)) return [error("image", `must be an image reference, or a map of ${IMAGE_KEYS.join(", ")}`)];
   const out = onlyKeys(v, IMAGE_KEYS, "image");

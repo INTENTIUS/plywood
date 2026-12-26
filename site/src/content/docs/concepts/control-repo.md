@@ -9,7 +9,7 @@ A control repo is an ordinary repository that sets the approvers and the engine 
 control: github.com/acme/infra-control
 ```
 
-The control repo keeps one entry per repository, and one for the defaults, as records on its ledger. An entry holds `plywood.yml` keys: `gate`, `approval`, `approval_rules`, `pulumi`, `plunge` and `image`. A reviewed `control.yml` on the control repo's default branch carries the changes, and its pipeline writes them with `plywood control import control.yml`.
+The control repo keeps one entry per repository, and one for the defaults, as records on its ledger. An entry holds `plywood.yml` keys, such as `gate`, `approval_rules`, `pulumi`, `policy`, `drift` or `runner`. It takes every key but `control`, since each repository names its own control repo. An entry's key replaces that whole key in the repository's `plywood.yml`. Each entry is checked as a `plywood.yml` of its own. A reviewed `control.yml` on the control repo's default branch carries the changes, and its pipeline writes them with `plywood control import control.yml`.
 
 `plywood control reconcile --apply` then opens a pull request on each repository whose `plywood.yml` differs from its entry. Nothing writes a repository's default branch.
 

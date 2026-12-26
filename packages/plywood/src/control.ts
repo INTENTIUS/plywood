@@ -30,9 +30,8 @@
  * generator adds the job that tells the control repo how the waves ended,
  * so the repository needs no dispatch job of its own.
  *
- * An entry's settings are plywood.yml keys, only those in CONTROLLED_KEYS:
- * the gate, the approvers (approval, approval_rules) and the pins (pulumi,
- * plunge, image). Entries are records on the control repo's ledger; nothing
+ * An entry's settings are plywood.yml keys, any of them but `control`: the
+ * repository names its own control repo. Entries are records on the control repo's ledger; nothing
  * here writes git, and nothing pushes: the commands say what to push.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -42,6 +41,7 @@ import { emitYAMLEntry, parseYAML } from "@intentius/chant/yaml";
 import { checkConfig, CONFIG_NAMES, findConfig, loadConfig, parseConfig, type RawConfig } from "./config/index";
 import { applyWhenOf } from "./config/apply";
 import { controlOf } from "./config/control";
+import { readVocabulary } from "./config/vocabulary";
 import { FORGES } from "./config/routing";
 import { isObject } from "./config/types";
 import type { ExitTable } from "./exit-codes";
@@ -54,8 +54,11 @@ import type { CiControlModule, ControlFileChange, ControlSettingsValidator, Cont
 
 export type { CiControlModule as ChantControl } from "@intentius/chant/product/api";
 
-/** The plywood.yml keys a control repo sets for a repository. */
-export const CONTROLLED_KEYS = ["gate", "approval", "approval_rules", "pulumi", "plunge", "image"] as const;
+/** The plywood.yml key a repository keeps to itself: which control repo it answers to. */
+export const OWN_KEY = "control";
+
+/** The top-level keys with two spellings: an entry's one takes the place of the repository's other. */
+const SPELLED_TWICE: readonly (readonly [string, string])[] = [["ephemeral", "review_stacks"], ["runner", "runners"]];
 
 type Settings = Record<string, unknown>;
 
@@ -137,10 +140,9 @@ export function setChantControlForTests(fake: CiControlModule | "reset"): void {
 /** The problems with an entry's settings, as plywood.yml's checks see those keys. */
 export const validateControlSettings: ControlSettingsValidator = (_entry, _project, settings) => {
   const out: string[] = [];
-  for (const key of Object.keys(settings)) {
-    if (!(CONTROLLED_KEYS as readonly string[]).includes(key)) out.push(`${key} is not a key a control repo sets; it sets ${CONTROLLED_KEYS.join(", ")}`);
-  }
-  for (const p of checkConfig({ doc: settings })) if (p.severity === "error") out.push(`${p.key} ${p.message}`);
+  if (OWN_KEY in settings) out.push(`${OWN_KEY} is not a key a control repo sets; each repository names its own control repo`);
+  const { [OWN_KEY]: _own, ...rest } = settings;
+  for (const p of checkConfig({ doc: readVocabulary(rest), written: rest })) if (p.severity === "error") out.push(`${p.key} ${p.message}`);
   return out;
 };
 
@@ -343,10 +345,14 @@ async function controlEntries(chant: CiControlModule, sub: string, args: string[
 export function controlledConfigText(existing: string | undefined, settings: Settings): string | undefined {
   const parsed = existing ? parseConfig(existing) : undefined;
   const doc: RawConfig = parsed ? (parsed.written ?? parsed.doc) : {};
-  const changed = CONTROLLED_KEYS.some((k) => k in settings && JSON.stringify(doc[k]) !== JSON.stringify(settings[k]));
+  const keys = Object.keys(settings).filter((k) => k !== OWN_KEY);
+  const changed = keys.some((k) => JSON.stringify(doc[k]) !== JSON.stringify(settings[k]));
   if (!changed && existing !== undefined) return undefined;
   const next: RawConfig = { ...doc };
-  for (const k of CONTROLLED_KEYS) if (k in settings) next[k] = settings[k];
+  for (const k of keys) {
+    for (const pair of SPELLED_TWICE) if (pair.includes(k)) for (const other of pair) delete next[other];
+    next[k] = settings[k];
+  }
   return (
     Object.entries(next)
       .filter(([, v]) => v !== undefined)

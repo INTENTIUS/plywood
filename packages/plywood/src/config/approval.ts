@@ -9,7 +9,7 @@
  *                   group { all | any, name } of rules, as chant's quorum rules
  *                   and groups (chant#5349, #5354); role and quorum are the
  *                   older spellings of roles and count
- *   preview         true makes a merged wave apply only what its pull request previewed (off by default)
+ *   preview         a merged wave applies only what its pull request previewed (on by default; false turns it off)
  *
  * The author of a pull request never counts toward its own quorum, so every
  * rule carries `notAuthor` and the pipeline excludes the author's approval.

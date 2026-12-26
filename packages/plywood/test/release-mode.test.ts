@@ -25,6 +25,7 @@ const YML = `stacks:
 promotion: [dev, prod]
 `;
 const RELEASE = `${YML}apply: { when: release }\n`;
+const MERGE = `${YML}apply: { when: merge }\n`;
 const findings = (yml: string) => checkConfig(parseConfig(yml)).map((p) => `${p.severity} ${p.key} ${p.message}`);
 const errors = (yml: string) => findings(yml).filter((f) => f.startsWith("error"));
 
@@ -199,6 +200,32 @@ it.each(["github", "forgejo", "gitlab"] as const)("tells the control repo after 
   expect(r.said.join("\n")).toContain("after the first environment's promote, tells");
   expect(r.read("promote")).toContain("control-dispatch:");
 }, 60_000);
+
+describe("the scopes a release cut reads the commit's checks with on GitHub", () => {
+  type Jobs = Record<string, { permissions?: Record<string, string> }>;
+  const doc = (text: string) => parseYAML(text) as { permissions?: Record<string, string>; jobs: Jobs };
+  /** The jobs of a workflow by name, with the permissions each one runs under. */
+  const scopes = (text: string) => Object.fromEntries(Object.entries(doc(text).jobs).map(([name, job]) => [name, job.permissions ?? doc(text).permissions]));
+
+  it("are on the merge's wave jobs, read only, beside what the waves had", async () => {
+    // What the cut's own job holds is what the cut needs.
+    const cut = scopes((await repo("github", RELEASE)).read("release"))["release-cut"]!;
+    expect(cut).toEqual({ contents: "write", actions: "read", checks: "read", statuses: "read" });
+    const merge = scopes((await repo("github", MERGE)).read("dev"));
+    expect(merge["wave-1-dev"]).toEqual({ ...cut, "pull-requests": "read" });
+    // The other job of the merge keeps the scopes it had.
+    expect(merge["stale-notes"]).toEqual({ contents: "read", "pull-requests": "write", statuses: "write" });
+  }, 60_000);
+
+  it("stay off a merge that cuts no release", async () => {
+    const r = await repo("github", `${MERGE}release: { cut: false }\n`);
+    expect(scopes(r.read("dev"))["wave-1-dev"]).toEqual({ contents: "write", "pull-requests": "read" });
+  }, 60_000);
+
+  it("are asked for on GitHub alone: Forgejo's jobs take no permissions", async () => {
+    expect(scopes((await repo("forgejo", MERGE)).read("dev"))["wave-1-dev"]).toBeUndefined();
+  }, 60_000);
+});
 
 it("keeps the first stage's workflow when an environment is named release", async () => {
   const stacks = "stacks:\n  shop/release: { dir: . }\n  shop/prod: { dir: . }\npromotion: [release, prod]\n";

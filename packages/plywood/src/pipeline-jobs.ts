@@ -27,7 +27,8 @@ import type { PipelineGenerateOptions } from "@intentius/chant/pipeline/generate
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
 import { agentOf } from "./config/agents";
-import type { RawConfig } from "./config/types";
+import { applyWhenOf } from "./config/apply";
+import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { detect } from "./init/detect";
@@ -116,16 +117,23 @@ export async function writePipelineJobs(chant: ChantProduct, i: PipelineJobsInpu
  * cloud identities and the config sets read from the repository: plywood's
  * bin and words, the runner identity, plywood's image (its plunge image
  * under plunge) and the engine install lines for the wave jobs and every
- * promote job (chant#5425), and the failed-verify facts for
- * agent.verify-failed.
+ * promote job (chant#5425), the failed-verify facts for
+ * agent.verify-failed, and on GitHub, where the merge's waves cut the
+ * release, `commandToken`. The cut reads the commit's checks, and chant
+ * gives the wave jobs the read scopes that takes (actions, checks and
+ * statuses) unless a wave names a forge token of its own, as plywood's do for
+ * `approvals.preview` (src/chant-next.ts). An empty `commandToken` asks for
+ * those scopes and adds no other. Forgejo has no scopes to ask for.
  */
-export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "settings" | "words">): PipelineGenerateOptions {
+export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "settings" | "words"> & { forge?: ForgeKind }): PipelineGenerateOptions {
   const facts = verifyFailedFacts(agentOf(i.doc));
   const evidence = i.settings.pipeline.evidence;
   const engine = chantPipelineOptions(i.settings.pipeline);
+  const cutsOnMerge = applyWhenOf(i.doc) === "merge" && !(isObject(i.doc.release) && i.doc.release.cut === false);
   return {
     bin: BIN,
     words: i.words,
+    ...(i.forge === "github" && cutsOnMerge ? { commandToken: {} } : {}),
     ...(evidence ? { evidence } : {}),
     ...(engine.image ? { image: engine.image } : {}),
     ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}),

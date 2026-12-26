@@ -18,6 +18,12 @@
  * and Forgejo, a protected variable on GitLab. `merge_method` is merge,
  * squash or rebase (the forge's default when absent). A refused merge
  * leaves the update recorded and says why on the pull request.
+ *
+ * With `when: merge`, `resume` is the minutes between runs of the job that
+ * starts a stopped wave again once its approval is on the ledger (chant's
+ * `resume`, #3683), and `point` is the workspace decision point each wave's
+ * gate asks in place of `plywood approve` (chant's `point`, #3836). Both go
+ * into the waves spec, read at base.
  */
 import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantCiWorkflow } from "../chant-config";
@@ -34,6 +40,10 @@ export const APPLY_REQUIRES = ["approved", "mergeable", "undiverged", "checks"] 
 
 export const APPLY_MERGE = ["manual", "auto"] as const;
 export const MERGE_METHODS = ["merge", "squash", "rebase"] as const;
+/** The fewest and most minutes between runs of the resume job: GitHub runs a schedule at most every five. */
+export const RESUME_MINUTES = { least: 5, most: 60 } as const;
+/** A decision point's name. */
+const POINT_NAME = /^[a-z][a-z0-9-]*$/;
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** `apply.merge: auto` as chant's `applyMerge`, or undefined. */
@@ -42,6 +52,15 @@ export function applyMergeOf(doc: RawConfig): { tokenEnv: string; method?: (type
   if (a.merge !== "auto" || typeof a.merge_token_env !== "string") return undefined;
   const method = (MERGE_METHODS as readonly unknown[]).includes(a.merge_method) ? (a.merge_method as (typeof MERGE_METHODS)[number]) : undefined;
   return { tokenEnv: a.merge_token_env, ...(method ? { method } : {}) };
+}
+
+/** `apply.resume` and `apply.point` as the waves spec takes them. */
+export function wavesApplyOf(doc: RawConfig): { resume?: { schedule: string }; point?: string } {
+  const a = isObject(doc.apply) ? doc.apply : {};
+  return {
+    ...(typeof a.resume === "number" ? { resume: { schedule: a.resume >= RESUME_MINUTES.most ? "0 * * * *" : `*/${a.resume} * * * *` } } : {}),
+    ...(typeof a.point === "string" ? { point: a.point } : {}),
+  };
 }
 
 export const WORKFLOW_OF: Readonly<Record<ApplyWhen, ChantCiWorkflow>> = {
@@ -80,6 +99,8 @@ export const apply: ConfigGroup = {
         merge: { type: "string", enum: [...APPLY_MERGE], default: "manual", description: "auto merges the pull request once its update before merge applied. Only with when: pull-request." },
         merge_token_env: { type: "string", description: "The variable holding the token the merge uses: a secret on GitHub and Forgejo, a protected variable on GitLab. Needed with merge: auto." },
         merge_method: { type: "string", enum: [...MERGE_METHODS], description: "merge, squash or rebase. The forge's default when absent." },
+        resume: { type: "integer", minimum: RESUME_MINUTES.least, maximum: RESUME_MINUTES.most, description: "Minutes between runs of the job that starts a stopped wave again once its approval is recorded. No such job when absent. Only with when: merge." },
+        point: { type: "string", pattern: POINT_NAME.source, description: "The workspace decision point each wave's gate asks in place of plywood approve. Only with when: merge." },
       },
     },
   },
@@ -88,7 +109,7 @@ export const apply: ConfigGroup = {
     if (!isObject(doc.apply)) return [error("apply", "must be a mapping")];
     const a = doc.apply;
     const out: ConfigProblem[] = [
-      ...onlyKeys(a, ["when", "requires", "merge", "merge_token_env", "merge_method"], "apply"),
+      ...onlyKeys(a, ["when", "requires", "merge", "merge_token_env", "merge_method", "resume", "point"], "apply"),
       ...oneOf(a.when, APPLY_WHEN, "apply.when"),
       ...oneOf(a.merge, APPLY_MERGE, "apply.merge"),
       ...oneOf(a.merge_method, MERGE_METHODS, "apply.merge_method"),
@@ -100,6 +121,12 @@ export const apply: ConfigGroup = {
     } else if (a.merge_token_env !== undefined || a.merge_method !== undefined) {
       out.push(error(a.merge_token_env !== undefined ? "apply.merge_token_env" : "apply.merge_method", "goes with apply.merge: auto"));
     }
+    if (a.resume !== undefined && !(Number.isInteger(a.resume) && (a.resume as number) >= RESUME_MINUTES.least && (a.resume as number) <= RESUME_MINUTES.most)) out.push(error("apply.resume", `is the minutes between the resume job's runs, from ${RESUME_MINUTES.least} to ${RESUME_MINUTES.most}`));
+    if (a.point !== undefined) {
+      if (typeof a.point !== "string" || !POINT_NAME.test(a.point)) out.push(error("apply.point", "names a decision point the workspace declares: lowercase letters, digits and hyphens, starting with a letter"));
+      else if (doc.approval_rules !== undefined || doc.approval !== undefined) out.push(error("apply.point", `takes its deciders and quorum from the point, so drop ${doc.approval !== undefined ? "approval" : "approval_rules"}`));
+    }
+    for (const key of ["resume", "point"] as const) if (a[key] !== undefined && applyWhenOf(doc) !== "merge") out.push(error(`apply.${key}`, "is for the waves a merge runs; set apply.when: merge, or drop it"));
     if (a.requires !== undefined) {
       if (!Array.isArray(a.requires)) out.push(error("apply.requires", `must be a list of ${APPLY_REQUIRES.join(", ")}`));
       else {

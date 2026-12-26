@@ -32,6 +32,8 @@ drift: { schedule: "0 6 * * *" }
 | `apply.when` | `release` with `promotion`, else `merge` | `release` to [update every environment of `promotion` from a release](/plywood/guides/deliver-by-release/), `merge` for updates after the merge, or `pull-request` for `/plywood up` before it |
 | `promote.approval` | none | with `when: release`, the plans one approval covers: `per-wave`, `pull-request` or `promotion`; a plan that moved since its approval exits 4. When absent, each wave waits at its own gate with exit 3 |
 | `apply.requires` | all four | with `when: pull-request`, the conditions an open pull request meets before `/plywood up` updates it: `approved`, `mergeable`, `undiverged`, `checks` |
+| `apply.resume` | off | with `apply.when: merge`, the minutes between runs of the job that starts an approved wave again, 5 to 60 ([Approve a wave](/plywood/guides/approve-a-wave/#start-approved-waves-on-a-schedule)) |
+| `apply.point` | none | with `apply.when: merge`, the workspace decision point each wave's gate asks in place of `plywood approve` ([Approve a wave](/plywood/guides/approve-a-wave/#ask-a-decision-point)) |
 | `locks.when` | `preview` | `preview`, from the first preview, or `up`, from an update before merge or a `/plywood lock` comment. On GitLab an update takes the locks while it runs, and `preview` is refused |
 | `locks.grain` | `resource` on plunge, `stack` on stock Pulumi | `resource` or `stack` |
 | `policy.path` | none | the directory of Rego rules: `deny_*` denies, `hold_*` waits for a person, `warn_*` is a note line |

@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { setChantProductForTests } from "../src/chant-product";
 import { main } from "../src/cli";
 import { EXIT } from "../src/exit-codes";
@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 /** A repository whose one wave changes shop/dev, with `files` committed at base; `denied` has a policy deny the plan. */
-async function repository(o: { gate: string; denied?: boolean; files?: Record<string, string> }): Promise<string> {
+async function repository(o: { gate: string; apply?: string; denied?: boolean; files?: Record<string, string> }): Promise<string> {
   setChantProductForTests("reset");
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "plywood-override-")));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: "pipe" });
@@ -35,7 +35,7 @@ async function repository(o: { gate: string; denied?: boolean; files?: Record<st
   git("config", "user.email", "ci@example.com");
   writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: nodejs\n");
   writeFileSync(join(dir, "Pulumi.dev.yaml"), "config: {}\n");
-  writeFileSync(join(dir, "plywood.yml"), `forge: github\ngate: ${o.gate}\npreview: false\n`);
+  writeFileSync(join(dir, "plywood.yml"), `forge: github\ngate: ${o.gate}\npreview: false\n${o.apply ?? ""}`);
   process.chdir(dir);
   const r = await runInit({ preset: "merge", bucketCheck: false, dryRun: false, yes: true, forge: "github" }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} });
   expect(existsSync(join(dir, WAVES_SPEC_FILE)), JSON.stringify(r.files)).toBe(true);
@@ -100,4 +100,17 @@ describe("plywood approve with no gate", () => {
     expect(existsSync(join(dir, "updated"))).toBe(true);
     expect((await run()).said).toContain("no wave waits for an approval");
   }, 90_000);
+});
+
+describe("apply.point", () => {
+  it("has the wave's gate ask the point, so a wave whose point the workspace does not declare updates nothing", async () => {
+    const dir = await repository({ gate: "always", apply: "apply: { when: merge, point: prod-apply }\n" });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const code = await wave(dir);
+    const said = error.mock.calls.flat().join("\n");
+    error.mockRestore();
+    expect(code).toBe(EXIT.failed);
+    expect(said).toContain('gate "wave-1" asks decision point prod-apply');
+    expect(existsSync(join(dir, "updated"))).toBe(false);
+  }, 60_000);
 });

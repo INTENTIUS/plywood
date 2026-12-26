@@ -172,6 +172,17 @@
             "rebase"
           ],
           "description": "merge, squash or rebase. The forge's default when absent."
+        },
+        "resume": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 60,
+          "description": "Minutes between runs of the job that starts a stopped wave again once its approval is recorded. No such job when absent. Only with when: merge."
+        },
+        "point": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "The workspace decision point each wave's gate asks in place of plywood approve. Only with when: merge."
         }
       }
     },

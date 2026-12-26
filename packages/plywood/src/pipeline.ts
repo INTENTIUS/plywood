@@ -177,8 +177,8 @@ export function chantEnvironment(entry: Record<string, unknown> | undefined, doc
  * another moment.
  */
 export function pipelineDefaults(spec: OpWavesSpec, fromRelease = false): NonNullable<PipelineConfigInput["defaults"]> {
-  const { op, step, branches, runner, notify, hooks, holds, point } = structuredClone(spec);
-  const out: NonNullable<PipelineConfigInput["defaults"]> = Object.fromEntries(Object.entries({ op, step, branches, runner, notify, hooks, holds, point }).filter(([, v]) => v !== undefined));
+  const { op, step, branches, runner, notify, hooks, holds, point, resume } = structuredClone(spec);
+  const out: NonNullable<PipelineConfigInput["defaults"]> = Object.fromEntries(Object.entries({ op, step, branches, runner, notify, hooks, holds, point, resume }).filter(([, v]) => v !== undefined));
   if (spec.approvals) {
     const { quorum: _quorum, preview, ...rest } = spec.approvals;
     const approvals = { ...rest, ...(preview !== undefined && !fromRelease ? { preview } : {}) };

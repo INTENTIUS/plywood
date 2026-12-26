@@ -187,6 +187,8 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, i
   // chant writes the release cut's workflow only under promote.first and release.cut, so one an earlier run wrote goes.
   remove(generated(`${PIPELINE_NAME}-release${extension}`), fromRelease ? "since release.cut is false" : `since the ${first} stage's last wave cuts the release`);
 
+  if (!fromRelease && spec.defaults?.resume === undefined) remove(generated(`${PRODUCT}-${first}-resume${extension}`), "since plywood.yml sets no apply.resume");
+
   const stageSpec = stageSpecFile(spec, first, { pipelineStageSpecFile, stageWavesSpec });
   if (fromRelease) {
     remove(generated(...["", "-plans", "-resume"].map((part) => `${PRODUCT}-${first}${part}${extension}`)), `since ${PRODUCT} promote updates ${first} from a release`);

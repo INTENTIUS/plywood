@@ -60,6 +60,7 @@ import { toChantSettings, type ChantSettings } from "./chant-config";
 import { identityClouds, pulumiCloudOf } from "./config/identity";
 import { cleanPath, packsForStack, policyPacksOf, policyProvidersOf, stepPolicyPacksOf } from "./config/policy";
 import { providersPackConfig, providersPackFiles, providersRego, PROVIDERS_PACK_CONFIG, PROVIDERS_PACK_DIR, PROVIDERS_REGO_FILE } from "./policy-presets";
+import { wavesApplyOf } from "./config/apply";
 import { gateOf, previewOf, wavesApprovalOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { evidenceOf } from "./config/evidence";
@@ -644,6 +645,7 @@ async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], 
     ...(replanDependentsOf(doc.replan_dependents) ? { replanDependents: replanDependentsOf(doc.replan_dependents)! } : {}),
     // Rules and no `approval`: the waves take pr-review, as a stage with rules does, so the merged pull request's reviews prove the approvers.
     ...(wavesApprovalOf(doc) ? { approval: wavesApprovalOf(doc)! } : {}),
+    ...wavesApplyOf(doc),
   });
   const named = chant.productWavesSpec(base, PRODUCT_WORDS);
   // On unless plywood.yml says `preview: false` (plywood#56): a merged wave applies what its pull request previewed, or exits 4 (chant's approvals.preview).

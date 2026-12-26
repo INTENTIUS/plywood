@@ -32,7 +32,7 @@
  *      plans jobs itself (chant#4607, `OpWavesPipelineOptions.bin`), so the
  *      job lines are left as chant wrote them.
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ChantProduct, ForgeKind, ProductPipelineJobs } from "./chant-product";
 import type { OpWavesSpec } from "@intentius/chant/op";
@@ -190,6 +190,12 @@ export async function writeWaveJobs(
   const outDir = WAVES_OUTPUT_DIR[forge];
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", waves.specFile, "--run-group", "commit", "--output", outDir], words);
   if (code !== table.done) return code;
+  // chant writes the resume job's workflow only for a spec with `resume`, so one an earlier run wrote goes with `apply.resume`.
+  const resumeFile = join(io.cwd, outDir, `${OP_NAME}-resume.yml`);
+  if (waves.spec.resume === undefined && generatedFor(join(io.cwd, outDir), waves.specFile).includes(resumeFile)) {
+    unlinkSync(resumeFile);
+    io.err(`${PRODUCT} ci: removed ${join(outDir, `${OP_NAME}-resume.yml`)}, since plywood.yml sets no apply.resume`);
+  }
   const files = generatedFor(join(io.cwd, outDir), waves.specFile);
   if (files.length === 0) {
     io.err(`${PRODUCT} ci: chant wrote no waves workflow for ${waves.specFile} under ${outDir}`);

@@ -247,6 +247,10 @@ export interface WavesSpecInput {
   replanDependents?: string[];
   /** The approval each wave names (src/config/approval.ts `wavesApprovalOf`); without it chant gives each wave the pull request's. */
   approval?: GateApprovalSource;
+  /** `apply.resume`: the schedule of the job that starts an approved wave again (chant#3683). */
+  resume?: { schedule: string };
+  /** `apply.point`: the decision point each wave's gate asks (chant#3836). */
+  point?: string;
 }
 
 /**
@@ -266,6 +270,8 @@ export function wavesSpec(input: WavesSpecInput): OpWavesSpec {
     step: { kind: "pulumi-up" },
     ...(input.quorum && input.quorum.length > 0 ? { approvals: { quorum: input.quorum } } : {}),
     ...(input.notify ? { notify: input.notify } : {}),
+    ...(input.resume ? { resume: input.resume } : {}),
+    ...(input.point !== undefined ? { point: input.point } : {}),
     ...(input.policy || input.cost || input.riskApproveAbove !== undefined
       ? { holds: { ...(input.policy ? { policy: true } : {}), ...(input.cost ? { cost: input.cost } : {}), ...(input.riskApproveAbove !== undefined ? { risk: { approveAbove: input.riskApproveAbove } } : {}) } }
       : {}),

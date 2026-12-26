@@ -288,6 +288,35 @@ describe.each(["github", "forgejo", "gitlab"] as const)("the plywood/up status o
   }, 90_000);
 });
 
+describe.each(["github", "forgejo"] as const)("apply.resume and apply.point on %s", (forge) => {
+  const PLAIN = "stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\n";
+  const text = (dir: string, name: string) => readFileSync(join(dir, FILES[forge].dir, name), "utf8");
+
+  it.each([["pulumi-up", PLAIN], ["plywood-dev", MERGE.replace(/apply:.*\n/, "")]])("write a scheduled job that starts an approved wave again, and take it away when the key goes: %s", async (name, yml) => {
+    const r = await repo(forge, `${yml}apply: { when: merge, resume: 10 }\n`);
+    const job = parseYAML(text(r.dir, `${name}-resume.yml`)) as { on: { schedule: Array<{ cron: string }> }; permissions?: Record<string, string>; jobs: { resume: { steps: Array<{ run?: string }> } } };
+    expect(job.on.schedule).toEqual([{ cron: "*/10 * * * *" }]);
+    if (forge === "github") expect(job.permissions).toEqual({ contents: "read", actions: "write" });
+    expect(job.jobs.resume.steps.at(-1)!.run).toBe(`npx --no-install plywood run resume --op ${name}`);
+    await r.init(`${yml}apply: { when: merge }\n`);
+    expect(existsSync(join(r.dir, FILES[forge].dir, `${name}-resume.yml`))).toBe(false);
+  }, 90_000);
+
+  it("have every wave's gate ask the point, in the spec read at base", async () => {
+    const r = await repo(forge, `${PLAIN}apply: { when: merge, point: prod-apply }\n`);
+    const file = JSON.parse(readFileSync(join(r.dir, ".chant/op-waves/pulumi-up.spec.json"), "utf8")) as { waves: { point?: string } };
+    expect(file.waves.point).toBe("prod-apply");
+    expect(existsSync(join(r.dir, FILES[forge].dir, "pulumi-up-resume.yml"))).toBe(false);
+  }, 60_000);
+});
+
+it("refuses apply.resume and apply.point outside a merge's waves, out of range, and a point beside approval", () => {
+  expect(errors(`${RELEASE.replace("when: release", "when: release, resume: 10, point: a")}`).join("\n")).toMatch(/apply\.resume is for the waves a merge runs.*\n.*apply\.point is for the waves/);
+  expect(errors("apply: { when: merge, resume: 2 }\n").join("\n")).toContain("from 5 to 60");
+  expect(errors("apply: { when: merge, point: Prod }\n").join("\n")).toContain("names a decision point");
+  expect(errors("approval: ledger\napply: { when: merge, point: prod }\n").join("\n")).toContain("drop approval");
+});
+
 describe("the scopes a release cut reads the commit's checks with on GitHub", () => {
   type Jobs = Record<string, { permissions?: Record<string, string> }>;
   const doc = (text: string) => parseYAML(text) as { permissions?: Record<string, string>; jobs: Jobs };

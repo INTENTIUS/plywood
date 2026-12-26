@@ -7,7 +7,7 @@ Pulumi Deployments and plywood share one Pulumi Cloud organisation well. Each st
 
 ## Hand a stack to plywood
 
-1. List the stack in `plywood.yml`. `npx plywood init --from deployments` reads its exported `Pulumi.<stack>.deploy.yaml` and lists each setting it could not carry.
+1. List the stack in `plywood.yml`. Run `npm i -D @intentius/plywood` first. `npx plywood init --from deployments` reads its exported `Pulumi.<stack>.deploy.yaml` and lists each setting it could not carry.
 2. Turn off the stack's Deployments triggers, so each push starts a single update.
 3. Merge. plywood previews the next pull request that touches the stack.
 

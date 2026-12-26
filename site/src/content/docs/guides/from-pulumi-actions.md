@@ -8,6 +8,7 @@ description: 'plywood init reads your existing pulumi/actions workflow and write
 ## Read your workflow
 
 ```sh
+npm i -D @intentius/plywood
 npx plywood init --from .github/workflows/pulumi.yml
 ```
 

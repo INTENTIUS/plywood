@@ -31,7 +31,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PendingApproval } from "@intentius/chant/ci-product";
+import type { PendingApproval } from "@intentius/chant/product/api";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { applyMergeOf, applyWhenOf } from "./config/apply";
 import type { RawConfig } from "./config/types";

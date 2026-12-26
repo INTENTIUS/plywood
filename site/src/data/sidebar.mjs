@@ -62,6 +62,7 @@ export const SIDEBAR = [
 			page('Deliver every environment from a release', 'guides/deliver-by-release'),
 			page('Run the environments as a stage pipeline', 'guides/run-a-stage-pipeline'),
 			page('Roll a stack back to a release', 'guides/roll-back-a-stack'),
+			page('Publish a Pulumi package', 'guides/publish-a-pulumi-package'),
 		]),
 		group('Policy and audit', [
 			page('Write a policy', 'guides/write-a-policy'),

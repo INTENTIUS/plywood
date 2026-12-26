@@ -89,7 +89,7 @@ Each one is a request on the workspace ledger and runs once a second person appr
 | `plywood guard check <command line>` | prints whether the agent guard refuses a command |
 | `plywood guard install [--dir <d>]` | installs the Claude Code hook and the `pulumi` and `plunge` wrappers |
 
-The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood run`, `plywood lock`, `plywood unlock` and `plywood ledger`, which run chant's commands of the same name with plywood's words.
+The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood run`, `plywood lock`, `plywood unlock` and `plywood ledger`, which run chant's commands of the same name with plywood's words. `plywood release` runs chant's [release commands](https://intentius.io/chant/cli/release/cut/), which also [publish a Pulumi package](/plywood/guides/publish-a-pulumi-package/).
 
 ## Comments
 

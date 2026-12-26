@@ -103,12 +103,11 @@ export interface PromotionStack {
  * else the stack named after the environment, else the one whose environment
  * part is it. A project with no stack in an environment, with two there, or
  * with a stack no environment takes is a problem, since a release updates
- * one stack of a project per environment. chant names a config's targets
- * `targets.<env>.<project>`, which is `environments.<env>.targets.<project>`
- * here.
+ * one stack of a project per environment. `targetKey` names a target in those
+ * problems as plywood.yml writes it.
  */
 export function promotionTargets(promotion: readonly string[], stacks: readonly PromotionStack[], targets: Readonly<Record<string, Readonly<Record<string, string>>>> = {}): ReleaseTargets {
-  const map = releaseTargets({
+  return releaseTargets({
     environments: promotion,
     units: stacks.map((s) => s.key),
     targets,
@@ -118,8 +117,8 @@ export function promotionTargets(promotion: readonly string[], stacks: readonly 
       const env = environmentOf(stack);
       return !promotion.includes(stack) && promotion.includes(env) ? env : undefined;
     },
+    targetKey: (env, c) => `environments.${env}.targets${c ? `.${c}` : ""}`,
   });
-  return { ...map, problems: map.problems.map((p) => p.replace(/\btargets\.([a-z0-9_-]+)\./, "environments.$1.targets.")) };
 }
 
 /** The gate of each environment of a project: its stack's `gate`, else the top-level gate. */

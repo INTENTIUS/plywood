@@ -74,6 +74,8 @@ describe("plywood approve", () => {
     expect(approveTarget("up", { pr: "7", stack: "shop-dev" })).toEqual({ op: "pr-7-shop-dev", gate: "up" });
     expect(approveTarget("pr-12", {})).toEqual({ op: "pr-12", gate: "up" });
     expect(approveTarget("up", {})).toHaveProperty("error");
+    // A wave of a stage waits under the stage's op, by the gate name its approve line prints.
+    expect(approveTarget("plywood-staging-wave-2", { stages: ["dev", "staging"] })).toEqual({ op: "plywood-staging", gate: "plywood-staging-wave-2" });
   });
 
   it("records a wave gate under op pulumi-up", async () => {

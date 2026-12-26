@@ -57,10 +57,13 @@ export const UP_STEP_KIND = "pulumi-up";
 
 const PR_OP = /^pr-(\d+)(?:-([a-z0-9][a-z0-9-]*))?$/;
 
-/** chant's op and gate for what a person typed after `plywood approve`. */
+/** A wave's gate in a stage of .chant/pipeline.ts, as chant names it: `plywood-prod-wave-1`, under the stage's own op `plywood-prod`. */
+const STAGE_WAVE_GATE = new RegExp(`^${PRODUCT}-(.+)-wave-\\d+$`);
+
 /** chant's op for the release gate a promote, rollback or redeploy binds (`RELEASE_GATE_OP`). */
 export const RELEASE_GATE_OP = "release";
 
+/** chant's op and gate for what a person typed after `plywood approve`. */
 export function approveTarget(
   gate: string,
   opts: { pr?: string; stack?: string; op?: string; stages?: readonly string[] },
@@ -68,6 +71,8 @@ export function approveTarget(
   if (opts.op) return { op: opts.op, gate };
   // A stage's gate of .chant/pipeline.ts (plywood#156), and the gate a promote that skips the stage waits at: the pipeline's op, named plywood (src/pipeline.ts PIPELINE_NAME).
   if (opts.stages?.some((s) => gate === s || gate === `${s}-skip`)) return { op: PRODUCT, gate };
+  const stage = STAGE_WAVE_GATE.exec(gate)?.[1];
+  if (stage !== undefined && opts.stages?.includes(stage)) return { op: `${PRODUCT}-${stage}`, gate };
   // A promote, rollback or redeploy waits at the release gate, which chant records under its release op.
   if (gate === RELEASE_GATE) return { op: RELEASE_GATE_OP, gate };
   // `plywood approve pr-12` names the pull request's op; its gate is `up`.

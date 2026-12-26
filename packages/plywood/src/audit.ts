@@ -91,6 +91,15 @@ export function auditArgv(args: string[], json: boolean): string[] | { error: st
 /** The word that reads the reports bucket's record. */
 export const AUDIT_RECORD_WORD = "record";
 
+/** The audit record under a reports URL, or undefined when the bucket holds none. `named` names the setting the URL came from. */
+export async function readAuditRecord(url: string, named: string): Promise<{ lines: AuditLine[]; unreadable: number[] } | { error: string } | undefined> {
+  const chant = await chantEstate();
+  const target = chant.parseReportUrl(url, named);
+  if (target && typeof target === "object" && "error" in target) return { error: String((target as { error: unknown }).error) };
+  const text = await (chant.reportGet(target) as (key: string) => Promise<string | null>)((await chantReportStore()).AUDIT_RECORD_FILE);
+  return text === null ? undefined : readAuditText(text);
+}
+
 /** `plywood audit record`: `audit.jsonl` from the reports bucket, as `chant.audit/v1` lines. */
 export async function auditRecord(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
   const bucket = takeFlag(args, "--bucket");
@@ -112,16 +121,12 @@ export async function auditRecord(args: string[], json: boolean, table: ExitTabl
     }
   }
   if (!url) return usage("audit record reads the reports bucket: set reports.bucket in plywood.yml or pass --bucket <url>", table, io);
-  const chant = await chantEstate();
-  const target = chant.parseReportUrl(url, bucket.value ? "--bucket" : "reports.bucket");
-  if (target && typeof target === "object" && "error" in target) return usage(String((target as { error: unknown }).error), table, io);
-  const { AUDIT_RECORD_FILE } = await chantReportStore();
-  const text = await (chant.reportGet(target) as (key: string) => Promise<string | null>)(AUDIT_RECORD_FILE);
-  if (text === null) {
-    io.err(`${PRODUCT} audit ${AUDIT_RECORD_WORD}: ${url} holds no ${AUDIT_RECORD_FILE}; '${PRODUCT} estate' writes it`);
+  const read = await readAuditRecord(url, bucket.value ? "--bucket" : "reports.bucket");
+  if (read === undefined) {
+    io.err(`${PRODUCT} audit ${AUDIT_RECORD_WORD}: ${url} holds no ${(await chantReportStore()).AUDIT_RECORD_FILE}; '${PRODUCT} estate' writes it`);
     return table.failed;
   }
-  const read = await readAuditText(text);
+  if ("error" in read) return usage(read.error, table, io);
   const from = since.value ? Date.parse(since.value) : undefined;
   if (since.value && Number.isNaN(from)) return usage(`--since takes a time, such as 2026-11-01T00:00:00Z`, table, io);
   const lines: AuditLine[] = read.lines.filter((l) => from === undefined || Date.parse(l.at) >= from);

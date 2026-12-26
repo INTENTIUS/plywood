@@ -12,8 +12,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setChantProductForTests } from "../src/chant-product";
 import { main } from "../src/cli";
+import { estate } from "../src/estate";
 import { EXIT } from "../src/exit-codes";
 import { runInit } from "../src/init";
+import { recordTools } from "../src/mcp-reads";
 import { approve, override, WAVES_SPEC_FILE } from "../src/up";
 import { unwrapWavesSpec } from "../src/waves-workflow";
 
@@ -113,4 +115,30 @@ describe("apply.point", () => {
     expect(said).toContain('gate "wave-1" asks decision point prod-apply');
     expect(existsSync(join(dir, "updated"))).toBe(false);
   }, 60_000);
+});
+
+describe("plywood mcp's records (plywood#195)", () => {
+  it("serves the waiting gate, the estate, the metrics and the audit record, from the ledger and then the bucket", async () => {
+    const dir = await repository({ gate: "always" });
+    const call = (reportUrl: string | undefined, name: string, args: Record<string, unknown> = {}) => recordTools({ cwd: dir, ...(reportUrl ? { reportUrl } : {}) }).find((t) => t.name === name)!.handler(args) as Promise<Record<string, unknown>>;
+    expect(await wave(dir)).toBe(EXIT.waiting);
+    const { waiting } = (await call(undefined, "waiting")) as { waiting: Array<{ gate: string; digest: string; approve: string }> };
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]!.approve).toBe(`plywood approve ${waiting[0]!.gate} --plan ${waiting[0]!.digest}`);
+    expect((await call(undefined, "estate")).schema).toBe("chant.estate/v1");
+    await expect(call(undefined, "audit")).rejects.toThrow("reports.bucket");
+
+    const bucket = `file://${mkdtempSync(join(tmpdir(), "plywood-bucket-"))}`;
+    await expect(call(bucket, "estate")).rejects.toThrow("'plywood estate' writes it");
+    await approve(["--plan", waiting[0]!.digest, "--yes", "--approver", "alice"], false, EXIT, io(dir));
+    expect(await wave(dir)).toBe(EXIT.done);
+    expect(await estate(["--report-url", bucket], false, EXIT, io(dir))).toBe(EXIT.done);
+    expect((await call(bucket, "estate")).schema).toBe("chant.estate/v1");
+    expect((await call(bucket, "dora")).schema).toBe("chant.dora/v1");
+    const { entries } = (await call(bucket, "audit")) as { entries: Array<{ kind: string; who?: string }> };
+    expect(entries.map((e) => e.kind)).toEqual(["approved", "approval-requested"]);
+    const approvals = (await call(bucket, "audit", { kind: "approved", limit: 1 })) as { entries: Array<{ kind: string; who?: string }> };
+    expect(approvals.entries).toEqual([expect.objectContaining({ kind: "approved", who: "alice" })]);
+    expect((await call(bucket, "audit", { project: "none" })).entries).toEqual([]);
+  }, 90_000);
 });

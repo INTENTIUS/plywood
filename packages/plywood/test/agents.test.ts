@@ -61,7 +61,7 @@ describe("plywood mcp", () => {
   it("declares every tool read-only and names none as a write", async () => {
     const dir = repo("stacks:\n  shop/dev: { dir: shop }\n");
     const tools = plywoodMcpTools({ cwd: dir });
-    expect(tools.map((t) => t.name)).toEqual(["stacks", "settings", "tips", "verbs"]);
+    expect(tools.map((t) => t.name)).toEqual(["stacks", "settings", "tips", "verbs", "estate", "dora", "audit", "waiting"]);
     expect(tools.every((t) => t.readOnly === true)).toBe(true);
     const write = /^(approve|apply|override|unlock|lock|merge|write|delete|push|commit|update|create|exec|init|generate|respond)/;
     expect(tools.filter((t) => write.test(t.name))).toEqual([]);
@@ -92,7 +92,7 @@ describe("plywood mcp --propose", () => {
     const hook = chant.calls[0]!.options!.mcp as ReturnType<typeof plywoodMcpHook>;
     expect(hook.readOnly).toBe(true);
     expect(hook.propose).toBe(true);
-    expect(listed(hook, dir, true)).toEqual(["plywood:stacks", "plywood:settings", "plywood:tips", "plywood:verbs", "plywood:request_from_template"]);
+    expect(listed(hook, dir, true)).toEqual(["plywood:stacks", "plywood:settings", "plywood:tips", "plywood:verbs", "plywood:estate", "plywood:dora", "plywood:audit", "plywood:waiting", "plywood:request_from_template"]);
     expect(hook.instructions).toContain("refuses every call");
     expect(out.stdout).toEqual([]);
   });

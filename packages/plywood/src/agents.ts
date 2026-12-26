@@ -7,8 +7,8 @@
  *       plywood's tools through chant's product tool hook (chant#4555,
  *       `runChantInProcess(argv, words, { mcp })`). The server serves chant's
  *       read tools (the ledger, the reports, the workspace graph) and
- *       plywood's, `plywood:stacks`, `plywood:settings`, `plywood:tips` and
- *       `plywood:verbs`, each declared read-only. It refuses every run tool:
+ *       plywood's, `plywood:stacks`, `plywood:settings`, `plywood:tips`,
+ *       `plywood:verbs` and the records of src/mcp-reads.ts, each declared read-only. It refuses every run tool:
  *       chant leaves op-run and op-approve out, and will not start with a
  *       product tool named as a write. `--propose` (plywood#41) is chant's
  *       propose tier (chant#4655): the same read tools plus
@@ -35,6 +35,7 @@ import { findConfig, loadConfig, type RawConfig } from "./config/index";
 import { stacksOf } from "./config/stacks";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
+import { recordTools } from "./mcp-reads";
 import { takeFlag, usage, withChant, type StageIo } from "./stages";
 import { tipLines, TIPS } from "./tips";
 import { BIN, PR_GATE, PRODUCT, PRODUCT_WORDS, TAGLINE, TEMPLATE_REQUEST_WORDS, VERBS, type ProductWordsInput } from "./words";
@@ -49,7 +50,7 @@ export type PlywoodMcpHook = ProductMcpHook & { tools(ctx: ProductMcpContext): P
 export const PERSON_VERBS = ["up", "approve", "override"] as const;
 
 /** plywood's read tools. Each reads plywood.yml or plywood's own words, and changes nothing. */
-export function plywoodMcpTools(ctx: { cwd: string }): PlywoodMcpTool[] {
+export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string }): PlywoodMcpTool[] {
   const none = { type: "object" as const, properties: {} };
   const doc = (): RawConfig => {
     const file = findConfig(ctx.cwd);
@@ -90,6 +91,7 @@ export function plywoodMcpTools(ctx: { cwd: string }): PlywoodMcpTool[] {
       readOnly: true,
       handler: async () => ({ verbs: VERBS, person: PERSON_VERBS }),
     },
+    ...recordTools(ctx),
   ];
 }
 
@@ -131,7 +133,7 @@ export function plywoodMcpHook(reportUrl?: string, propose = false): PlywoodMcpH
   return {
     product: PRODUCT,
     // A read-only server without the tier refuses to start with a forgeWrite tool, so they go only where chant says it serves them.
-    tools: (ctx) => [...plywoodMcpTools(ctx), ...(propose && ctx.propose === true ? plywoodProposeTools() : [])],
+    tools: (ctx) => [...plywoodMcpTools({ cwd: ctx.cwd, ...(reportUrl ? { reportUrl } : {}) }), ...(propose && ctx.propose === true ? plywoodProposeTools() : [])],
     readOnly: true,
     ...(propose ? { propose: true } : {}),
     ...(reportUrl ? { reportUrl } : {}),

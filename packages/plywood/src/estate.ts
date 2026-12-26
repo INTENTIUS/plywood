@@ -56,6 +56,19 @@ export function estateSchedules(config: PlywoodConfig): { schedules: DriftSchedu
   return { schedules, driftOps };
 }
 
+/** The estate and the delivery metrics from the ledger of the repository at `root`, with plywood.yml's drift schedule to judge. */
+export async function ledgerEstate(root: string, config?: PlywoodConfig) {
+  const chant = await chantEstate();
+  const { schedules, driftOps } = config ? estateSchedules(config) : { schedules: [], driftOps: [] };
+  // chant's resolved words; the ledger read takes the words' product, stages and noun.
+  const words = (await chantProduct()).assertProductWords(PRODUCT_WORDS);
+  const load = await chant.readEstateLedger(root);
+  return { load, words, built: chant.buildLedgerEstate({ load, words, schemas: "neutral", schedules, ...(driftOps.length ? { driftOps } : {}) }) };
+}
+
+/** Where chant writes the estate's files under the reports bucket when no prefix is given. */
+export const ESTATE_PREFIX = "estate";
+
 /** `plywood estate`. */
 export async function estate(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
   const failOverdue = args.includes("--fail-overdue");
@@ -83,12 +96,8 @@ export async function estate(args: string[], json: boolean, table: ExitTable, io
       return table.failed;
     }
   }
-  const { schedules, driftOps } = config ? estateSchedules(config) : { schedules: [], driftOps: [] };
-  // chant's resolved words; the ledger read takes the words' product, stages and noun.
-  const words = (await chantProduct()).assertProductWords(PRODUCT_WORDS);
   const root = path ? dirname(path) : io.cwd;
-  const load = await chant.readEstateLedger(root);
-  const built = chant.buildLedgerEstate({ load, words, schemas: "neutral", schedules, ...(driftOps.length ? { driftOps } : {}) });
+  const { load, words, built } = await ledgerEstate(root, config);
 
   const url = flags["--report-url"] ?? (config ? toChantSettings(config).ci.reportUrl : undefined);
   let written: { keys: string[]; metrics?: unknown } | undefined;

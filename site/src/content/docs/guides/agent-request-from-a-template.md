@@ -9,7 +9,7 @@ draft: true
 npx plywood mcp --propose
 ```
 
-`plywood mcp --propose` is chant's MCP server on its propose tier. It serves the read tools of `plywood mcp` and adds `plywood:request_from_template`. That tool may open a pull request and nothing else. People still approve and merge the change. Without `--propose`, the server lists no request tool.
+`plywood mcp --propose` is chant's MCP server on its propose tier. It serves the read tools of `plywood mcp` and adds `plywood:request_from_template`. All it may do is open a pull request. People still approve and merge the change. Without `--propose`, the server lists no request tool.
 
 The tool takes the arguments of `plywood request`.
 

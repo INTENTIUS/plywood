@@ -115,7 +115,7 @@ export function stageWaves(first: readonly SpecWave[], promotion: readonly strin
   for (const env of promotion) {
     const stacks = byEnv.get(env) ?? {};
     out[env] = first.map((w) => {
-      const { environment: _environment, groups: _groups, gate: _gate, ...rest } = structuredClone(w);
+      const { environment: _environment, jobs: _jobs, gate: _gate, ...rest } = structuredClone(w);
       const runs = w.runs.flatMap((r) => {
         const project = projectOf.get(r.target) ?? (typeof r.input?.member === "string" ? r.input.member : r.target.split("/")[0]!);
         const s = stacks[project];

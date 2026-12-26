@@ -56,7 +56,7 @@ interface Wave {
   name: string;
   runs?: Array<{ target: string }>;
   shares?: number;
-  groups?: unknown[];
+  jobs?: unknown[];
   [k: string]: unknown;
 }
 
@@ -84,7 +84,9 @@ export function withJobSettings(spec: Record<string, unknown>, s: JobSettings, f
       byEnv.set(key, at);
     }
     delete out.environment;
-    delete out.groups;
+    delete out.jobs;
+    // An earlier plywood wrote the jobs under `groups`, a key chant does not read.
+    delete (out as { groups?: unknown }).groups;
     if (byEnv.size === 1) {
       const [only] = byEnv.values();
       if (only!.environment) out.environment = { ...only!.environment };
@@ -94,7 +96,7 @@ export function withJobSettings(spec: Record<string, unknown>, s: JobSettings, f
       throw new Error(`wave ${wave.name} holds stacks in ${byEnv.size} environments and is split into ${wave.shares} shares; a wave splits by one or the other, so give its stacks one environment or move them to waves of their own`);
     }
     const taken = new Set<string>();
-    out.groups = [...byEnv.values()].map((g) => ({ name: groupName(g.environment, taken), runs: g.runs, ...(g.environment ? { environment: { ...g.environment } } : {}) }));
+    out.jobs = [...byEnv.values()].map((g) => ({ name: groupName(g.environment, taken), runs: g.runs, ...(g.environment ? { environment: { ...g.environment } } : {}) }));
     return out;
   });
   return { ...spec, waves, ...(s.parallelism !== undefined && spec.step !== undefined ? { parallelism: s.parallelism } : {}) };

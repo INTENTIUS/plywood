@@ -3,6 +3,8 @@
  * translation onto the waves spec, the drift Ops, the pull request jobs and
  * the forge check. No chant runs; chant#4625 is stood in either way.
  */
+import { generateGithubOpWavesPipeline } from "@intentius/chant-lexicon-github/components/generate-op-waves-pipeline";
+import type { OpWavesSpec } from "@intentius/chant/op";
 import { describe, expect, it } from "vitest";
 import { toChantSettings, type ChantRunner } from "../src/chant-config";
 import { checkConfig, parseConfig } from "../src/config/index";
@@ -82,15 +84,24 @@ describe("variables and secrets", () => {
 });
 
 describe("the waves spec", () => {
-  it("each wave takes the variables; one environment goes on the wave, two split it into groups; parallelism with chant#4625", () => {
+  it("each wave takes the variables; one environment goes on the wave, two split it into jobs of their own; parallelism with chant#4625", () => {
     const out = withJobSettings(spec(), jobsOf(YML), "github") as { parallelism?: number; waves: Array<Record<string, unknown>> };
     expect(out.parallelism).toBe(2);
     expect(out.waves[0]).toEqual({ name: "dev", runs: [{ target: "shop/dev" }], variables: { AWS_REGION: "us-east-1", RETRIES: "3", DATADOG_API_KEY: "${{ secrets.DATADOG_API_KEY }}" } });
     expect(out.waves[1]!.environment).toBeUndefined();
-    expect(out.waves[1]!.groups).toEqual([
+    expect(out.waves[1]!.jobs).toEqual([
       { name: "production-us", runs: ["shop/prod-us"], environment: { name: "production-us", url: "https://us.example.com" } },
       { name: "production", runs: ["shop/prod-eu"], environment: { name: "production" } },
     ]);
+  });
+
+  it("chant's generator gives each of those jobs its environment, and a spec's earlier `groups` key goes", async () => {
+    const earlier = { ...spec(), op: "pulumi-up", waves: spec().waves.map((w) => ({ ...w, groups: [] })) };
+    const out = withJobSettings(earlier, jobsOf(YML), "github");
+    expect(JSON.stringify(out)).not.toContain('"groups"');
+    const yaml = generateGithubOpWavesPipeline(out as unknown as OpWavesSpec, { specFile: ".chant/op-waves/pulumi-up.spec.json" }).files[0]!.yaml;
+    expect(yaml).toMatch(/environment:\s+name: production-us/);
+    expect(yaml).toMatch(/environment:\s+(name: )?production\b(?!-)/);
   });
 
   it("stacks sharing an environment run in it, and the spec takes parallelism (chant#4625)", () => {
@@ -98,7 +109,7 @@ describe("the waves spec", () => {
     const out = withJobSettings(spec(), s, "gitlab") as { parallelism?: number; waves: Array<Record<string, unknown>> };
     expect(out.parallelism).toBe(3);
     expect(out.waves[1]).toMatchObject({ environment: { name: "production" } });
-    expect(out.waves[1]!.groups).toBeUndefined();
+    expect(out.waves[1]!.jobs).toBeUndefined();
     expect(out.waves[0]!.environment).toBeUndefined();
   });
 

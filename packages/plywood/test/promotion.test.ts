@@ -156,6 +156,9 @@ describe("plywood promote", () => {
     expect(out.stderr.join("\n")).toContain("plywood approve release --plan <digest>");
     expect(await promoteRelease(["--to", "prod", "--from", "dev", "--allow-skip"], true, T, io(repo(YML)))).toBe(T.waiting);
     expect(chant.calls[1]).toEqual(["components", "promote", "--to", "prod", "--from", "dev", "--allow-skip", "--json"]);
+    // chant names the flag to a person whose checkout is on a later commit than the release's.
+    expect(await promoteRelease(["--to", "staging", "--release", "r1", "--checkout-release"], false, T, io(repo(YML)))).toBe(T.waiting);
+    expect(chant.calls[2]).toEqual(["components", "promote", "--to", "staging", "--release", "r1", "--checkout-release"]);
   });
 
   it("refuses with no promotion, an environment it does not list, the first one, and no --to", async () => {

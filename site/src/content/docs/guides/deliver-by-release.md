@@ -56,6 +56,8 @@ npx plywood promote --to prod --release 1.0.0
 
 The promote workflow runs the same command on the forge: start it with the stage and the label. It previews that environment's stacks again and updates them in the order of `waves`. A release enters an environment after it has updated the one before.
 
+The waves run on the commit the release was cut from. The workflow checks it out for you. When your checkout is on a later commit, add `--checkout-release`: the promote moves to the release's commit for the waves and puts your checkout back afterwards.
+
 A promote that needs an approval exits 3 and prints the approve line. Someone else runs that line, and you run the same command again. The environment's own gate asks first, then each wave whose gate asks:
 
 ```sh

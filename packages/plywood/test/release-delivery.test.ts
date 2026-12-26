@@ -198,6 +198,25 @@ describe.runIf(hasPulumi)("a release delivered into every environment", () => {
     expect(STACKS.map(e.held)).toEqual(["v1", undefined, "v1", undefined]);
   }, 240_000);
 
+  it("runs the waves on the release's commit with --checkout-release, and exits 1 from a later commit without it", async () => {
+    const e = await delivered(YML.replace("dev: {}", "dev: { gate: never }"));
+    const release = await e.cut();
+    writeFileSync(join(e.dir, "later.txt"), "after the release\n");
+    e.merge("later");
+    const head = e.git("rev-parse", "HEAD");
+    const promote = ["promote", "--to", "dev", "--release", release, "--actor", "ana"];
+    const refused = await e.plywood(...promote);
+    expect(refused.code, refused.text).toBe(EXIT.failed);
+    expect(refused.text).toContain("--checkout-release");
+    expect(e.held("shop/dev")).toBeUndefined();
+
+    const ran = await e.plywood(...promote, "--checkout-release");
+    expect(ran.code, ran.text).toBe(EXIT.done);
+    expect(e.held("shop/dev")).toBe("v1");
+    expect(e.git("symbolic-ref", "--short", "HEAD")).toBe("main");
+    expect(e.git("rev-parse", "HEAD")).toBe(head);
+  }, 240_000);
+
   it("with no promote.approval, waits with exit 3 at a wave nobody approved and stops with exit 4, naming both digests, at one whose approved plan moved", async () => {
     const e = await delivered(YML.replace("dev: {}", "dev: { gate: never }"));
     const release = await e.cut();

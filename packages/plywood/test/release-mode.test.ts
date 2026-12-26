@@ -118,7 +118,7 @@ for (const forge of ["github", "forgejo", "gitlab"] as const) {
       const promote = r.read("promote");
       for (const env of ["dev", "prod"]) {
         expect(promote).toContain(`promote-${env}:`);
-        expect(promote).toContain(`plywood components promote --to ${env} --release`);
+        expect(promote).toContain(`plywood components promote --to ${env} --release "$CHANT_PROMOTE_RELEASE" --checkout-release`);
       }
       expect(r.has("dev")).toBe(false);
       expect(r.has("dev-plans")).toBe(false);

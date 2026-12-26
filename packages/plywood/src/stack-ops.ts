@@ -474,8 +474,10 @@ export async function rollbackStack(args: string[], json: boolean, table: ExitTa
 
 /**
  * `plywood promote --to <env> [--release <name>] [--from <env>]
- * [--allow-skip] [--dry-run] [--actor <name>] [--events-json] [--json]`:
- * chant components promote with plywood's words. chant reads the order from
+ * [--allow-skip] [--checkout-release] [--dry-run] [--actor <name>]
+ * [--events-json] [--json]`: chant components promote with plywood's words.
+ * The waves run on the release's commit, and on any other checkout chant
+ * exits 1 unless `--checkout-release` lets it check that commit out for them. chant reads the order from
  * chant.config.ts's environments, which plywood init writes from
  * plywood.yml's promotion, so `--from` defaults to the environment before
  * `--to` and a promote that skips one is refused unless it says
@@ -493,7 +495,7 @@ export async function promoteRelease(args: string[], json: boolean, table: ExitT
   for (const [flag, f] of [["--to", to], ["--from", from], ["--release", release], ["--actor", actor], ["--reason", reason]] as const) {
     if (f.missing) return usage(`${flag} takes a value`, table, io);
   }
-  const switches: string[] = reason.rest.filter((a) => a === "--dry-run" || a === "--events-json" || a === "--allow-skip" || a === "--urgent" || a === "--pending");
+  const switches: string[] = reason.rest.filter((a) => a === "--dry-run" || a === "--events-json" || a === "--allow-skip" || a === "--urgent" || a === "--pending" || a === "--checkout-release");
   const rest = reason.rest.filter((a) => !switches.includes(a));
   if (switches.includes("--urgent") && (!release.value || !reason.value)) return usage(`promote --urgent names the release and why: ${PROMOTE_WORDS.urgentUsage}`, table, io);
   const extra = rest.filter((a) => a.startsWith("-"));

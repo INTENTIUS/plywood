@@ -219,7 +219,7 @@ export const STACK_OP_WORDS = {
 
 /** `plywood promote`'s words (src/stack-ops.ts promoteRelease). */
 export const PROMOTE_WORDS = {
-  usage: `${PRODUCT} promote --to <env> [--release <name>] [--from <env>] [--allow-skip] [--dry-run], or ${PRODUCT} promote --to <env> --release <name> --urgent --reason <text>`,
+  usage: `${PRODUCT} promote --to <env> [--release <name>] [--from <env>] [--allow-skip] [--checkout-release] [--dry-run], or ${PRODUCT} promote --to <env> --release <name> --urgent --reason <text>`,
   urgentUsage: `${PRODUCT} promote --to <env> --release <name> --urgent --reason <text>`,
   waiting: `The promote waits at a gate, and someone other than you approves it: a stage's gate with the approve line printed above, the release gate with '${PRODUCT} approve release --plan <digest>' for the change set its 'release gate: change set <digest>' line names. Then you run this command again; each gate in turn waits the same way.`,
   waitingAtWave: "The promote waits at a gate, and someone other than you approves it with the approve line printed above. Then you run this command again; each gate in turn waits the same way.",

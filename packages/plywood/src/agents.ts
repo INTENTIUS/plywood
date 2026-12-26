@@ -221,8 +221,6 @@ export function reviewOpSpec(doc: RawConfig): { ops: unknown[]; options: Record<
         name: REVIEW_OP,
         trigger: { kind: "pull_request" },
         reviewAgent: true,
-        // The preview in the review job takes the preview identity; id-token is the one write the review job may hold.
-        ...(settings.ci.identity ? { permissions: { "id-token": "write" } } : {}),
       },
     ],
     options: {

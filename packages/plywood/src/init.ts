@@ -656,7 +656,7 @@ async function workflowStep(
     : [];
   if (!plan) return [...out, { file: output, status: "failed", ...(problem ? { note: problem } : {}) }];
   if (opts.dryRun) return [...out, { file: output, status: "skipped", note: "--dry-run: chant's generator was not run" }];
-  const written = await writeWorkflow({ root, forge, env, output, options: plan.options, ...(plan.member !== undefined ? { member: plan.member } : {}) });
+  const written = await writeWorkflow({ root, forge, env, output, options: plan.options });
   if (written.status === "failed") return [...out, { file: output, status: "failed", note: `chant's generator refused, and any file there before is as it was: ${written.error}` }];
   const notes = [...(written.kept.length ? [`kept your own jobs: ${written.kept.join(", ")}`] : []), ...plan.notes];
   out.push({ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) });

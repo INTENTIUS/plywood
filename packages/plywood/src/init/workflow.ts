@@ -79,13 +79,7 @@ export async function repositoryPipeline(root: string, forge: ForgeKind, env: st
 }
 
 /** The workflow's text for `forge`, from chant's product plan generator. */
-export async function renderWorkflow(forge: ForgeKind, env: string, options: WorkflowOptions, member?: string): Promise<string> {
-  const generated = await generate(forge, env, options);
-  const yaml = forge === "gitlab" && options.waves ? withPushRule(generated) : generated;
-  return member === undefined ? yaml : withMember(yaml, member);
-}
-
-async function generate(forge: ForgeKind, env: string, options: WorkflowOptions): Promise<string> {
+export async function renderWorkflow(forge: ForgeKind, env: string, options: WorkflowOptions): Promise<string> {
   switch (forge) {
     case "github":
       return (await import("@intentius/chant-lexicon-github/components/product-plan-pipeline")).generateProductPlanPipeline(env, options).yaml;
@@ -96,37 +90,6 @@ async function generate(forge: ForgeKind, env: string, options: WorkflowOptions)
   }
 }
 
-/**
- * GitLab's rule for a push to the default branch, with waves on merge. GitLab
- * reads one root file, whose `workflow` rules decide for the files it includes
- * too, so the waves file runs on a merge only when the root's rules take the
- * push. chant writes the rule for a job of the root file that runs on a push,
- * and with waves on merge the waves file holds those jobs.
- */
-function withPushRule(yaml: string): string {
-  const push = `$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH`;
-  const first = `    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'\n`;
-  const at = yaml.indexOf(first);
-  const stages = yaml.indexOf("\nstages:");
-  if (at < 0 || stages < at) throw new Error("the generated .gitlab-ci.yml has no merge request rule under workflow, so the rule for a merge has no place");
-  if (yaml.slice(0, stages).includes(push)) return yaml;
-  return `${yaml.slice(0, at + first.length)}    - if: '${push}'\n${yaml.slice(at + first.length)}`;
-}
-
-/**
- * `--member` on the lines that post the preview, sign its checks and run its
- * review stack. A
- * project at the repository's root is a workspace member, and chant's update
- * and record jobs find its gate and status by the member of the directory
- * they run in. chant's product plan names a member on these lines only
- * for a target, and takes no update before merge with targets, so
- * plywood adds the name here.
- */
-function withMember(yaml: string, member: string): string {
-  const named = (line: string): string => (line.includes(" --member ") ? line : line.replace(/ components pr-post /, ` components pr-post --member ${member} `).replace(/ components pr-env (up|post|down|sweep) /, ` components pr-env $1 --member ${member} `).replace(/ ci evidence sign (?=.*--from-report \.chant\/pr )/, ` ci evidence sign --member ${member} `));
-  return yaml.split("\n").map(named).join("\n");
-}
-
 export interface WriteWorkflowInput {
   /** The repository's root. */
   root: string;
@@ -135,7 +98,6 @@ export interface WriteWorkflowInput {
   /** The file, relative to `root` or absolute. */
   output: string;
   options: WorkflowOptions;
-  member?: string;
 }
 
 export interface WriteWorkflowResult {
@@ -154,7 +116,7 @@ export async function writeWorkflow(input: WriteWorkflowInput): Promise<WriteWor
   let kept: string[];
   try {
     const bin = input.options.words.bin;
-    ({ text, kept } = keepOwnJobs(previous, await renderWorkflow(input.forge, input.env, input.options, input.member), input.forge, { bins: bin ? [bin] : [PRODUCT] }));
+    ({ text, kept } = keepOwnJobs(previous, await renderWorkflow(input.forge, input.env, input.options), input.forge, { bins: bin ? [bin] : [PRODUCT] }));
   } catch (e) {
     return { file, status: "failed", kept: [], error: (e as Error).message };
   }

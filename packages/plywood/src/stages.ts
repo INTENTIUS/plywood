@@ -415,7 +415,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     }
     if (!json && "control" in control) io.err(`  control   after the last wave, tells ${control.repo} how the waves ended`);
     if (dryRun) return table.done;
-    const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options, ...(plan.member !== undefined ? { member: plan.member } : {}) });
+    const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });
     const code = written.status === "failed" ? table.failed : table.done;
     if (!json && written.kept.length) io.err(`  kept your own jobs: ${written.kept.join(", ")}`);
     if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept }));
@@ -453,8 +453,6 @@ export interface WorkflowPlan {
   words: ProductWordsInput;
   /** chant's product plan generator's options for the pull request workflow. */
   options: WorkflowOptions;
-  /** The workspace member at the repository's root. */
-  member?: string;
   /** What plywood ci says about the jobs plywood.yml asks for, one line each. */
   notes: string[];
 }
@@ -548,7 +546,7 @@ export function workflowPlan(
   };
   const { image: _image, beforeScript: _lines, header: _header, ...asked } = options;
   const jobs = chant.productPipelineJobs(forge, env, asked);
-  return { jobs, words, options: promotionOf(doc) && shape.waves ? withoutWaves(options, jobsWanted) : options, ...(member !== undefined ? { member } : {}), notes };
+  return { jobs, words, options: promotionOf(doc) && shape.waves ? withoutWaves(options, jobsWanted) : options, notes };
 }
 
 /**

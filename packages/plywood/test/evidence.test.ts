@@ -95,7 +95,7 @@ describe("plywood.yml evidence: the config", () => {
 
   it("a project at the repository's root posts and signs under its member, the name its update reads (chant#4964)", async () => {
     const plan = workflowPlan(fakeChant(() => tmpdir()), parseConfig("evidence: { identity: oidc }\nstacks: { shop/dev: {} }\nreview_stacks: { template: shop/dev }\n").doc, "github", "production", undefined, { repository: { options: {}, member: "shop" } });
-    const lines = (await renderWorkflow("github", "production", plan.options, plan.member)).split("\n");
+    const lines = (await renderWorkflow("github", "production", plan.options)).split("\n");
     for (const line of [/plywood preview .*--output/, / components pr-post /, / components pr-env (up|post|down|sweep) /, / ci evidence sign .*--from-report \.chant\/pr /]) {
       const found = lines.filter((l) => line.test(l));
       expect(found.length, String(line)).toBeGreaterThan(0);

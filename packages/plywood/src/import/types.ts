@@ -6,7 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import type { ReadProblem } from "@intentius/chant/product/import/files";
+import type { SpaceliftRepo } from "@intentius/chant/product/import/spacelift";
 import { parseYAML } from "@intentius/chant/yaml";
 import type { Detected, DetectedProject } from "../init/detect";
 import { isObject, type RawConfig } from "../config/types";
@@ -44,7 +44,7 @@ export function readDoc(root: string, file: string): unknown {
 }
 
 /** Each file chant's readers could not read, as a setting not carried. */
-export function unreadFiles(problems: readonly ReadProblem[]): Unsupported[] {
+export function unreadFiles(problems: SpaceliftRepo["problems"]): Unsupported[] {
   return problems.map(({ file, message }) => ({ file, setting: "(file)", why: message.startsWith(`${file} `) ? message.slice(file.length + 1) : message }));
 }
 

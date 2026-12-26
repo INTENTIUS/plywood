@@ -45,7 +45,6 @@
 import { resolveTargetCloudIdentity } from "@intentius/chant/ci-identity";
 import { ForgeFlagError, forgeTargetOptionsFromFlags, forgeTargetWith } from "@intentius/chant/forge-flags";
 import { forgeClient, type PrForge } from "@intentius/chant/pr-forge";
-import type { DriftRecord } from "@intentius/chant/drift-record";
 import { driftOutcome, type DriftIssuePlan, type DriftOutcome, type DriftPolicy } from "@intentius/chant/product/drift-policy";
 import type { SendNotifyOptions } from "@intentius/chant/notify";
 import { keepDriftIssue, type DriftIssueRecord } from "@intentius/chant/drift-issue";
@@ -423,7 +422,7 @@ export async function attributeStack(a: Attribute, stack: string, doc: DriftDoc)
   if ("error" in setting) return [`no attribution: ${setting.error}`];
   try {
     // chant wrote the document and its records are whole; DriftDocRecord is the part plywood reads.
-    const attributed = await a.audit.attributeDrift({ records: (doc.records ?? []) as DriftRecord[] }, { auditLogs: { "*": setting } });
+    const attributed = await a.audit.attributeDrift({ records: (doc.records ?? []) as Parameters<typeof a.audit.attributeDrift>[0]["records"] }, { auditLogs: { "*": setting } });
     return [...a.audit.routeAttributions(attributed.attributions).lines, ...attributed.notes];
   } catch (e) {
     return [`no attribution: ${(e as Error).message}`];

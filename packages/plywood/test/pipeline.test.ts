@@ -20,7 +20,7 @@ import { environmentsOf } from "../src/config/jobs";
 import { isStageEntry } from "../src/config/promotion";
 import { ciRiskOf, environmentSetsOf } from "../src/config/stage";
 import { EXIT } from "../src/exit-codes";
-import { canaryWhereItHolds, chantEnvironment, pipelineFile, pipelineInput, stagesByEnv, stageWaves, withCanaryWave, type SpecWave } from "../src/pipeline";
+import { chantEnvironment, pipelineFile, pipelineInput, stagesByEnv, stageWaves, withCanaryWave, type SpecWave } from "../src/pipeline";
 import { pipelineGenerateOptions } from "../src/pipeline-jobs";
 import { stageCommand } from "../src/stage-commands";
 import { publishedImage } from "./published-image";
@@ -186,11 +186,11 @@ describe("each stage's waves", () => {
   const stacks = ["shop/dev", "shop/staging", "shop/prod"].map((key) => ({ key, project: "shop", stack: key.split("/")[1]! }));
   const staged = stagesByEnv(doc, stacks, (key) => ({ dir: ".", stack: key.split("/")[1], member: "shop" }));
 
-  it("are the waves spec's waves over the stage's stacks, the canary first in each", () => {
+  it("are the waves spec's waves over the stage's stacks, the canary first in each", async () => {
     expect(staged.problems).toEqual([]);
     const first = withCanaryWave([wave("canary", ["shop/dev"], { environment: { name: "dev" } })], doc);
     expect(first[0]!.canary).toBe(true);
-    const { waves, problems } = stageWaves(first, ["dev", "staging", "prod"], staged.byEnv);
+    const { waves, problems } = await stageWaves(first, ["dev", "staging", "prod"], staged.byEnv);
     expect(problems).toEqual([]);
     expect(waves.staging![0]!.runs[0]!.target).toBe("shop/staging");
     expect(waves.staging![0]!.runs[0]!.input).toMatchObject({ stack: "staging" });
@@ -206,15 +206,21 @@ describe("each stage's waves", () => {
     expect(withCanaryWave([wave("canary", ["shop/dev"])], parseConfig(PROMOTION).doc)[0]!.canary).toBeUndefined();
   });
 
-  it("keep the canary mark where a later wave waits on a soak with a check, as chant takes it", () => {
+  it("keep the canary mark where a later wave waits on a soak with a check, as chant takes it", async () => {
     const soaked = parseConfig(`${PROMOTION}environments:\n  prod:\n    soak: { duration: 30m, checks: [{ kind: http, url: "https://prod.example/health" }] }\n`).doc;
     const two = [wave("canary", ["shop/prod"], { canary: true }), wave("rest", ["shop/prod"])];
-    const held = canaryWhereItHolds({ dev: [wave("canary", ["shop/dev"], { canary: true })], staging: two, prod: two }, soaked);
+    const spec = { name: "pulumi-up", op: "pulumi-up", step: { kind: "pulumi-up" }, waves: [] };
+    const stagesOf = async (prod: SpecWave[], config: typeof soaked) => {
+      const { declaration } = await pipelineFile({ doc: config, waves: { dev: [wave("canary", ["shop/dev"], { canary: true })], staging: two, prod }, spec });
+      return Object.fromEntries(declaration.stages.map((s) => [s.name, s.waves]));
+    };
+    const held = await stagesOf(two, soaked);
     // The stage's only wave, and a stage with no soak check: the wave stays first, unmarked.
     expect(held.dev![0]).not.toHaveProperty("canary");
     expect(held.staging![0]).not.toHaveProperty("canary");
     expect(held.prod![0]!.canary).toBe(true);
-    expect(canaryWhereItHolds({ prod: [wave("canary", ["shop/prod"], { canary: true, soak: { duration: "5m", checks: [{ kind: "http" }] } }), wave("rest", ["shop/prod"])] }, {}).prod![0]!.canary).toBe(true);
+    const own = wave("canary", ["shop/prod"], { canary: true, soak: { duration: "5m", checks: [{ kind: "http", url: "https://prod.example/health" }] } });
+    expect((await stagesOf([own, two[1]!], parseConfig(PROMOTION).doc)).prod![0]!.canary).toBe(true);
   });
 });
 
@@ -233,14 +239,19 @@ describe(".chant/pipeline.ts", () => {
     expect(input.environments?.staging).toMatchObject({ on_verify_fail: "rollback", soak: { duration: "30m" } });
     expect(input.release).toEqual({ cut: true, label: "auto", bin: ["npx", "--no-install", "plywood"] });
     expect(input.recheck).toEqual({ schedule: "*/15 * * * *" });
-    expect(input.defaults).toMatchObject({ op: "pulumi-up", approvals: { preview: true }, replanDependents: ["shop/dev"], holds: { risk: { approveAbove: 0.6 } } });
+    expect(input.defaults).toMatchObject({ op: "pulumi-up", approvals: { preview: true } });
+    expect(input).toMatchObject({ replanDependents: ["shop/dev"], risk: { approve_above: 0.6 } });
     expect(input.defaults).not.toHaveProperty("approvals.quorum");
   });
 
   it("hands chant each stage's risk and replan_dependents, and chant puts them on the declaration (chant#5425)", async () => {
     expect(pipelineInput({ doc, waves, spec }).environments?.prod).toMatchObject({ replan_dependents: ["shop/prod"], risk: { approve_above: 0.4, approval_rules: [{ targets: ["*"], roles: ["sre"], count: 1, notAuthor: true }] } });
-    expect(chantEnvironment({ risk: { approval_rules: [{ count: 1 }] } }, { risk: { approve_above: 0.6 } })).toMatchObject({ risk: { approve_above: 0.6 }, approval: "pr-review" });
+    expect(chantEnvironment({ risk: { approval_rules: [{ count: 1 }] } })).toMatchObject({ approval: "pr-review" });
     const { declaration } = await pipelineFile({ doc, waves, spec });
+    expect(declaration.defaults).toMatchObject({ replanDependents: ["shop/dev"], holds: { risk: { approveAbove: 0.6 } } });
+    // A stage's risk without approve_above takes the top-level one.
+    const inherits = await pipelineFile({ doc: { ...doc, environments: { ...(doc.environments as object), prod: { risk: { approval_rules: [{ count: 1 }] } } } }, waves, spec });
+    expect(inherits.declaration.stages[2]!.gate?.holds?.risk?.approveAbove).toBe(0.6);
     const prod = (declaration as unknown as { stages: Array<Record<string, unknown>> }).stages[2]!;
     expect(prod).toMatchObject({ replanDependents: ["shop/prod"], gate: { holds: { risk: { approveAbove: 0.4, quorum: [{ targets: ["*"], roles: ["sre"], count: 1, notAuthor: true }] } } } });
   });

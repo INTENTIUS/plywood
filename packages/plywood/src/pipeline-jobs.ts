@@ -52,12 +52,12 @@ export interface PipelineJobsInput {
 }
 
 /** Every stage's waves, with plywood.yml's job settings worked out for the stage's stacks. */
-export function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings" | "forge" | "spec" | "stacks">): { waves: Record<string, SpecWave[]>; problems: string[] } {
+export async function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings" | "forge" | "spec" | "stacks">): Promise<{ waves: Record<string, SpecWave[]>; problems: string[] }> {
   const byKey = new Map(i.stacks.map((s) => [s.key, s]));
   const staged = stagesByEnv(i.doc, i.stacks, (key) => stepInput(byKey.get(key)!));
   if (staged.problems.length) return { waves: {}, problems: staged.problems };
   const first = withCanaryWave(i.spec.waves ?? [], i.doc);
-  const { waves, problems } = stageWaves(first, [...staged.byEnv.keys()], staged.byEnv);
+  const { waves, problems } = await stageWaves(first, [...staged.byEnv.keys()], staged.byEnv);
   const jobs = i.settings.pipeline.jobs;
   if (jobs) for (const [env, w] of Object.entries(waves)) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge).waves;
   return { waves, problems };
@@ -74,7 +74,7 @@ export async function repositoryStacks(cwd: string, doc: RawConfig, settings: Ch
  * workflows. Returns chant's exit code.
  */
 export async function writePipelineJobs(chant: ChantProduct, i: PipelineJobsInput, table: ExitTable, io: StageIo): Promise<number> {
-  const { waves, problems } = pipelineWaves(i);
+  const { waves, problems } = await pipelineWaves(i);
   if (problems.length) {
     for (const p of problems) io.err(`${PRODUCT} ci: promotion: ${p}`);
     return table.failed;

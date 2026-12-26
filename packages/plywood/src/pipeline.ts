@@ -47,8 +47,6 @@ export const PIPELINE_SOURCE = { product: PRODUCT, config: "plywood.yml", comman
 /** The keys of a stage entry plywood keeps to itself or maps on its own, so `pipelineFromConfig` does not read them. */
 const OWN_KEYS = new Set(["targets", "config", "secrets", "imports", "risk", "replan_dependents", "approval_rules"]);
 
-const STRICTNESS: Record<ChantGatePolicy, number> = { never: 0, "on-destructive": 1, always: 2 };
-
 /** A wave as the waves spec holds it. */
 export type SpecWave = PipelineConfigInput["waves"][string][number];
 
@@ -67,33 +65,6 @@ export function withCanaryWave(waves: readonly SpecWave[], doc: RawConfig): Spec
   return waves.map((w, i) => (canary && i === 0 && w.name === "canary" ? { ...w, canary: true } : { ...w }));
 }
 
-/** The number of checks a soak setting lists. */
-function soakChecks(soak: unknown): number {
-  return isObject(soak) && Array.isArray(soak.checks) ? soak.checks.length : 0;
-}
-
-/**
- * Each stage's waves with the canary mark kept where chant holds the waves
- * after it: a first wave of a stage with more than one wave, with a soak of
- * at least one check, its own or the stage's. Elsewhere the canary's stacks
- * still update first, in a wave of their own, unmarked; chant refuses a
- * canary wave with no wave after it or no check to soak on.
- */
-export function canaryWhereItHolds(waves: Readonly<Record<string, readonly SpecWave[]>>, doc: RawConfig): Record<string, SpecWave[]> {
-  const entries = isObject(doc.environments) ? (doc.environments as Record<string, unknown>) : {};
-  const out: Record<string, SpecWave[]> = {};
-  for (const [env, list] of Object.entries(waves)) {
-    const entry = entries[env];
-    const stageSoak = isObject(entry) ? entry.soak : undefined;
-    out[env] = list.map((w) => {
-      if (w.canary !== true || (list.length > 1 && (soakChecks(w.soak) > 0 || soakChecks(stageSoak) > 0))) return w;
-      const { canary: _canary, ...rest } = w;
-      return rest;
-    });
-  }
-  return out;
-}
-
 /**
  * Each stage's waves: the waves spec's waves over that environment's
  * stacks. A run's stack is moved to the stack its project updates in the
@@ -102,30 +73,28 @@ export function canaryWhereItHolds(waves: Readonly<Record<string, readonly SpecW
  * the stage's gate holds. A wave's forge environment and job groups are left
  * for the caller to work out again for the stage's stacks.
  */
-export function stageWaves(first: readonly SpecWave[], promotion: readonly string[], byEnv: ReadonlyMap<string, Readonly<Record<string, StageStack>>>): { waves: Record<string, SpecWave[]>; problems: string[] } {
+export async function stageWaves(first: readonly SpecWave[], promotion: readonly string[], byEnv: ReadonlyMap<string, Readonly<Record<string, StageStack>>>): Promise<{ waves: Record<string, SpecWave[]>; problems: string[] }> {
+  const { strictestGate, wavesPerStage } = await chantPipeline();
   const problems: string[] = [];
-  const firstEnv = promotion[0]!;
-  const out: Record<string, SpecWave[]> = {};
-  const projectOf = new Map(Object.values(byEnv.get(firstEnv) ?? {}).map((s) => [s.key, s.project]));
-  for (const env of promotion) {
-    const stacks = byEnv.get(env) ?? {};
-    out[env] = first.map((w) => {
-      const { environment: _environment, jobs: _jobs, gate: _gate, ...rest } = structuredClone(w);
-      const runs = w.runs.flatMap((r) => {
-        const project = projectOf.get(r.target) ?? (typeof r.input?.member === "string" ? r.input.member : r.target.split("/")[0]!);
-        const s = stacks[project];
-        if (!s) {
-          problems.push(`${project} has no stack in environment ${env}, so its run in wave ${w.name} has no target there`);
-          return [];
-        }
-        return [{ ...structuredClone(r), target: s.key, input: { ...(r.input ?? {}), ...s.input } }];
-      });
-      const own = Object.values(stacks).filter((s) => runs.some((r) => r.target === s.key) && s.gate !== undefined).map((s) => s.gate!);
-      const strictest = own.reduce<ChantGatePolicy | undefined>((a, b) => (a === undefined || STRICTNESS[b] > STRICTNESS[a] ? b : a), undefined);
-      return { ...rest, ...(strictest ? { gate: strictest } : {}), runs };
-    });
-  }
-  return { waves: out, problems };
+  const projectOf = new Map(Object.values(byEnv.get(promotion[0]!) ?? {}).map((s) => [s.key, s.project]));
+  const waves = wavesPerStage({
+    stages: promotion,
+    waves: first,
+    run: (r, env, w) => {
+      const project = projectOf.get(r.target) ?? (typeof r.input?.member === "string" ? r.input.member : r.target.split("/")[0]!);
+      const s = byEnv.get(env)?.[project];
+      if (s) return { ...r, target: s.key, input: { ...r.input, ...s.input } };
+      problems.push(`${project} has no stack in environment ${env}, so its run in wave ${w.name} has no target there`);
+      return undefined;
+    },
+    empty: "keep",
+    wave: ({ environment: _environment, jobs: _jobs, gate: _gate, ...rest }, runs, env) => {
+      const updated = Object.values(byEnv.get(env) ?? {}).filter((s) => runs.some((r) => r.target === s.key));
+      const gate = strictestGate(updated.map((s) => s.gate));
+      return { ...rest, ...(gate ? { gate } : {}) };
+    },
+  });
+  return { waves, problems };
 }
 
 /**
@@ -158,8 +127,7 @@ export function stagesByEnv(
 /**
  * A stage entry as chant's `pipelineFromConfig` reads it: plywood's own keys
  * left out, its approval rules (the stage's and its risk's) in chant's
- * shape, `replan_dependents` checked, a risk without `approve_above` given
- * the top-level `risk.approve_above`, and `approval: pr-review` on a stage
+ * shape, `replan_dependents` checked, and `approval: pr-review` on a stage
  * that has rules where neither it nor plywood.yml sets `approval`.
  */
 export function chantEnvironment(entry: Record<string, unknown> | undefined, doc: RawConfig = {}): PipelineEnvironmentConfig {
@@ -169,10 +137,8 @@ export function chantEnvironment(entry: Record<string, unknown> | undefined, doc
   if (entry.approval_rules !== undefined) out.approval_rules = quorumOf(entry.approval_rules as ApprovalRulesSettings);
   const risk = isObject(entry.risk) ? entry.risk : undefined;
   if (risk) {
-    const top = isObject(doc.risk) && typeof doc.risk.approve_above === "number" ? doc.risk.approve_above : undefined;
-    const approveAbove = typeof risk.approve_above === "number" ? risk.approve_above : top;
     out.risk = {
-      ...(approveAbove !== undefined ? { approve_above: approveAbove } : {}),
+      ...(typeof risk.approve_above === "number" ? { approve_above: risk.approve_above } : {}),
       ...(risk.approval_rules !== undefined ? { approval_rules: quorumOf(risk.approval_rules as ApprovalRulesSettings) } : {}),
     };
   }
@@ -184,18 +150,13 @@ export function chantEnvironment(entry: Record<string, unknown> | undefined, doc
 }
 
 /** The op-waves settings every stage shares, from the waves spec: chant's `defaults`. */
-export function pipelineDefaults(spec: OpWavesSpec, doc: RawConfig): NonNullable<PipelineConfigInput["defaults"]> {
+export function pipelineDefaults(spec: OpWavesSpec): NonNullable<PipelineConfigInput["defaults"]> {
   const { op, step, runner, notify, hooks, holds, point } = structuredClone(spec);
   const out: NonNullable<PipelineConfigInput["defaults"]> = Object.fromEntries(Object.entries({ op, step, runner, notify, hooks, holds, point }).filter(([, v]) => v !== undefined));
   if (spec.approvals) {
     const { quorum: _quorum, ...approvals } = spec.approvals;
     if (Object.keys(approvals).length) out.approvals = approvals;
   }
-  // The risk score the first stage's waves make, which a promote into a later stage reads (chant#5387).
-  const approveAbove = isObject(doc.risk) && typeof doc.risk.approve_above === "number" ? doc.risk.approve_above : undefined;
-  if (approveAbove !== undefined) out.holds = { ...out.holds, risk: { ...out.holds?.risk, approveAbove } };
-  const replan = replanDependentsOf(doc.replan_dependents);
-  if (replan) out.replanDependents = replan;
   return out;
 }
 
@@ -216,6 +177,7 @@ export function pipelineInput(i: PipelineInputs): PipelineConfigInput {
   const promotion = promotionOf(doc) ?? [];
   const entries = isObject(doc.environments) ? (doc.environments as Record<string, unknown>) : {};
   const release = isObject(doc.release) ? doc.release : {};
+  const replan = replanDependentsOf(doc.replan_dependents);
   return {
     name: PIPELINE_NAME,
     promotion,
@@ -223,8 +185,13 @@ export function pipelineInput(i: PipelineInputs): PipelineConfigInput {
     ...(doc.approval_rules !== undefined ? { approvalRules: quorumOf(doc.approval_rules as ApprovalRulesSettings) as PipelineConfigInput["approvalRules"] } : {}),
     gate: gateOf(doc),
     approval: approvalOf(doc),
-    waves: canaryWhereItHolds(i.waves, doc),
-    defaults: pipelineDefaults(i.spec, doc),
+    waves: i.waves,
+    // chant refuses a canary wave with no wave after it or no check to soak on, so there its stacks still update first, unmarked.
+    canary: "where-it-holds",
+    defaults: pipelineDefaults(i.spec),
+    // The risk score the first stage's waves make, which a promote into a later stage reads (chant#5387).
+    ...(isObject(doc.risk) && typeof doc.risk.approve_above === "number" ? { risk: { approve_above: doc.risk.approve_above } } : {}),
+    ...(replan ? { replanDependents: replan } : {}),
     release: { cut: release.cut !== false, label: typeof release.label === "string" ? release.label : "auto", bin: BIN.split(" ") },
     ...(i.control ? { control: i.control } : {}),
     ...(isObject(doc.recheck) && typeof doc.recheck.schedule === "string" ? { recheck: { schedule: doc.recheck.schedule } } : {}),

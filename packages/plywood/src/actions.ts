@@ -39,6 +39,7 @@ import {
 } from "./stack-ops";
 import type { GatedStackAction } from "@intentius/chant-lexicon-pulumi/product";
 import { ACTION_COMMAND, PRODUCT, PRODUCT_WORDS, STACK_OP_WORDS } from "./words";
+import { jsonLine } from "./envelope";
 
 export type { GatedStackAction as ChantStackAction, PulumiStackActionResult as ActionResult } from "@intentius/chant-lexicon-pulumi/product";
 
@@ -118,8 +119,8 @@ export async function action(args: string[], json: boolean, table: ExitTable, io
     const refusal = typeof err.code === "string" && err.code.startsWith("action-") ? err.code : undefined;
     const urns = Array.isArray(err.urns) ? (err.urns as string[]) : [];
     if (json) {
-      io.out(JSON.stringify({
-        command: "action", ok: false, exitCode: table.failed, op: STACK_OPS_OP, gate: actionSubject(stack.stack, chosen.name), error: err.message,
+      io.out(jsonLine("action", table.failed, {
+        op: STACK_OPS_OP, gate: actionSubject(stack.stack, chosen.name), error: err.message,
         ...(refusal ? { refusal } : {}), ...(urns.length ? { urns } : {}),
       }));
     } else io.err(`${PRODUCT} action: ${err.message}`);

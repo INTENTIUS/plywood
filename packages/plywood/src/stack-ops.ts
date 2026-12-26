@@ -60,6 +60,7 @@ import { detectForge, environmentOf, slug } from "./init/detect";
 import { explainRefusal } from "./refusals";
 import { positionals, takeFlag, usage, withChant, type StageIo } from "./stages";
 import { PRODUCT, PRODUCT_WORDS, PROMOTE_WORDS, STACK_OP_WORDS, type StackOpVerb } from "./words";
+import { jsonLine } from "./envelope";
 
 /** chant's op the requests are recorded under (`PULUMI_STACK_OPS_OP`). */
 export const STACK_OPS_OP = "pulumi-stack-ops";
@@ -209,8 +210,8 @@ export function reportOutcome<T>(
       break;
   }
   if (json) {
-    io.out(JSON.stringify({
-      command: verb, ok: code === table.done, exitCode: code, status: outcome.status, op: STACK_OPS_OP, gate, digest: outcome.digest,
+    io.out(jsonLine(verb, code, {
+      status: outcome.status, op: STACK_OPS_OP, gate, digest: outcome.digest,
       ...(approveLine ? { approve: approveLine } : {}),
       ...(outcome.status === "done" ? { result: outcome.result } : {}),
       ...(outcome.status === "failed" ? { error: outcome.error, ...(outcome.check ? { check: outcome.check } : {}) } : {}),
@@ -234,7 +235,7 @@ async function runRequest(verb: StackOpVerb, json: boolean, table: ExitTable, io
     const message = (e as Error).message;
     const refusal = e instanceof ops.PulumiStackOpRefused ? e.code : undefined;
     const code = refusal === "live-run" || refusal === "held" ? table.held : table.failed;
-    if (json) io.out(JSON.stringify({ command: verb, ok: false, exitCode: code, error: message, ...(refusal ? { refusal } : {}) }));
+    if (json) io.out(jsonLine(verb, code, { error: message, ...(refusal ? { refusal } : {}) }));
     else io.err(`${PRODUCT} ${verb}: ${message}`);
     return code;
   }

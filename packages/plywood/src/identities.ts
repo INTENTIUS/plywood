@@ -32,6 +32,7 @@ import { takeFlag, usage, type StageIo } from "./stages";
 import { CLOUD_NAMES, NO_IDENTITY, PRODUCT, PRODUCT_WORDS } from "./words";
 import type { ContractPipeline, ForgeCheckModule, ForgeTarget } from "@intentius/chant/product/api";
 import type { ForgeKind } from "./chant-product";
+import { jsonLine } from "./envelope";
 
 export interface StackIdentityRow {
   stack: string;
@@ -97,12 +98,12 @@ export function configIdentities(args: string[], json: boolean, table: ExitTable
   const errors = checkConfig(config).filter((p) => p.severity === "error");
   if (errors.length) {
     for (const p of errors) io.err(`${path}: ${p.key} ${p.message}`);
-    if (json) io.out(JSON.stringify({ command: "config identities", ok: false, exitCode: table.failed, file: path, problems: errors }));
+    if (json) io.out(jsonLine("config identities", table.failed, { file: path, problems: errors }));
     return table.failed;
   }
   const environment = env.value ?? "production";
   const rows = identityRows(config, environment);
-  if (json) io.out(JSON.stringify({ command: "config identities", ok: true, exitCode: table.done, file: path, env: environment, identity: toChantSettings(config).ci.identity ?? null, stacks: rows }));
+  if (json) io.out(jsonLine("config identities", table.done, { file: path, env: environment, identity: toChantSettings(config).ci.identity ?? null, stacks: rows }));
   else for (const line of identityLines(config, environment, rows)) io.out(line);
   return table.done;
 }
@@ -203,7 +204,7 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   const errors = checkConfig(config).filter((p) => p.severity === "error");
   if (errors.length) {
     for (const p of errors) io.err(`${path}: ${p.key} ${p.message}`);
-    if (json) io.out(JSON.stringify({ command: "forge check", ok: false, exitCode: table.failed, file: path, problems: errors }));
+    if (json) io.out(jsonLine("forge check", table.failed, { file: path, problems: errors }));
     return table.failed;
   }
   const settings = toChantSettings(config);

@@ -35,6 +35,7 @@ import { viewCommand } from "./view";
 import { cancelStack, exportStack, moveStack, promoteRelease, rollbackStack } from "./stack-ops";
 import { stageCommand } from "./stage-commands";
 import { PRODUCT, TAGLINE, VERBS, type Verb } from "./words";
+import { jsonLine } from "./envelope";
 
 declare const __PLYWOOD_VERSION__: string | undefined;
 
@@ -156,17 +157,17 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const json = argv.includes("--json");
   const args = argv.filter((a) => a !== "--json");
   const verb = args[0];
-  const emit = (envelope: Record<string, unknown>, text: string, toErr = false): void => {
-    if (json) io.out(JSON.stringify(envelope));
+  const emit: Emit = (command, code, fields, text, toErr = false) => {
+    if (json) io.out(jsonLine(command, code, fields));
     else (toErr ? io.err : io.out)(text);
   };
 
   if (verb === undefined || verb === "--help" || verb === "-h" || verb === "help") {
-    emit({ command: "help", ok: true, exitCode: table.done, verbs: VERBS }, helpText());
+    emit("help", table.done, { verbs: VERBS }, helpText());
     return table.done;
   }
   if (verb === "--version" || verb === "-v") {
-    emit({ command: "version", ok: true, exitCode: table.done, version: VERSION, exitCodes: "chant" }, VERSION);
+    emit("version", table.done, { version: VERSION, exitCodes: "chant" }, VERSION);
     return table.done;
   }
   const stageIo: StageIo = { out: io.out, err: io.err, cwd: process.cwd(), env: process.env };
@@ -215,7 +216,7 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   if (!known) {
     // A usage error is chant's `failed`, 1 (chant#4553 ruling C).
     const message = `unknown command '${verb}'. Run '${PRODUCT} --help' for the commands.`;
-    emit({ command: verb, ok: false, exitCode: table.failed, error: message }, `${PRODUCT}: ${message}`, true);
+    emit(verb, table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }
   return notBuilt(known.verb, table.failed, emit);
@@ -241,10 +242,10 @@ async function askOnTerminal(question: string, choices: readonly string[], fallb
 function notBuilt(
   verb: Verb,
   code: number,
-  emit: (envelope: Record<string, unknown>, text: string, toErr?: boolean) => void,
+  emit: Emit,
 ): number {
   const message = `${PRODUCT} ${verb} is not built yet.`;
-  emit({ command: verb, ok: false, exitCode: code, error: message }, `${PRODUCT}: ${message}`, true);
+  emit(verb, code, { error: message }, `${PRODUCT}: ${message}`, true);
   return code;
 }
 
@@ -253,14 +254,14 @@ function tips(id: string | undefined, table: ExitTable, emit: Emit): number {
   const chosen = id === undefined ? TIPS : [tipById(id)].filter((t) => t !== undefined);
   if (chosen.length === 0) {
     const message = `no tip '${id}'. The tips are ${TIPS.map((t) => t.id).join(", ")}.`;
-    emit({ command: "tips", ok: false, exitCode: table.failed, error: message }, `${PRODUCT}: ${message}`, true);
+    emit("tips", table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }
-  emit({ command: "tips", ok: true, exitCode: table.done, tips: chosen }, tipLines(chosen).join("\n"));
+  emit("tips", table.done, { tips: chosen }, tipLines(chosen).join("\n"));
   return table.done;
 }
 
-type Emit = (envelope: Record<string, unknown>, text: string, toErr?: boolean) => void;
+type Emit = (command: string, code: number, fields: object, text: string, toErr?: boolean) => void;
 
 /** `plywood config check [--file <path>]`. A config with an error exits with chant's `failed`. */
 function config(args: string[], table: ExitTable, emit: Emit): number {
@@ -270,11 +271,11 @@ function config(args: string[], table: ExitTable, emit: Emit): number {
   const file = fileAt >= 0 ? rest[fileAt + 1] : undefined;
   if (sub !== "check" || (fileAt >= 0 && !file)) {
     const message = sub !== "check" ? `unknown config command '${sub ?? ""}'. Run '${PRODUCT} config check' or '${PRODUCT} config identities'.` : "--file takes a path";
-    emit({ command, ok: false, exitCode: table.failed, error: message }, `${PRODUCT}: ${message}`, true);
+    emit(command, table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }
   const r = configCheck(process.cwd(), file);
   const code = r.ok ? table.done : table.failed;
-  emit({ command, ok: r.ok, exitCode: code, ...r.envelope }, r.lines.join("\n"), !r.ok);
+  emit(command, code, r.envelope, r.lines.join("\n"), !r.ok);
   return code;
 }

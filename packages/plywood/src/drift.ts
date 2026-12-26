@@ -72,6 +72,7 @@ import { chantPipelineOptions } from "./images";
 import { positionals, takeFlag, usage, withChant, type StageIo } from "./stages";
 import { up } from "./up";
 import { BIN, DRIFT_ATTRIBUTION_HEADING, driftIssueWords, driftOpName, PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
+import { jsonLine } from "./envelope";
 
 /** The Op file `plywood ci` writes; chant discovers `*.op.ts` beside chant.config.ts. */
 export const DRIFT_OP_FILE = "ops/plywood-drift.op.ts";
@@ -285,7 +286,7 @@ export async function drift(args: string[], json: boolean, table: ExitTable, io:
     // An update that did not finish replaces the drift code, and an issue plywood could not keep fails the run.
     const code = upkeepFailed || outcome.status === "failed" ? table.failed : upCode !== undefined && upCode !== table.done ? upCode : table[outcome.status];
     if (json) {
-      io.out(JSON.stringify({ command: "drift", ok: code === table.done, exitCode: code, respond, stacks: results.map(({ records: _, ...r }) => r), ...(notice ? { notify: notice } : {}) }));
+      io.out(jsonLine("drift", code, { respond, stacks: results.map(({ records: _, ...r }) => r), ...(notice ? { notify: notice } : {}) }));
     } else {
       if (notice) io.err(`${PRODUCT} drift: ${notice.sent ? `sent the drift event, fingerprint ${notice.fingerprint}` : notice.reason}`);
       for (const r of results) {

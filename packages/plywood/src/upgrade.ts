@@ -35,6 +35,7 @@ import type { ExitTable } from "./exit-codes";
 import { PRODUCT_REGISTRY } from "@intentius/chant/product/image-ref";
 import { takeFlag, type StageIo } from "./stages";
 import { PRODUCT } from "./words";
+import { jsonLine } from "./envelope";
 
 export const PLYWOOD_PACKAGE = "@intentius/plywood";
 export const CHANT_PACKAGE = "@intentius/chant";
@@ -225,7 +226,7 @@ export async function viewRelease(exec: Exec, cwd: string, env: NodeJS.ProcessEn
 export async function upgrade(args: string[], json: boolean, table: ExitTable, io: UpgradeIo): Promise<number> {
   const opts = parseUpgradeArgs(args);
   const fail = (message: string): number => {
-    if (json) io.out(JSON.stringify({ command: "upgrade", ok: false, exitCode: table.failed, error: message }));
+    if (json) io.out(jsonLine("upgrade", table.failed, { error: message }));
     else io.err(`${PRODUCT}: ${message}`);
     return table.failed;
   };
@@ -273,7 +274,7 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
     install: { cwd: rel(pkgDir) || ".", command: "npm install --no-audit --no-fund" },
     ci: { cwd: rel(configDir) || ".", command: `npx ${ciArgs.join(" ")}` },
   };
-  const envelope = { command: "upgrade", plywood: release.version, chant, moves, notes, dryRun: opts.dryRun };
+  const report = { plywood: release.version, chant, moves, notes, dryRun: opts.dryRun };
   const say = (line: string): void => {
     if (!json) io.err(line);
   };
@@ -285,7 +286,7 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
   if (opts.dryRun) {
     say(`  then: ${steps.install.command} (in ${steps.install.cwd}), then ${steps.ci.command} (in ${steps.ci.cwd})`);
     for (const n of notes) say(`  note: ${n}`);
-    if (json) io.out(JSON.stringify({ ...envelope, ok: true, exitCode: table.done, steps }));
+    if (json) io.out(jsonLine("upgrade", table.done, { ...report, steps }));
     return table.done;
   }
 
@@ -296,7 +297,7 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
   if (!opts.install) {
     say(`  left to run: ${steps.install.command} (in ${steps.install.cwd}), then ${steps.ci.command} (in ${steps.ci.cwd})`);
     for (const n of notes) say(`  note: ${n}`);
-    if (json) io.out(JSON.stringify({ ...envelope, ok: true, exitCode: table.done, files, steps }));
+    if (json) io.out(jsonLine("upgrade", table.done, { ...report, files, steps }));
     return table.done;
   }
 
@@ -322,7 +323,7 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
   if (ok) say(`  Open one pull request with ${changed.join(", ")} and the files ${PRODUCT} ci wrote.`);
   else say(`  ${PRODUCT} ci failed (exit ${ci?.code}); the pins are moved and installed, so fix plywood.yml and run '${steps.ci.command}'`);
   const code = ok ? table.done : (ci?.code ?? table.failed);
-  if (json) io.out(JSON.stringify({ ...envelope, ok, exitCode: code, files: changed, ...(ci ? { ci: { exitCode: ci.code } } : {}) }));
+  if (json) io.out(jsonLine("upgrade", code, { ...report, files: changed, ...(ci ? { ci: { exitCode: ci.code } } : {}) }));
   return code;
 }
 

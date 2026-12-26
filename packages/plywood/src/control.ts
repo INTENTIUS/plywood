@@ -48,6 +48,7 @@ import { repoName } from "./init/detect";
 import type { ForgeKind } from "./chant-product";
 import { positionals, takeFlag, usage, type StageIo } from "./stages";
 import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
+import { jsonLine } from "./envelope";
 import type { CiControlModule, ControlFileChange, ControlSettingsValidator, ControlTarget, ControlWriteOptions, ReconcileTarget } from "@intentius/chant/product/api";
 
 export type { CiControlModule as ChantControl } from "@intentius/chant/product/api";
@@ -178,8 +179,8 @@ export async function control(args: string[], json: boolean, table: ExitTable, i
   const subs = ["init", "put", "import", "list", "retire", "reconcile", "dispatch"];
   if (!sub || !subs.includes(sub)) return usage(`control takes one of ${subs.join(", ")}`, table, io);
   const chant = await chantControl();
-  const emit = (envelope: Record<string, unknown>, lines: string[]): void => {
-    if (json) io.out(JSON.stringify({ command: `control ${sub}`, ...envelope }));
+  const emit: Emit = (code, fields, lines) => {
+    if (json) io.out(jsonLine(`control ${sub}`, code, fields));
     else for (const l of lines) io.out(l);
   };
   try {
@@ -199,7 +200,7 @@ export async function control(args: string[], json: boolean, table: ExitTable, i
   }
 }
 
-type Emit = (envelope: Record<string, unknown>, lines: string[]) => void;
+type Emit = (code: number, fields: object, lines: string[]) => void;
 
 /** The forge lexicon's generateControlPipeline, at the chant release plywood pins. */
 async function forgeControlPipeline(forge: ForgeKind): Promise<(options: { words: ProductWordsInput }) => { path: string; content: string; notes: readonly string[] }> {
@@ -231,7 +232,7 @@ async function controlInit(chant: CiControlModule, args: string[], emit: Emit, t
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, file.content);
   }
-  emit({ ok: true, exitCode: table.done, forge, file: file.path, status, dryRun, notes: file.notes }, [
+  emit(table.done, { forge, file: file.path, status, dryRun, notes: file.notes }, [
     `${PRODUCT} control init: ${file.path} ${dryRun && status === "written" ? "would be written" : status}`,
     ...file.notes.map((n) => `  to do: ${n}`),
   ]);
@@ -246,7 +247,7 @@ async function controlDispatch(chant: CiControlModule, args: string[], emit: Emi
   const target = await controlTarget(chant, io.cwd);
   if ("error" in target) return usage(target.error, table, io);
   const r = await chant.dispatchControl(target, { member: target.member, op: target.op, sha }, { env: io.env, words: PRODUCT_WORDS });
-  emit({ ok: true, exitCode: table.done, repo: target.repo, member: target.member, op: target.op, sha, status: r.status }, [
+  emit(table.done, { repo: target.repo, member: target.member, op: target.op, sha, status: r.status }, [
     `${PRODUCT} control dispatch: told ${target.repo} that ${target.member} applied ${sha.slice(0, 8)} (HTTP ${r.status})`,
   ]);
   return table.done;
@@ -275,13 +276,13 @@ async function controlEntries(chant: CiControlModule, sub: string, args: string[
   if (sub === "list") {
     if (rest.length) return usage(`control list does not take ${rest.join(" ")}`, table, io);
     const entries = await chant.readControlEntries(port, { validate: validateControlSettings });
-    emit({ ok: true, exitCode: table.done, entries }, entries.length ? entries.map((e) => `${e.id}  ${e.project ?? "defaults"}  ${JSON.stringify(e.settings)}${e.estates.length ? `  estates ${e.estates.join(", ")}` : ""}`) : ["the control repo has no entries"]);
+    emit(table.done, { entries }, entries.length ? entries.map((e) => `${e.id}  ${e.project ?? "defaults"}  ${JSON.stringify(e.settings)}${e.estates.length ? `  estates ${e.estates.join(", ")}` : ""}`) : ["the control repo has no entries"]);
     return table.done;
   }
   if (sub === "retire") {
     if (rest.length !== 1) return usage("control retire takes one host/owner/name", table, io);
     const r = await chant.retireControlEntry(port, rest[0]!, opts);
-    emit({ ok: true, exitCode: table.done, ...r, dryRun }, [`${PRODUCT} control retire: ${rest[0]} ${r.status} (${r.id})`, ...pushLine]);
+    emit(table.done, { ...r, dryRun }, [`${PRODUCT} control retire: ${rest[0]} ${r.status} (${r.id})`, ...pushLine]);
     return table.done;
   }
   if (sub === "import") {
@@ -290,7 +291,7 @@ async function controlEntries(chant: CiControlModule, sub: string, args: string[
     const projects = isObject(doc.projects) ? (doc.projects as Record<string, Settings>) : {};
     const estates = isObject(doc.estates) ? (doc.estates as Record<string, string[]>) : undefined;
     const results = await chant.importControlConfig(port, { ...(isObject(doc.defaults) ? { defaults: doc.defaults } : {}), projects, ...(estates ? { estates } : {}) }, opts);
-    emit({ ok: true, exitCode: table.done, results, dryRun }, [...results.map((r) => `${PRODUCT} control import: ${r.entry} ${r.status} (${r.id})`), ...pushLine]);
+    emit(table.done, { results, dryRun }, [...results.map((r) => `${PRODUCT} control import: ${r.entry} ${r.status} (${r.id})`), ...pushLine]);
     return table.done;
   }
   // put
@@ -313,7 +314,7 @@ async function controlEntries(chant: CiControlModule, sub: string, args: string[
     { entry, ...(entry === "project" ? { project: which } : {}), settings, ...(estates.values.length ? { estates: estates.values } : {}) },
     { ...opts, expect: current?.digest ?? "" },
   );
-  emit({ ok: true, exitCode: table.done, ...r, settings, dryRun }, [`${PRODUCT} control put: ${which} ${r.status} (${r.id})`, ...(r.status === "unchanged" ? [] : pushLine)]);
+  emit(table.done, { ...r, settings, dryRun }, [`${PRODUCT} control put: ${which} ${r.status} (${r.id})`, ...(r.status === "unchanged" ? [] : pushLine)]);
   return table.done;
 }
 
@@ -380,6 +381,6 @@ async function controlReconcile(chant: CiControlModule, args: string[], emit: Em
   });
   const failed = outcomes.some((o) => o.status === "failed");
   const code = failed ? table.failed : table.done;
-  emit({ ok: !failed, exitCode: code, mode, outcomes }, chant.describeReconcile(outcomes, mode).split("\n"));
+  emit(code, { mode, outcomes }, chant.describeReconcile(outcomes, mode).split("\n"));
   return code;
 }

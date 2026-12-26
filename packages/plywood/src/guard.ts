@@ -20,6 +20,7 @@ import { agentGuard, installAgentGuard, type AgentGuardSpec } from "@intentius/c
 import type { ExitTable } from "./exit-codes";
 import { takeFlag, usage, type StageIo } from "./stages";
 import { PRODUCT } from "./words";
+import { jsonLine } from "./envelope";
 
 const engine = { refuse: ["up", "update", "destroy"], valuedFlags: ["-C", "--cwd", "-s", "--stack", "--color", "--config-file", "--logflow", "-v", "--verbose", "--tracing", "--profiling", "--memprofilerate"] };
 
@@ -41,7 +42,7 @@ export async function guard(args: string[], json: boolean, table: ExitTable, io:
     if (!line.trim()) return usage("guard check takes the command line to check", table, io);
     const v = agentGuard(GUARD, { repo: io.cwd }).checkCommand(line, io.cwd);
     const refused = v ? { engine: v.bin, subcommand: v.command, message: v.message } : null;
-    if (json) io.out(JSON.stringify({ command: "guard check", ok: !v, exitCode: v ? table.denied : table.done, refused }));
+    if (json) io.out(jsonLine("guard check", v ? table.denied : table.done, { refused }));
     else io.out(v ? v.message : `${PRODUCT} guard: '${line}' runs`);
     return v ? table.denied : table.done;
   }
@@ -56,7 +57,7 @@ export async function guard(args: string[], json: boolean, table: ExitTable, io:
     } catch (e) {
       return usage((e as Error).message, table, io);
     }
-    if (json) io.out(JSON.stringify({ command: "guard install", ok: true, exitCode: table.done, written }));
+    if (json) io.out(jsonLine("guard install", table.done, { written }));
     else {
       for (const f of written) io.err(`${PRODUCT} guard: wrote ${f}`);
       io.err(`${PRODUCT} guard: an agent session that runs outside Claude Code puts .plywood/agent-bin first on PATH`);

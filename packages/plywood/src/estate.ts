@@ -27,6 +27,7 @@ import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } 
 import type { ExitTable } from "./exit-codes";
 import { takeFlag, usage, type StageIo } from "./stages";
 import { driftOpName, PRODUCT, PRODUCT_WORDS } from "./words";
+import { jsonLine } from "./envelope";
 
 export type { CiEstateModule as ChantEstate, DriftSchedule as EstateSchedule, LedgerEstate as ChantLedgerEstate } from "@intentius/chant/product/api";
 
@@ -103,7 +104,7 @@ export async function estate(args: string[], json: boolean, table: ExitTable, io
 
   const code = failOverdue && built.overdue.length > 0 ? table.failed : table.done;
   if (json) {
-    io.out(JSON.stringify({ command: "estate", ok: code === table.done, exitCode: code, estate: built.estate, dora: built.dora, overdue: built.overdue, ...(written ? { written } : {}), ...(audit ? { audit } : {}) }));
+    io.out(jsonLine("estate", code, { estate: built.estate, dora: built.dora, overdue: built.overdue, ...(written ? { written } : {}), ...(audit ? { audit } : {}) }));
     return code;
   }
   const totals = built.estate.totals ?? {};

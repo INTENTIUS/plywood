@@ -100,6 +100,7 @@ import { orderLines, orderWaves, stackOrder } from "./stack-order";
 import { importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
 import { OP_NAME, PRODUCT, PRODUCT_WORDS } from "./words";
+import { jsonLine } from "./envelope";
 
 /** init's io: the stage io, and a question asked of the person running it (absent when nobody can answer). */
 export interface InitIo extends StageIo {
@@ -780,16 +781,17 @@ export async function init(args: string[], json: boolean, table: ExitTable, io: 
   const parsed = parseInitArgs(args);
   if ("printPrompt" in parsed) {
     const prompt = template("agent-prompt.md").trimEnd();
-    io.out(json ? JSON.stringify({ command: "init", ok: true, exitCode: table.done, prompt }) : prompt);
+    io.out(json ? jsonLine("init", table.done, { prompt }) : prompt);
     return table.done;
   }
   if ("error" in parsed) {
     io.err(`${PRODUCT}: ${parsed.error}`);
-    if (json) io.out(JSON.stringify({ command: "init", ok: false, exitCode: table.failed, error: parsed.error }));
+    if (json) io.out(jsonLine("init", table.failed, { error: parsed.error }));
     return table.failed;
   }
   const r = await runInit(parsed, table, json ? { ...io, ask: undefined } : io);
-  if (json) io.out(JSON.stringify({ command: "init", ...r }));
+  const { ok: _ok, exitCode, ...fields } = r;
+  if (json) io.out(jsonLine("init", exitCode, fields));
   else for (const line of initLines(r)) (r.ok ? io.out : io.err)(line);
   return r.exitCode;
 }

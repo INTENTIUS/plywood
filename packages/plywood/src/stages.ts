@@ -51,6 +51,7 @@ import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
 import type { AgentSettings } from "./config/agents";
 import type { PrLoopJobOptions } from "./jobs";
 import { COMMENT_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
+import { jsonLine } from "./envelope";
 
 export interface StageIo {
   out: (s: string) => void;
@@ -396,7 +397,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       ...("control" in control ? { control: control.repo } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };
-    if (json && dryRun) io.out(JSON.stringify({ command: "ci", ok: true, exitCode: table.done, dryRun, ...summary }));
+    if (json && dryRun) io.out(jsonLine("ci", table.done, { dryRun, ...summary }));
     else if (!json) {
       io.err(`${PRODUCT} ci: ${forge} workflow at ${output}, env ${env}`);
       io.err(`  preview   ${summary.plan}`);
@@ -415,7 +416,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const written = await writeWorkflow(chant, { root: io.cwd, forge, output, argv: plan.argv, words: plan.prWords });
     if (!json && written.kept.length) io.err(`  kept your own jobs: ${written.kept.join(", ")}`);
     if (written.code === table.done) for (const note of writtenNotes(plan, written.file)) io.err(`${PRODUCT}: ${note}`);
-    if (json) io.out(JSON.stringify({ command: "ci", ok: written.code === 0, exitCode: written.code, dryRun, ...summary, status: written.status, kept: written.kept }));
+    if (json) io.out(jsonLine("ci", written.code, { dryRun, ...summary, status: written.status, kept: written.kept }));
     if (written.code !== table.done) {
       if (!json) io.err(`${PRODUCT} ci: chant's generator exited ${written.code} and wrote no ${output}; any file there before is back as it was`);
       return written.code;

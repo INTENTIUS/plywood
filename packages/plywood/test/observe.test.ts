@@ -1,13 +1,16 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { auditArgv, auditMember, auditTable } from "../src/audit";
 import { toChantSettings } from "../src/chant-config";
+import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
 import { chantNotifyOf } from "../src/config/observe";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { wavesSpec } from "../src/init/render";
 import { CHANT_PASSTHROUGH } from "../src/stages";
-import { telemetryEnv } from "../src/telemetry";
+import { applyTelemetry, telemetryEnv } from "../src/telemetry";
+import { fakeOf } from "./fake-of";
 
 const errors = (text: string) => checkConfig(parseConfig(text)).filter((p) => p.severity === "error");
 
@@ -58,6 +61,24 @@ describe("telemetry", () => {
 
   it("refuses a credential in the endpoint", () => {
     expect(errors("telemetry: { endpoint: https://user:pw@otel.acme:4318 }")[0]!.key).toBe("telemetry.endpoint");
+  });
+
+  it("takes a trace_url holding {trace_id}, and gives it to the exporter that links each wave's trace", async () => {
+    const at = "https://tempo.acme.internal/trace/{trace_id}";
+    expect(errors(`telemetry: { endpoint: https://a:4318, trace_url: "${at}" }`)).toEqual([]);
+    for (const bad of ["https://tempo.acme.internal/trace", "tempo/{trace_id}"]) expect(errors(`telemetry: { trace_url: "${bad}" }`)[0]!.key).toBe("telemetry.trace_url");
+
+    const cwd = mkdtempSync(join(tmpdir(), "plywood-telemetry-"));
+    writeFileSync(join(cwd, "plywood.yml"), `telemetry: { endpoint: "http://127.0.0.1:4318", trace_url: "${at}" }\n`);
+    const given: unknown[] = [];
+    setChantProductForTests(fakeOf<ChantProduct>({ configureOtlp: (o) => (given.push(o), undefined) }));
+    try {
+      const env = {};
+      await applyTelemetry(cwd, env);
+      expect(given).toEqual([{ prefix: "plywood", env, traceUrl: at }]);
+    } finally {
+      setChantProductForTests("reset");
+    }
   });
 
   /**

@@ -24,6 +24,9 @@
  *   telemetry.headers_env  the variable holding OTLP headers (k=v,k2=v2)
  *   telemetry.service_name OTEL_SERVICE_NAME, default plywood
  *   telemetry.traces       false turns traces off
+ *   telemetry.trace_url    a tracing backend's URL for one trace, holding
+ *                          {trace_id}: each wave job logs the link to its
+ *                          trace (chant's `configureOtlp` `traceUrl`)
  *     -> the OTEL_* variables chant's exporter reads (chant#4555), set by
  *        plywood's bin before it calls chant (src/telemetry.ts); a variable
  *        the job already sets wins. Span attributes carry the `plywood.`
@@ -38,6 +41,7 @@
  *
  * Every secret is named by its variable, never written in plywood.yml.
  */
+import { TRACE_URL_PATTERN } from "@intentius/chant/ci-product-words";
 import type { NotifyConfig, NotifyEventKind } from "@intentius/chant/product/api";
 import { error, isObject, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 
@@ -51,6 +55,7 @@ export interface TelemetrySettings {
   headersEnv?: string;
   serviceName: string;
   traces: boolean;
+  traceUrl?: string;
 }
 
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -94,6 +99,7 @@ export function telemetryOf(doc: RawConfig): TelemetrySettings {
     ...(typeof t.headers_env === "string" ? { headersEnv: t.headers_env } : {}),
     serviceName: typeof t.service_name === "string" ? t.service_name : DEFAULT_SERVICE_NAME,
     traces: t.traces !== false,
+    ...(typeof t.trace_url === "string" ? { traceUrl: t.trace_url } : {}),
   };
 }
 
@@ -146,6 +152,7 @@ export const observe: ConfigGroup = {
         headers_env: { type: "string", pattern: VARIABLE.source, description: "The variable holding the OTLP headers, k=v,k2=v2." },
         service_name: { type: "string", default: DEFAULT_SERVICE_NAME, description: "The trace's service.name." },
         traces: { type: "boolean", default: true, description: "false turns traces off." },
+        trace_url: { type: "string", pattern: TRACE_URL_PATTERN, description: "The URL one trace is read at in your tracing backend, with {trace_id} for its id. Each wave job logs the link to its trace." },
       },
     },
     reports: {
@@ -199,9 +206,10 @@ export const observe: ConfigGroup = {
     }
     const t = doc.telemetry;
     if (t !== undefined) {
-      if (!isObject(t)) out.push(error("telemetry", "must be a mapping of endpoint, headers_env, service_name and traces"));
+      if (!isObject(t)) out.push(error("telemetry", "must be a mapping of endpoint, headers_env, service_name, traces and trace_url"));
       else {
-        out.push(...onlyKeys(t, ["endpoint", "headers_env", "service_name", "traces"], "telemetry"), ...variable(t.headers_env, "telemetry.headers_env"));
+        out.push(...onlyKeys(t, ["endpoint", "headers_env", "service_name", "traces", "trace_url"], "telemetry"), ...variable(t.headers_env, "telemetry.headers_env"));
+        if (t.trace_url !== undefined && (typeof t.trace_url !== "string" || !new RegExp(TRACE_URL_PATTERN).test(t.trace_url))) out.push(error("telemetry.trace_url", "is an http or https URL holding {trace_id}, such as https://tempo.acme.internal/trace/{trace_id}"));
         if (t.endpoint !== undefined && (typeof t.endpoint !== "string" || !/^https?:\/\/\S+$/.test(t.endpoint))) out.push(error("telemetry.endpoint", "must be an http or https URL"));
         if (typeof t.endpoint === "string" && /@|[?&](?:token|key)=/i.test(t.endpoint)) out.push(error("telemetry.endpoint", "carries a credential; put it in the variable telemetry.headers_env names"));
         if (t.service_name !== undefined && (typeof t.service_name !== "string" || t.service_name === "")) out.push(error("telemetry.service_name", "must be a string"));

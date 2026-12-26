@@ -67,6 +67,7 @@ drift: { schedule: "0 6 * * *" }
 | `telemetry.headers_secret` | none | the variable holding the OTLP headers |
 | `telemetry.service_name` | `plywood` | the trace's `service.name` |
 | `telemetry.traces` | `true` | `false` turns traces off |
+| `telemetry.trace_url` | none | the URL one trace is read at, holding `{trace_id}`; each wave job logs the link to its trace |
 | `reports.bucket` | none | the reports bucket, where each run's report is kept and `plywood estate` writes `estate.json`, `dora.json` and `audit.jsonl`: `s3://`, `gs://`, `az://` or `file://`; `reports.url` is read as the same key |
 | `drift.schedule` | off | a five-field cron line the drift job runs on |
 | `drift.stacks` | every stack | the stacks the drift job reads, by name or `project/*` glob |

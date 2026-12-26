@@ -816,6 +816,11 @@
           "type": "boolean",
           "default": true,
           "description": "false turns traces off."
+        },
+        "trace_url": {
+          "type": "string",
+          "pattern": "^https?://\\S*\\{trace_id\\}\\S*$",
+          "description": "The URL one trace is read at in your tracing backend, with {trace_id} for its id. Each wave job logs the link to its trace."
         }
       }
     },

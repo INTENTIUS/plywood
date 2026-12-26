@@ -3,7 +3,8 @@
  * (chant#4555): plywood's bin sets them before its first call into chant,
  * and a variable the job already sets wins. The exporter names every span
  * attribute with plywood's words' prefix (`plywood.stack`,
- * `plywood.up.result`); the bin passes the prefix to chant's `configureOtlp`.
+ * `plywood.up.result`); the bin passes the prefix to chant's `configureOtlp`,
+ * with `telemetry.trace_url` for the trace link in each wave job's log.
  *
  * A config that cannot be read sets nothing: the command that reads it
  * reports the problem itself.
@@ -33,13 +34,18 @@ export function telemetryEnv(doc: Record<string, unknown>, env: NodeJS.ProcessEn
 /** Sets plywood.yml's telemetry variables in `env` (the process's, in the bin) and configures chant's exporter with plywood's prefix. */
 export async function applyTelemetry(cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<Record<string, string>> {
   let added: Record<string, string> = {};
+  let traceUrl: string | undefined;
   try {
     const file = findConfig(cwd);
-    if (file) added = telemetryEnv(loadConfig(file).doc, env);
+    if (file) {
+      const { doc } = loadConfig(file);
+      added = telemetryEnv(doc, env);
+      traceUrl = telemetryOf(doc).traceUrl;
+    }
   } catch {
     return {};
   }
   Object.assign(env, added);
-  (await chantProduct()).configureOtlp({ prefix: PRODUCT, env });
+  (await chantProduct()).configureOtlp({ prefix: PRODUCT, env, ...(traceUrl !== undefined ? { traceUrl } : {}) });
   return added;
 }

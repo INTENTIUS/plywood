@@ -83,7 +83,7 @@ risk:
 | `release.cut` | `true` | the merge cuts a release: once the merge commit's checks passed, or with `apply.when: merge` once the first stage updated |
 | `release.label` | `auto` | the release's label, or `auto` for the next version |
 | `release.first` | `0.1.0` | the version of the first release under `auto` |
-| `promote.approval` | none | with updates from a release, the plans one approval covers: `per-wave`, `pull-request` or `promotion` |
+| `promote.approval` | `per-wave` | with updates from a release, the plans one approval covers: `per-wave`, `pull-request` or `promotion` |
 | `recheck.schedule` | none | a five-field cron line on which a promotion a soak holds is tried again |
 | `control.release` | `false` | the `plywood-applied` dispatch carries the release digest, so the control repo reads that release's artifacts |
 | `agent.verify-failed` | off | `true`, or a map with `window` and `relay_key_secret`: an agent opens a pull request when a stage's verify or soak check fails, within `agent.max_runs` |

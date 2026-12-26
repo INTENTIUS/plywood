@@ -32,7 +32,7 @@ drift: { schedule: "0 6 * * *" }
 | `approvals.involved.agents` | none | the accounts an agent acts as, which count as behind a change for `approval_rules` ([Approvals runbook](/plywood/guides/approvals-runbook/#leave-out-everyone-behind-the-change)) |
 | `approvals.involved.exclude` | `false` | `true` leaves the approvals of everyone behind a change out of every rule |
 | `apply.when` | `release` with `promotion`, else `merge` | `release` to [update every environment of `promotion` from a release](/plywood/guides/deliver-by-release/), `merge` for updates after the merge, or `pull-request` for `/plywood up` before it |
-| `promote.approval` | none | with `when: release`, the plans one approval covers: `per-wave`, `pull-request` or `promotion`; a plan that moved since its approval exits 4. When absent, each wave waits at its own gate with exit 3 |
+| `promote.approval` | `per-wave` | with `when: release`, the plans one approval covers: `per-wave`, `pull-request` or `promotion`; a plan that moved since its approval exits 4 |
 | `apply.requires` | all four | with `when: pull-request`, the conditions an open pull request meets before `/plywood up` updates it: `approved`, `mergeable`, `undiverged`, `checks` |
 | `apply.resume` | off | with `apply.when: merge`, the minutes between runs of the job that starts an approved wave again, 5 to 60 ([Approve a wave](/plywood/guides/approve-a-wave/#start-approved-waves-on-a-schedule)) |
 | `apply.point` | none | with `apply.when: merge`, the workspace decision point each wave's gate asks in place of `plywood approve` ([Approve a wave](/plywood/guides/approve-a-wave/#ask-a-decision-point)) |

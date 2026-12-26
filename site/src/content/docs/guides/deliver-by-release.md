@@ -76,7 +76,7 @@ With `approval_rules`, set `approval` to `ledger` or `sealed`. A promote runs ap
 
 ## Choose the reach of an approval
 
-`promote.approval` sets the plans that one approval covers:
+`promote.approval` sets the plans that one approval covers. The default is `per-wave`, and you can set `pull-request` or `promotion`:
 
 | `promote.approval` | One approval covers | It is given at |
 |---|---|---|
@@ -90,7 +90,7 @@ apply: { when: release }
 promote: { approval: promotion }
 ```
 
-A stack may change between the approval and the update. With the key set, the promote compares the new plan with the approved one and exits 4 when they differ, with those stacks as they were. Read the new plan and approve it with the line the promote prints. Then run the promote again. With the key absent, each wave waits at its own gate with exit 3. A wave whose plan moved waits there again.
+A stack may change between the approval and the update. The promote compares the new plan with the approved one and exits 4 when they differ, with those stacks as they were. Read the new plan and approve it with the line the promote prints. Then run the promote again.
 
 | Exit code | The promote |
 |---|---|

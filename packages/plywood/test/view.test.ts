@@ -1,18 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { BEHOLD_PIN, VIEW_PORT, beholdArgv, beholdVersion, explainBehold, opener, view, viewCommand, type ViewChild, type ViewDeps } from "../src/view";
+import { VIEWER_PORT, type ViewerChild, type ViewerDeps } from "@intentius/chant/product/viewer";
+import { BEHOLD_PIN, beholdArgv, explainBehold, view, viewCommand } from "../src/view";
 
 type Exit = { code: number | null; error?: NodeJS.ErrnoException };
 
-function fakeChild(exit: Promise<Exit>, text = ""): ViewChild & { killed: string[] } {
+function fakeChild(exit: Promise<Exit>, text = ""): ViewerChild & { killed: string[] } {
   const killed: string[] = [];
   return { killed, output: (fn) => text && fn(text), exit, kill: (s) => void killed.push(s) };
 }
 
-function fakeDeps(over: Partial<ViewDeps> & { child?: ViewChild } = {}) {
+function fakeDeps(over: Partial<ViewerDeps> & { child?: ViewerChild } = {}) {
   const printed: string[] = [];
   const warned: string[] = [];
   const spawned: { cmd: string; args: string[] }[] = [];
-  const deps: ViewDeps = {
+  const deps: ViewerDeps = {
     spawn: (cmd, args) => {
       spawned.push({ cmd, args });
       return cmd === "npx" ? (over.child ?? fakeChild(Promise.resolve({ code: 0 }))) : fakeChild(Promise.resolve({ code: 0 }));
@@ -37,13 +38,12 @@ describe("BEHOLD_PIN", () => {
     expect(BEHOLD_PIN.behold).toMatch(/^@intentius\/behold@\d+\.\d+\.\d+$/);
     expect(BEHOLD_PIN.lexicon).toMatch(/^@intentius\/chant-lexicon-pulumi@\^\d+\.\d+\.\d+$/);
     expect(BEHOLD_PIN).toEqual({ behold: "@intentius/behold@0.34.3", lexicon: "@intentius/chant-lexicon-pulumi@^0.124.103" });
-    expect(beholdVersion()).toBe("0.34.3");
   });
 });
 
 describe("beholdArgv", () => {
   it("serves the checkout on behold's port with the pinned packages", () => {
-    expect(beholdArgv({ root: "/repo" })).toEqual(["--yes", "-p", BEHOLD_PIN.behold, "-p", BEHOLD_PIN.lexicon, "behold", "serve", "/repo", "--port", String(VIEW_PORT)]);
+    expect(beholdArgv({ root: "/repo" })).toEqual(["--yes", "-p", BEHOLD_PIN.behold, "-p", BEHOLD_PIN.lexicon, "behold", "serve", "/repo", "--port", String(VIEWER_PORT)]);
     expect(beholdArgv({ root: "/repo", port: 4700 }).slice(-2)).toEqual(["--port", "4700"]);
   });
 
@@ -71,7 +71,7 @@ describe("view", () => {
       child: fakeChild(new Promise<Exit>((r) => setTimeout(() => r({ code: 0 }), 20))),
     });
     expect(await view({ root: "/repo" }, deps)).toBe(0);
-    expect(printed.some((l) => l.includes(`http://127.0.0.1:${VIEW_PORT}`))).toBe(true);
+    expect(printed.some((l) => l.includes(`http://127.0.0.1:${VIEWER_PORT}`))).toBe(true);
     expect(spawned.map((s) => s.cmd)).toEqual(["npx", "xdg-open"]);
   });
 
@@ -123,13 +123,5 @@ describe("viewCommand", () => {
   });
   it("exports with the directory resolved against cwd", async () => {
     expect((await run(["--export", "out"])).code).toBe(0);
-  });
-});
-
-describe("opener", () => {
-  it("picks the platform's opener", () => {
-    expect(opener("darwin", "u")[0]).toBe("open");
-    expect(opener("win32", "u")[0]).toBe("cmd");
-    expect(opener("linux", "u")[0]).toBe("xdg-open");
   });
 });

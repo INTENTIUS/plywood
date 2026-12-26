@@ -20,7 +20,7 @@ import { plywoodMcpTools } from "../src/agents";
 import { EXIT } from "../src/exit-codes";
 import { setChantStackOpsForTests } from "../src/stack-ops";
 import { ci, workflowPlan, type StageIo } from "../src/stages";
-import { PRODUCT_WORDS, wordsForJobs } from "../src/words";
+import { COMMENT_WORDS, PRODUCT_WORDS, wordsForJobs } from "../src/words";
 import { fakeOf } from "./fake-of";
 
 const T = EXIT;
@@ -262,11 +262,35 @@ describe("the action job in the pipeline (chant#4654)", () => {
   it("on GitLab a note starts the job by its variables, from the note-commands job (chant#5709)", async () => {
     setChantProductForTests("reset");
     const plan = workflowPlan((await chantProduct())!, parseConfig(YML).doc, "gitlab", "production", undefined);
-    const yml = await renderWorkflow("gitlab", "production", plan.options, plan.member);
+    const yml = await renderWorkflow("gitlab", "production", plan.options);
     expect(yml).toMatch(/\naction:\n {2}stage: action\n/);
     expect(yml).toContain("$CHANT_ACTION_MEMBER && $CHANT_ACTION");
     expect(yml).toContain("npx --no-install plywood action --from-event");
     expect(yml).toContain("--action-job");
+  });
+
+  it("on GitLab the requester is the author of the note, which chant reads from GitLab again (chant#5709)", async () => {
+    setChantProductForTests("reset");
+    const { actionRequester } = await import("@intentius/chant/ci-note-commands");
+    const { resolveProductWords } = await import("@intentius/chant/ci-product-words");
+    const plan = workflowPlan((await chantProduct())!, parseConfig(YML).doc, "gitlab", "production", undefined);
+    const yml = await renderWorkflow("gitlab", "production", plan.options);
+    expect(yml).toContain('CHANT_ACTION_BY="$(npx --no-install plywood components pr-notes --forge gitlab --requester)" || exit 1');
+    expect(yml).toContain('export GITLAB_USER_LOGIN="$CHANT_ACTION_BY"');
+
+    const now = new Date("2026-12-01T12:00:00Z");
+    const written = { id: 7, author: "alice", body: "/plywood action shop/prod-us rotate", created: "2026-12-01T11:55:00Z", updated: "2026-12-01T11:55:00Z" };
+    // GITLAB_USER_LOGIN is the owner of the token the note-commands job polls with.
+    const env = { GITLAB_USER_LOGIN: "poll-bot", CHANT_ACTION_PR: "3", CHANT_ACTION_NOTE: "7", CHANT_ACTION_MEMBER: "shop/prod-us", CHANT_ACTION: "rotate" };
+    const asked = (note: object | undefined, words: Parameters<typeof resolveProductWords>[0] = COMMENT_WORDS) =>
+      actionRequester({ words: resolveProductWords(words), env, now, reads: () => ({ pullRequestNotes: async () => (note ? [note] : []) }) as never });
+    expect(await asked(written)).toEqual({ login: "alice" });
+    // The words with no action command name nobody, so the comment jobs' words carry it.
+    expect(await asked(written, PRODUCT_WORDS)).toHaveProperty("refused");
+    expect(await asked(undefined)).toHaveProperty("refused");
+    expect(await asked({ ...written, system: true })).toHaveProperty("refused");
+    expect(await asked({ ...written, updated: "2026-12-01T11:59:00Z" })).toHaveProperty("refused");
+    expect(await asked({ ...written, created: "2026-11-29T11:00:00Z", updated: "2026-11-29T11:00:00Z" })).toHaveProperty("refused");
   });
 
   it("keeps /plywood action out of the words a pipeline without the job gets", () => {
@@ -287,7 +311,7 @@ describe.runIf(real !== undefined)("the rendered action job (golden, chant#4654)
       const plan = workflowPlan(chant, parseConfig(YML).doc, forge, "production", undefined, { repository: await repositoryPipeline(repo(), forge, "production") });
       expect(plan.options.actionJob).toBe(true);
       expect(plan.jobs.action).toMatchObject({ inputs: { member: "stack", action: "action" }, command: "npx --no-install plywood action --from-event" });
-      const yml = await renderWorkflow(forge, "production", plan.options, plan.member);
+      const yml = await renderWorkflow(forge, "production", plan.options);
       const golden = join(GOLDEN, `action-job.${forge}.yml`);
       const job = actionJobText(yml);
       if (!existsSync(golden) || process.env.PLYWOOD_UPDATE_GOLDEN === "1") {

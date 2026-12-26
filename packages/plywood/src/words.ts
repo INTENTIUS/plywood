@@ -86,8 +86,13 @@ export const ACTION_COMMAND: Readonly<Record<string, ChantCommand>> = Object.fre
  */
 export const REJECT_COMMAND: Readonly<Record<string, ChantCommand>> = Object.freeze({ reject: "reject" });
 
-/** plywood's words with the reject command, for the jobs that answer comments. */
-export const COMMENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...REJECT_COMMAND } });
+/**
+ * plywood's words with the action and reject commands, for the jobs that
+ * answer comments. GitLab's note poll starts the action job from a note, and
+ * that job reads the note again to name its author as the requester
+ * (`components pr-notes --requester`).
+ */
+export const COMMENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...ACTION_COMMAND, ...REJECT_COMMAND } });
 
 /**
  * The words for a pipeline that has jobs for `jobs` only. chant refuses a

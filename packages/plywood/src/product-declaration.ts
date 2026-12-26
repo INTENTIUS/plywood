@@ -33,7 +33,7 @@ import { main } from "./cli";
 import { EXIT } from "./exit-codes";
 import { GUARD } from "./guard";
 import { CHANT_RESPOND_DEFAULTS } from "./stages";
-import { ACTION_COMMAND, COMMENT_WORDS } from "./words";
+import { COMMENT_WORDS } from "./words";
 
 const SRC = dirname(fileURLToPath(import.meta.url));
 const ISSUE = (n: number): string => `INTENTIUS/plywood#${n}`;
@@ -44,7 +44,7 @@ const NO_WAVE_STATUS = `${ISSUE(195)}: the merge's wave jobs post no plywood/up 
 const MEMBER_JOBS = `${ISSUE(197)}: the job's name starts with the member's, such as shop-plan`;
 
 /** plywood's words with every comment command a plywood pipeline answers. */
-const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, ...ACTION_COMMAND, agent: "agent" as const } };
+const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: "agent" as const } };
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(

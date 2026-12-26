@@ -25,4 +25,17 @@ A push to the target branch can leave a note behind. A job on that push then add
 
 The preview job holds a read token only, and drops it before your program runs. On GitHub only someone with write access to the repository can start it. Forgejo has no such check. On GitLab the scheduled note-commands job reads the comment and starts the preview, and it ignores an author below Developer; [Add plywood to a repo](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) sets up the schedule.
 
+## Limit who may ask
+
+```yaml
+agent: { comment: true }
+comment_allow:
+  preview: [alice, "team:acme/platform"]
+  agent: ["team:acme/platform"]
+```
+
+On GitHub and Forgejo, `comment_allow` lists who may comment `/plywood preview` and `/plywood agent`, beyond write access. An entry is a login or `team:<org>/<team>`. The jobs read the list from the workflow on the default branch, so a pull request cannot add its author. A `/plywood preview` from someone off the list previews nothing, and the job's log says why.
+
+A team entry needs the secret `PLYWOOD_TEAM_TOKEN`, a token that can read the team's members: `read:org` on GitHub, `read:organization` on Forgejo. When the forge does not answer, the command does not run.
+
 `plywood ci` writes the two jobs into the workflow. Run it again after you upgrade plywood.

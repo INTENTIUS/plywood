@@ -310,6 +310,25 @@ describe.each(["github", "forgejo"] as const)("apply.resume and apply.point on %
   }, 60_000);
 });
 
+it.each(["github", "forgejo"] as const)("writes comment_allow into the jobs that answer the comment, with the team token as a secret, on %s", async (forge) => {
+  const jobsOf = (r: { dir: string }, name: string) => (parseYAML(readFileSync(join(r.dir, FILES[forge].dir, name), "utf8")) as { jobs: Record<string, { steps: Array<{ id?: string; env?: Record<string, string> }> }> }).jobs;
+  const r = await repo(forge, `${MERGE}agent: { comment: true }\ncomment_allow: { preview: [alice, "team:acme/platform"], agent: [alice] }\n`);
+  expect(await r.ci()).toBe(EXIT.done);
+  const decide = jobsOf(r, "plywood.yml")["comment-preview"]!.steps.find((s) => s.id === "decide")!;
+  expect(JSON.parse(decide.env!["CHANT_COMMENT_ALLOW"]!)).toEqual({ plan: ["alice", "team:acme/platform"] });
+  expect(decide.env!["CHANT_COMMENT_ALLOW_TOKEN"]).toBe("${{ secrets.PLYWOOD_TEAM_TOKEN }}");
+  const agent = readFileSync(join(r.dir, FILES[forge].dir, "shop-plywood-agent.yml"), "utf8");
+  expect(agent).toMatch(/CHANT_COMMENT_ALLOW: '\{"agent":\["alice"\]\}'/);
+  expect(agent).not.toContain("PLYWOOD_TEAM_TOKEN");
+}, 60_000);
+
+it("refuses a comment_allow list no job reads", () => {
+  expect(errors("forge: gitlab\ncomment_allow: { preview: [alice] }\n").join("\n")).toContain("GitLab's note job");
+  expect(errors("comment_allow: { up: [alice], default: [alice] }\n")).toHaveLength(2);
+  expect(errors("comment_allow: { agent: [alice] }\n").join("\n")).toContain("agent.comment: true");
+  expect(errors("comment_allow: { preview: ['team:acme'] }\n").join("\n")).toMatch(/comment_allow\.preview \[0\] .*not a team/);
+});
+
 it("hands approvals.involved to the waves on a merge and to every stage under promotion, and refuses it with no rules to count for", async () => {
   const INVOLVED = "approval_rules: { '*': { count: 1 } }\napprovals: { involved: { agents: [acme-bot], exclude: true } }\n";
   const involved = { agents: ["acme-bot"], exclude: true };

@@ -47,6 +47,7 @@ import { writeDriftJobs } from "./drift";
 import { waveMovedLine } from "./refusals";
 import { writeReviewJobs } from "./agents";
 import { writeAgentJobs } from "./agent-jobs";
+import { commentAllowFor } from "./config/comment-allow";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
 import { prLoopJobOptions, withJobSettings, type PrLoopJobOptions } from "./jobs";
 import { BIN, COMMENT_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
@@ -568,6 +569,8 @@ export function workflowPlan(
     // chant#4629: the responses to a refused wave, a failed update and the description.
     ...respondOptions(pipeline, notes),
     ...(actionJob ? { actionJob: true } : {}),
+    // comment_allow.preview: who may preview again from a comment, checked before the job checks anything out.
+    ...(commentAllowFor(doc, "preview") ? { commentAllow: commentAllowFor(doc, "preview")! } : {}),
     // chant#4785: GitLab starts no pipeline on a note, so a scheduled note-commands job answers the comments.
     ...(forge === "gitlab" ? { noteCommands: true } : {}),
     // chant#4870, #4869: plywood.yml evidence, the runner identity the plan and policy checks are signed with.

@@ -79,6 +79,7 @@ drift: { schedule: "0 6 * * *" }
 | `agent.command`, `agent.key_secret`, `agent.timeout` | as for `review` | the model command, its key's variable and its minutes |
 | `agent.max_runs` | none | the most agent runs per day |
 | `agent.token_env` | the job token on GitHub and Forgejo, `CHANT_FORGE_TOKEN` on GitLab | the secret holding the token the agent's push job pushes with; a GitHub push with the job token starts no workflow, so name a user's or app's token here for the agent's commit to get a preview |
+| `comment_allow.preview`, `comment_allow.agent` | everyone with write access | on GitHub and Forgejo, the logins and `team:<org>/<team>` entries that may comment `/plywood preview` or `/plywood agent` ([Re-preview from a comment](/plywood/guides/re-preview-from-a-comment/#limit-who-may-ask)) |
 | `branches` | none | branch name to stack globs; a stack a glob matches updates from that branch alone |
 | `labels` | none | pull request label to stack globs; a labelled pull request previews only the stacks its labels match |
 | `forge`, `forge_url` | read from the repository's remote | `github`, `gitlab` or `forgejo`, and the base URL of a self-hosted forge |

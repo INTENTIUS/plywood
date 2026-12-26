@@ -26,6 +26,7 @@ import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import { agentOf, type AgentSettings } from "./config/agents";
+import { commentAllowFor } from "./config/comment-allow";
 import { CONFIG_NAMES, type RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
@@ -143,9 +144,10 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   const a = agentOf(doc);
   if (!a?.comment) return table.done;
   const forAgent = agentWords(words);
+  const allow = commentAllowFor(doc, "agent");
   let spec: ScheduledOpSpec | undefined;
   try {
-    spec = chant.productPipelineJobs(forge, env, { words: forAgent, agent: { name: AGENT_OP, ...chantAgentOptions(a, doc) } }).agent?.spec;
+    spec = chant.productPipelineJobs(forge, env, { words: forAgent, agent: { name: AGENT_OP, ...chantAgentOptions(a, doc) }, ...(allow ? { commentAllow: allow } : {}) }).agent?.spec;
   } catch (e) {
     io.err(`${PRODUCT} ci: agent: ${(e as Error).message}`);
     return table.failed;

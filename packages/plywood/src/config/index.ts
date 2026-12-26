@@ -15,6 +15,7 @@ import { agents } from "./agents";
 import { apply } from "./apply";
 import { approval, APPROVAL_DEFS } from "./approval";
 import { chantKeys } from "./chant-keys";
+import { commentAllow } from "./comment-allow";
 import { control } from "./control";
 import { cost } from "./cost";
 import { drift } from "./drift";
@@ -37,7 +38,7 @@ import { error, isObject, type ConfigGroup, type ConfigProblem, type JsonSchema,
 
 export type { ConfigGroup, ConfigProblem, RawConfig } from "./types";
 
-export const GROUPS: readonly ConfigGroup[] = [chantKeys, stacks, engine, apply, locks, approval, policy, cost, identity, reviewStacks, observe, drift, agents, routing, images, jobs, promotion, stage, control, evidence, later];
+export const GROUPS: readonly ConfigGroup[] = [chantKeys, stacks, engine, apply, locks, approval, policy, cost, identity, reviewStacks, observe, drift, agents, commentAllow, routing, images, jobs, promotion, stage, control, evidence, later];
 
 /** The names chant's pulumi lexicon also looks for (chant#4559, member-engine.ts `PLYWOOD_FILES`). */
 export const CONFIG_NAMES = ["plywood.yml", "plywood.yaml"] as const;

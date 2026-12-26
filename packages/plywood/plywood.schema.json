@@ -1176,6 +1176,31 @@
         }
       }
     },
+    "comment_allow": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who may run a comment command beyond write access, on GitHub and Forgejo. Read from the workflow on the default branch.",
+      "properties": {
+        "preview": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Who may comment /plywood preview: logins and team:<org>/<team> entries. Everyone with write access when absent."
+        },
+        "agent": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Who may comment /plywood agent: logins and team:<org>/<team> entries. Everyone with write access when absent."
+        }
+      }
+    },
     "branches": {
       "type": "object",
       "additionalProperties": {

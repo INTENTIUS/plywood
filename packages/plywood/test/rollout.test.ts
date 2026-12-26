@@ -6,7 +6,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { driftIssueMarker } from "@intentius/chant/drift-issue";
-import type { PinExec } from "@intentius/chant-lexicon-pulumi/pin";
+import { spawnPinExec, type PinExec } from "@intentius/chant-lexicon-pulumi/pin";
 import { EXIT } from "../src/exit-codes";
 import { pinEnvironment, PIN_VARIABLES, rollout, type RolloutDeps } from "../src/rollout";
 import { ENV, fakeGitHub, FORGE_ENV, io, KEY, pair, PROJECT, publisher, repo } from "./package-fixtures";
@@ -175,6 +175,10 @@ describe("the package manager's environment", () => {
     const secrets = ["CHANT_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "CI_JOB_TOKEN", "FORGEJO_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ROLE_ARN", "GOOGLE_APPLICATION_CREDENTIALS", "ARM_CLIENT_SECRET", "PULUMI_ACCESS_TOKEN", "PULUMI_CONFIG_PASSPHRASE", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "NPM_TOKEN", "SSH_AUTH_SOCK"];
     const env = pinEnvironment({ PATH: "/bin", HOME: "/home/ana", ...Object.fromEntries(secrets.map((s) => [s, "secret"])) });
     expect(env).toEqual({ PATH: "/bin", HOME: "/home/ana" });
+    // What the child process itself sees.
+    const child = spawnPinExec(pinEnvironment({ ...process.env, ...Object.fromEntries(secrets.map((s) => [s, "secret"])) }))([process.execPath, "-p", "Object.keys(process.env).join()"], process.cwd());
+    expect(child.status).toBe(0);
+    expect(child.output.trim().split(",").filter((k) => secrets.includes(k))).toEqual([]);
     expect(PIN_VARIABLES.filter((v) => /TOKEN|SECRET|PASSWORD|PASSPHRASE|CREDENTIAL|_KEY|ROLE/.test(v))).toEqual([]);
   });
 });

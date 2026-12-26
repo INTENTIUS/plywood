@@ -76,6 +76,7 @@ describe("packages.require: attested", () => {
       return requiredRefusals({ cwd: c.dir, base: c.git("rev-parse", "HEAD"), env: {} });
     };
     expect(await refusals("1.2.0")).toEqual([]);
+    expect((await refusals('">=1.0.0"'))[0]).toContain("takes a signed release at an exact version");
     expect((await refusals("9.0.0"))[0]).toContain("lists no such version");
     const doc = p.read();
     doc.components[0]!.versions[0]!.status = { ...doc.components[0]!.versions[0]!.status, state: "yanked", reason: "wrong region" };

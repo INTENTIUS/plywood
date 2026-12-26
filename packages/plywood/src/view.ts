@@ -1,5 +1,5 @@
 /**
- * `plywood view [--export <dir>] [--port <n>] [--no-open]`: the repository's
+ * `plywood view [--export <dir> [--publish]] [--port <n>] [--no-open]`: the repository's
  * stacks as one graph in behold (INTENTIUS/behold), read from the workspace
  * ledger and the snapshots under `refs/chant/snapshots`.
  *
@@ -19,6 +19,8 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { explainViewer, launchViewer, nodeViewerDeps, viewerArgv, type ViewerArgs, type ViewerDeps, type ViewerPin, type ViewerWords } from "@intentius/chant/product/viewer";
+import { toChantSettings } from "./chant-config";
+import { findConfig, loadConfig } from "./config/index";
 import { PRODUCT } from "./words";
 
 /** The behold `plywood view` runs, and the pulumi lexicon it reads stacks with. Tested together; move them together. */
@@ -38,9 +40,25 @@ export interface ViewOptions {
   open?: boolean;
   /** Export a static view to this directory instead of serving. */
   export?: string;
+  /** Where behold uploads the exported view too: `s3://<bucket>/<prefix>/views/behold`. */
+  publish?: string;
 }
 
-const viewerArgs = ({ export: dir, ...o }: ViewOptions): ViewerArgs => ({ ...o, ...(dir !== undefined ? { export: { dir } } : {}) });
+/** Where `--publish` puts the view, under the reports bucket's prefix, as terragucci's view does. */
+export const VIEW_DIR = "views/behold";
+
+/** The upload's address in the bucket `reports.bucket` names. behold publishes to S3 only. */
+export function publishTarget(reports: string | undefined): string | { error: string } {
+  if (reports === undefined) return { error: "--publish uploads the view to the reports bucket: set reports.bucket in plywood.yml" };
+  if (!/^s3:\/\/[^/]+/.test(reports)) return { error: `--publish uploads to S3 only, and reports.bucket is ${reports}` };
+  return `${reports.replace(/\/+$/, "")}/${VIEW_DIR}`;
+}
+
+// A published view leaves each card's source text out: the bucket's readers are more than the checkout's.
+const viewerArgs = ({ export: dir, publish, ...o }: ViewOptions): ViewerArgs => ({
+  ...o,
+  ...(dir !== undefined ? { export: { dir, ...(publish !== undefined ? { before: ["--no-source"], after: ["--publish", publish], also: publish } : {}) } } : {}),
+});
 
 /** npx's arguments for behold: serve, or export with `--export`. */
 export const beholdArgv = (o: ViewOptions): string[] => viewerArgv(viewerArgs(o), PIN);
@@ -61,13 +79,15 @@ export function repoRoot(cwd: string): string {
 
 /** `plywood view` for the command line: flags in, exit code out. */
 export async function viewCommand(args: string[], cwd: string, warn: (line: string) => void, deps: ViewerDeps = nodeViewerDeps()): Promise<number> {
-  const usage = "plywood view [--export <dir>] [--port <n>] [--no-open]";
+  const usage = "plywood view [--export <dir> [--publish]] [--port <n>] [--no-open]";
+  let publish = false;
   let out: string | undefined;
   let port: number | undefined;
   let open = true;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === "--no-open") open = false;
+    else if (a === "--publish") publish = true;
     else if (a === "--export" || a === "--port") {
       const v = args[++i];
       if (v === undefined || v.startsWith("--")) {
@@ -89,5 +109,24 @@ export async function viewCommand(args: string[], cwd: string, warn: (line: stri
     warn("plywood view: --port is for serving; --export writes files and serves nothing");
     return 1;
   }
-  return view({ root: repoRoot(cwd), open, ...(port !== undefined ? { port } : {}), ...(out !== undefined ? { export: resolve(cwd, out) } : {}) }, deps);
+  let target: string | undefined;
+  if (publish) {
+    if (out === undefined) {
+      warn("plywood view: --publish uploads the exported view; give --export <dir> too");
+      return 1;
+    }
+    try {
+      const file = findConfig(cwd);
+      const found = publishTarget(file ? toChantSettings(loadConfig(file)).ci.reportUrl : undefined);
+      if (typeof found !== "string") {
+        warn(`plywood view: ${found.error}`);
+        return 1;
+      }
+      target = found;
+    } catch (e) {
+      warn(`plywood view: ${(e as Error).message}`);
+      return 1;
+    }
+  }
+  return view({ root: repoRoot(cwd), open, ...(target !== undefined ? { publish: target } : {}), ...(port !== undefined ? { port } : {}), ...(out !== undefined ? { export: resolve(cwd, out) } : {}) }, deps);
 }

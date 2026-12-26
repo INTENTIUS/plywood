@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { VIEWER_PORT, type ViewerChild, type ViewerDeps } from "@intentius/chant/product/viewer";
 import { BEHOLD_PIN, beholdArgv, explainBehold, view, viewCommand } from "../src/view";
@@ -49,6 +52,34 @@ describe("beholdArgv", () => {
 
   it("exports to a directory with --export", () => {
     expect(beholdArgv({ root: "/repo", export: "/out" })).toEqual(["--yes", "-p", BEHOLD_PIN.behold, "-p", BEHOLD_PIN.lexicon, "behold", "export", "/repo", "--out", "/out"]);
+  });
+});
+
+describe("plywood view --publish", () => {
+  const run = async (yml: string, ...args: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "plywood-view-"));
+    mkdirSync(join(dir, ".git"));
+    writeFileSync(join(dir, "plywood.yml"), yml);
+    const { deps, spawned } = fakeDeps();
+    const warned: string[] = [];
+    return { code: await viewCommand(args, dir, (l) => void warned.push(l), deps), spawned, warned: warned.join("\n") };
+  };
+
+  it("uploads the export under the reports bucket, without the source text", async () => {
+    const r = await run("reports: { bucket: s3://acme/plywood/ }\n", "--export", "out", "--publish");
+    expect(r.code).toBe(0);
+    const { args } = r.spawned[0]!;
+    expect(args).toContain("--no-source");
+    expect(args.slice(-2)).toEqual(["--publish", "s3://acme/plywood/views/behold"]);
+  });
+
+  it("needs --export and an S3 reports bucket", async () => {
+    expect((await run("reports: { bucket: s3://acme/p }\n", "--publish")).warned).toContain("give --export <dir> too");
+    expect((await run("{}\n", "--export", "out", "--publish")).warned).toContain("set reports.bucket");
+    const gcs = await run("reports: { bucket: gs://acme/p }\n", "--export", "out", "--publish");
+    expect(gcs.code).toBe(1);
+    expect(gcs.warned).toContain("S3 only");
+    expect(gcs.spawned).toEqual([]);
   });
 });
 

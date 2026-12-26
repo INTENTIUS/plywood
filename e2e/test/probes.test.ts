@@ -1,5 +1,5 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -148,6 +148,20 @@ describe("the policy overlays", () => {
     for (const name of ["policy-frozen-events", "comment-up", "notify-drift", "telemetry-on", "stock-without-prod-us"]) {
       const spec = readOverlay(BASE_OVERLAYS_DIR, name);
       expect(checkConfig(parseConfig(yml + spec.append!["plywood.yml"]!)).filter((p) => p.severity === "error"), name).toEqual([]);
+    }
+  });
+});
+
+describe("the base overlays that set promotion", () => {
+  // Each one's scenario has the merge update dev, or cuts its own release for a stand-in to deploy there.
+  it("name updates on merge, since promotion alone delivers by release, and pass plywood's config check", () => {
+    const yml = readFileSync(join(import.meta.dirname, "..", "scenarios", "base", "plywood.yml"), "utf8");
+    const staged = readdirSync(BASE_OVERLAYS_DIR).map((f) => f.replace(/\.json$/, "")).filter((name) => readOverlay(BASE_OVERLAYS_DIR, name).append?.["plywood.yml"]?.includes("promotion:"));
+    expect(staged.length).toBeGreaterThan(5);
+    for (const name of staged) {
+      const config = parseConfig(yml + readOverlay(BASE_OVERLAYS_DIR, name).append!["plywood.yml"]!);
+      expect(config.doc.apply, name).toEqual({ when: "merge" });
+      expect(checkConfig(config).filter((p) => p.severity === "error"), name).toEqual([]);
     }
   });
 });

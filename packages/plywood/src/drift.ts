@@ -46,6 +46,7 @@ import { resolveTargetCloudIdentity } from "@intentius/chant/ci-identity";
 import { ForgeFlagError, forgeTargetOptionsFromFlags, forgeTargetWith } from "@intentius/chant/forge-flags";
 import { forgeClient, type PrForge } from "@intentius/chant/pr-forge";
 import type { DriftRecord } from "@intentius/chant/drift-record";
+import { driftOutcome, type DriftIssuePlan, type DriftOutcome, type DriftPolicy } from "@intentius/chant/product/drift-policy";
 import type { SendNotifyOptions } from "@intentius/chant/notify";
 import { keepDriftIssue, type DriftIssueRecord } from "@intentius/chant/drift-issue";
 import { chantAudit, type ChantAudit } from "./chant-next";
@@ -83,6 +84,14 @@ export const SNAPSHOTS_FETCH = `git fetch --no-tags origin '+${SNAPSHOTS_REF}:${
 
 /** The statuses that count as drift, as PulumiWatchOp's `drifted` counts them. */
 export const DRIFT_STATUSES = ["drifted", "missing"] as const;
+
+/** Each `respond.drift` as chant's drift policy takes it: whether the finding is kept as an issue, and what the run asks for next. */
+const POLICY_RESPONSE: Readonly<Record<DriftResponse, DriftPolicy["response"]>> = {
+  none: { issue: false, then: "nothing" },
+  issue: { issue: true, then: "nothing" },
+  "pull-request": { issue: true, then: "pull-request" },
+  up: { issue: true, then: "apply" },
+};
 
 /** A record of chant's drift document, as plywood reads it; the stack's member fills in a missing `member`. */
 export type DriftDocRecord = Omit<DriftIssueRecord, "member"> & { member?: string };
@@ -131,6 +140,13 @@ async function forgeFor(kind: ForgeKind, env: NodeJS.ProcessEnv): Promise<DriftF
   return forgeClient(forgeTargetWith(env, { kind }));
 }
 
+/** What chant's keepDriftIssue did with a stack's issue. */
+export interface DriftIssueKept {
+  action: string;
+  number?: number;
+  url?: string;
+}
+
 export interface StackDrift {
   stack: string;
   ok: boolean;
@@ -141,7 +157,7 @@ export interface StackDrift {
   /** When chant read the stack, from the records. */
   observedAt?: string;
   error?: string;
-  issue?: { action: string; number?: number; url?: string };
+  issue?: DriftIssueKept;
   /** Who changed each drifted attribute (chant#4632), one line each, with drift.audit_log. */
   attribution?: string[];
 }
@@ -214,9 +230,16 @@ export async function drift(args: string[], json: boolean, table: ExitTable, io:
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+    // chant decides the status, the issues and the notice: one issue per stack, its notes who changed each attribute.
+    const outcome = driftOutcome(
+      results.map((r) => ({ target: r.stack, records: r.records, ...(r.error !== undefined ? { failed: r.error } : {}) })),
+      { response: POLICY_RESPONSE[respond], grain: "target", statuses: DRIFT_STATUSES, attribute: ([stack]) => driftIssueNotes(results.find((r) => r.stack === stack)?.attribution) },
+    );
+    for (const { target, why } of outcome.failed) results[results.findIndex((r) => r.stack === target)] = failedRead(target, why);
 
+    const kept: DriftIssueKept[] = [];
     let upkeepFailed = false;
-    if (forge && respond !== "none") {
+    if (forge && outcome.issues.length > 0) {
       let client: DriftForge | undefined;
       try {
         client = await forgeFor(forge, io.env);
@@ -224,28 +247,31 @@ export async function drift(args: string[], json: boolean, table: ExitTable, io:
         io.err(`${PRODUCT} drift: no ${forge} client for the drift issues: ${(e as Error).message}`);
         upkeepFailed = true;
       }
-      for (const r of client ? results.filter((x) => x.ok) : []) {
+      for (const plan of client ? outcome.issues.filter((i) => i.action !== "leave") : []) {
+        const stack = plan.target!;
         try {
-          r.issue = await keepIssue(client!, r, respond);
+          const issue = await keepIssue(client!, stack, plan.input, respond);
+          if (plan.action === "keep") kept.push(issue);
+          results.find((r) => r.stack === stack)!.issue = issue;
         } catch (e) {
-          io.err(`${PRODUCT} drift: ${r.stack}'s issue: ${(e as Error).message}`);
+          io.err(`${PRODUCT} drift: ${stack}'s issue: ${(e as Error).message}`);
           upkeepFailed = true;
         }
       }
     }
-    if (respond === "pull-request" && results.some((r) => r.drifted > 0)) {
+    if (outcome.then === "pull-request") {
       // chant#4616: the drift agent is a job of its own after this one, which runs on the drift exit code.
       io.err(`${PRODUCT} drift: respond.drift is pull-request; in CI the agent job after this one opens or updates the pull request (agent.drift)`);
     }
 
     // plywood#30: one signed drift event per run through chant's notify, unless the finding is the last run's.
-    const notice = await driftNotice(chant, doc, results, envFlag.value, io);
+    const notice = await notifyDrift(chant, doc, outcome, kept, envFlag.value, io);
 
-    const drifted = results.filter((r) => r.drifted > 0).map((r) => r.stack);
+    const { drifted } = outcome;
     let upCode: number | undefined;
-    const updateJob = respond === "up" && drifted.length && opFlag.value !== undefined && specHasUpdate(io.cwd, opFlag.value);
+    const updateJob = outcome.then === "apply" && opFlag.value !== undefined && specHasUpdate(io.cwd, opFlag.value);
     if (updateJob) io.err(`${PRODUCT} drift: respond.drift is up; the update job after this one updates ${drifted.join(", ")} with the up identity, through each wave's gate`);
-    else if (respond === "up" && drifted.length) {
+    else if (outcome.then === "apply") {
       const waves = wavesHolding(doc, drifted);
       io.err(`${PRODUCT} drift: respond.drift is up; updating ${waves === "all" ? "every wave" : `wave ${waves.join(", ")}`} for ${drifted.join(", ")}, each through its gate`);
       if (waves === "all") upCode = await up([], false, table, io);
@@ -256,8 +282,8 @@ export async function drift(args: string[], json: boolean, table: ExitTable, io:
         }
     }
 
-    const failed = results.some((r) => !r.ok) || upkeepFailed;
-    const code = failed ? table.failed : upCode !== undefined && upCode !== table.done ? upCode : drifted.length ? table.drift : table.done;
+    // An update that did not finish replaces the drift code, and an issue plywood could not keep fails the run.
+    const code = upkeepFailed || outcome.status === "failed" ? table.failed : upCode !== undefined && upCode !== table.done ? upCode : table[outcome.status];
     if (json) {
       io.out(JSON.stringify({ command: "drift", ok: code === table.done, exitCode: code, respond, stacks: results.map(({ records: _, ...r }) => r), ...(notice ? { notify: notice } : {}) }));
     } else {
@@ -277,12 +303,13 @@ export async function drift(args: string[], json: boolean, table: ExitTable, io:
 }
 
 /** The run's drift event (src/drift-notify.ts): sent through chant's notify with plywood's words, or why not. */
-async function driftNotice(chant: ChantProduct, doc: RawConfig, results: StackDrift[], environment: string | undefined, io: StageIo): Promise<DriftNotice | undefined> {
+async function notifyDrift(chant: ChantProduct, doc: RawConfig, outcome: DriftOutcome, kept: readonly DriftIssueKept[], environment: string | undefined, io: StageIo): Promise<DriftNotice | undefined> {
   const notify = chantNotifyOf(doc);
   if (!notifiesDrift(notify)) return undefined;
   return sendDriftNotice({
     notify,
-    results,
+    outcome,
+    kept,
     chant: { ...(await chantDriftNotify()), words: chant.assertProductWords(PRODUCT_WORDS) },
     env: io.env,
     ...(environment ? { environment } : {}),
@@ -340,22 +367,20 @@ async function readStack(chant: ChantProduct, stack: string, member: string, dir
   try {
     if (existsSync(file)) doc = JSON.parse(readFileSync(file, "utf8")) as DriftDoc;
   } catch (e) {
-    return { stack, ok: false, drifted: 0, rows: [], records: [], error: `chant wrote a drift document plywood cannot read: ${(e as Error).message}` };
+    return failedRead(stack, `chant wrote a drift document plywood cannot read: ${(e as Error).message}`);
   }
   if (code !== 0 || !doc || doc.error) {
-    return { stack, ok: false, drifted: 0, rows: [], records: [], error: doc?.error ? `${doc.error.code}: ${doc.error.message}` : `chant workspace drift exited ${code}` };
+    return failedRead(stack, doc?.error ? `${doc.error.code}: ${doc.error.message}` : `chant workspace drift exited ${code}`);
   }
   const rows = driftRows(doc);
   const records = (doc.records ?? []).map((r) => ({ ...r, member: r.member ?? member }));
-  // A resource chant could not read is not one that matches: with nothing drifted, the stack's state is unknown.
-  const unread = (doc.records ?? []).filter((r) => r.status === "not-observed");
-  if (rows.length === 0 && unread.length > 0) {
-    const first = unread[0]!;
-    const why = first.unobserved?.detail ?? first.unobserved?.reason ?? "no reason given";
-    return { stack, ok: false, drifted: 0, rows: [], records: [], error: `${unread.length} resource${unread.length === 1 ? "" : "s"} could not be read, so the stack's drift is unknown: ${first.address}: ${why}` };
-  }
   const attribution = rows.length && opts.attribute ? await attributeStack(opts.attribute, stack, doc) : undefined;
   return { stack, ok: true, drifted: rows.length, rows, records, observedAt: observedAt(doc), ...(attribution ? { attribution } : {}) };
+}
+
+/** A stack whose read says nothing about its drift, and why. */
+function failedRead(stack: string, error: string): StackDrift {
+  return { stack, ok: false, drifted: 0, rows: [], records: [], error };
 }
 
 /** Run `read` with PULUMI_BACKEND_URL set to `backend`, when there is one, and put it back after. */
@@ -415,14 +440,13 @@ export function specHasUpdate(cwd: string, op: string): boolean {
 }
 
 /** The issue's lines below the table: who changed each attribute, when drift.audit_log gives it. */
-export function driftIssueNotes(attribution: readonly string[] | undefined): string[] | undefined {
-  return attribution?.length ? [DRIFT_ATTRIBUTION_HEADING, "", ...attribution] : undefined;
+export function driftIssueNotes(attribution: readonly string[] | undefined): string[] {
+  return attribution?.length ? [DRIFT_ATTRIBUTION_HEADING, "", ...attribution] : [];
 }
 
 /** Keep the stack's one issue in line with its read, through chant's keepDriftIssue. */
-async function keepIssue(client: DriftForge, r: StackDrift, respond: DriftResponse): Promise<{ action: string; number?: number; url?: string }> {
-  const notes = driftIssueNotes(r.attribution);
-  const kept = await keepDriftIssue(client, { words: driftIssueWords(r.stack, respond), environment: r.stack, records: r.records, ...(client.runUrl ? { runUrl: client.runUrl } : {}), ...(notes ? { notes } : {}) });
+async function keepIssue(client: DriftForge, stack: string, input: DriftIssuePlan["input"], respond: DriftResponse): Promise<DriftIssueKept> {
+  const kept = await keepDriftIssue(client, { words: driftIssueWords(stack, respond), environment: stack, ...input, ...(client.runUrl ? { runUrl: client.runUrl } : {}) });
   return { action: kept.action, ...(kept.number !== undefined ? { number: kept.number } : {}), ...(kept.url ? { url: kept.url } : {}) };
 }
 

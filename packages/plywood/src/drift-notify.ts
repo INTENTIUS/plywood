@@ -6,8 +6,8 @@
  * `productSendOptions` on `@intentius/chant/ci-product` (chant#4610), and
  * `makeNotifyEvent` and `sendNotify` on `@intentius/chant/notify`. The
  * event names the drifted stacks, the ones whose read failed, and the run's
- * fingerprint, which `driftNotifyFields` computes from the drifted stacks'
- * records (chant#4896, #4944).
+ * fingerprint, as chant's `driftNotice` plans them from the run's outcome
+ * (`@intentius/chant/product/drift-policy`).
  *
  * A run whose finding is the last run's sends nothing. The last finding is
  * the drift issues: each drifted stack's issue carries its fingerprint, and
@@ -19,17 +19,8 @@
  * A failed delivery is a line on stderr and never changes the exit code.
  */
 import type { SendNotifyOptions } from "@intentius/chant/notify";
-import type { CiProductWords, DriftIssueRecord, DriftNotifyModule, NotifyConfig } from "@intentius/chant/product/api";
-
-/** One stack's read, as the notice reads it. */
-export interface DriftNoticeStack {
-  stack: string;
-  ok: boolean;
-  drifted: number;
-  /** chant's drift records for the stack. */
-  records: readonly DriftIssueRecord[];
-  issue?: { action: string };
-}
+import { driftNotice, type DriftNoticeOptions, type DriftOutcome } from "@intentius/chant/product/drift-policy";
+import type { CiProductWords, DriftNotifyModule, NotifyConfig } from "@intentius/chant/product/api";
 
 /** The part of chant plywood calls to send the event, with chant's resolved words for plywood (`assertProductWords`). */
 export type ChantDriftNotify = DriftNotifyModule & { words: CiProductWords };
@@ -51,7 +42,9 @@ export function notifiesDrift(notify: NotifyConfig | undefined): boolean {
 /** Send the run's drift event, or say why not. */
 export async function sendDriftNotice(input: {
   notify: NotifyConfig | undefined;
-  results: readonly DriftNoticeStack[];
+  outcome: DriftOutcome;
+  /** What keepDriftIssue did with each drifted stack's issue. */
+  kept: DriftNoticeOptions["kept"];
   chant: ChantDriftNotify;
   env: NodeJS.ProcessEnv;
   environment?: string;
@@ -60,19 +53,14 @@ export async function sendDriftNotice(input: {
   fetch?: SendNotifyOptions["fetch"];
 }): Promise<DriftNotice | undefined> {
   if (!notifiesDrift(input.notify)) return undefined;
-  const drifted = input.results.filter((r) => r.ok && r.drifted > 0);
-  if (drifted.length === 0) return undefined;
-  const failed = input.results.filter((r) => !r.ok).map((r) => r.stack);
-  const c = input.chant;
-  const fields = c.driftNotifyFields(c.words, {
-    stacks: drifted,
-    ...(failed.length ? { failed } : {}),
-    ...(input.environment ? { environment: input.environment } : {}),
-  });
-  const fingerprint = fields.drift?.fingerprint;
-  if (drifted.every((r) => r.issue?.action === "unchanged")) {
-    return { sent: false, reason: "no drift event was sent: every drifted stack's finding is the one its issue already holds", ...(fingerprint ? { fingerprint } : {}) };
+  const plan = driftNotice(input.outcome, { kept: input.kept, repeats: "suppress", when: "drift" });
+  if (!plan.send) {
+    if (plan.reason === "no-drift") return undefined;
+    return { sent: false, reason: "no drift event was sent: every drifted stack's finding is the one its issue already holds", ...(plan.fingerprint ? { fingerprint: plan.fingerprint } : {}) };
   }
+  const c = input.chant;
+  const fields = c.driftNotifyFields(c.words, { ...plan.input, ...(input.environment ? { environment: input.environment } : {}) });
+  const fingerprint = fields.drift?.fingerprint;
   const event = c.makeNotifyEvent(fields, { env: input.env });
   const deliveries = await c.sendNotify(input.notify, event, c.productSendOptions(c.words, { env: input.env, log: input.log, ...(input.fetch ? { fetch: input.fetch } : {}) }));
   return { sent: deliveries.some((d) => d.ok), ...(fingerprint ? { fingerprint } : {}), deliveries, ...(deliveries.some((d) => d.ok) ? {} : { reason: "no drift event was delivered" }) };

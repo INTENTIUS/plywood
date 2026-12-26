@@ -11,9 +11,10 @@ import { assertProductWords } from "@intentius/chant/ci-product";
 import { verifyWebhook } from "@intentius/chant/notify";
 import { parseConfig } from "../src/config/index";
 import { chantNotifyOf } from "../src/config/observe";
-import { driftNotifyVariables } from "../src/drift";
+import { DRIFT_STATUSES, driftNotifyVariables } from "../src/drift";
 import { driftRunFingerprint } from "@intentius/chant/drift-issue";
-import { chantDriftNotify, notifiesDrift, sendDriftNotice, type ChantDriftNotify, type DriftNoticeStack } from "../src/drift-notify";
+import { driftOutcome } from "@intentius/chant/product/drift-policy";
+import { chantDriftNotify, notifiesDrift, sendDriftNotice, type ChantDriftNotify } from "../src/drift-notify";
 import { PRODUCT_WORDS } from "../src/words";
 import { fakeOf } from "./fake-of";
 
@@ -38,18 +39,20 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())));
 const chant: ChantDriftNotify = fakeOf<ChantDriftNotify>({ ...(await chantDriftNotify()), words: assertProductWords(PRODUCT_WORDS) });
 
 const record = { member: "shop", address: "urn:pulumi:dev::shop::aws:s3/bucket:Bucket::assets", status: "drifted" as const, attributes: [{ path: "tags" }] };
-const results = (issue?: string): DriftNoticeStack[] => [
-  { stack: "shop/dev", ok: true, drifted: 1, records: [record], ...(issue ? { issue: { action: issue } } : {}) },
-  { stack: "shop/prod", ok: true, drifted: 0, records: [] },
-];
+/** A run whose first stack has `records` and whose second matches, and the issue kept for it. */
+const run = (records = [record], issue?: string) => ({
+  outcome: driftOutcome([{ target: "shop/dev", records }, { target: "shop/prod", records: [] }], { response: { issue: true, then: "nothing" }, grain: "target", statuses: DRIFT_STATUSES, attribute: false }),
+  kept: issue ? [{ action: issue }] : [],
+});
+const FINGERPRINT = driftRunFingerprint([{ stack: "shop/dev", records: [record] }]);
 const notify = chantNotifyOf(parseConfig("notify: { webhook: { url: DRIFT_HOOK_URL, key: DRIFT_HOOK_KEY }, on: [drift] }\n").doc);
 const env = () => ({ DRIFT_HOOK_URL: url, DRIFT_HOOK_KEY: KEY });
 
 describe("the drift event", () => {
   it("one signed event per run, in plywood's words, with the drifted stacks and the fingerprint", async () => {
     received.length = 0;
-    const notice = await sendDriftNotice({ notify, results: results("edited"), chant, env: env(), log: () => {} });
-    expect(notice).toMatchObject({ sent: true, fingerprint: driftRunFingerprint(results().slice(0, 1)) });
+    const notice = await sendDriftNotice({ notify, ...run([record], "edited"), chant, env: env(), log: () => {} });
+    expect(notice).toMatchObject({ sent: true, fingerprint: FINGERPRINT });
     expect(received).toHaveLength(1);
     const { headers, body } = received[0]!;
     expect(verifyWebhook({ body, headers: headers as Record<string, string>, key: KEY, prefix: "x-plywood" })).toMatchObject({ ok: true });
@@ -59,16 +62,16 @@ describe("the drift event", () => {
 
   it("sends nothing when every drifted stack's issue already holds the finding", async () => {
     received.length = 0;
-    const notice = await sendDriftNotice({ notify, results: results("unchanged"), chant, env: env(), log: () => {} });
-    expect(notice).toMatchObject({ sent: false, reason: expect.stringContaining("already holds"), fingerprint: driftRunFingerprint(results().slice(0, 1)) });
+    const notice = await sendDriftNotice({ notify, ...run([record], "unchanged"), chant, env: env(), log: () => {} });
+    expect(notice).toMatchObject({ sent: false, reason: expect.stringContaining("already holds"), fingerprint: FINGERPRINT });
     expect(received).toEqual([]);
   });
 
   it("nothing to send with no drift, or when notify.on leaves drift out", async () => {
-    expect(await sendDriftNotice({ notify, results: [{ stack: "shop/dev", ok: true, drifted: 0, records: [] }], chant, env: env(), log: () => {} })).toBeUndefined();
+    expect(await sendDriftNotice({ notify, ...run([]), chant, env: env(), log: () => {} })).toBeUndefined();
     const waves = chantNotifyOf(parseConfig("notify: { slack: { webhook: SLACK_URL }, on: [wave-waiting] }\n").doc);
     expect(notifiesDrift(waves)).toBe(false);
-    expect(await sendDriftNotice({ notify: waves, results: results(), chant, env: env(), log: () => {} })).toBeUndefined();
+    expect(await sendDriftNotice({ notify: waves, ...run(), chant, env: env(), log: () => {} })).toBeUndefined();
   });
 });
 

@@ -18,9 +18,10 @@
  *      Op. The wave jobs plan and apply through the spec's step, so the Op's
  *      own phases are what `chant run pulumi-up` does by hand: a preview of
  *      each stack in wave order, which changes nothing.
- *   2b. The spec file is `{ "waves": <spec>, "options": { image, beforeScript, evidence } }`
- *      when plywood.yml names an image, the engines need install lines
- *      (plywood#22) or `evidence` names a runner identity (chant#4870), so the waves and plans workflows run in plywood's image
+ *   2b. The spec file is `{ "waves": <spec>, "options": { image, beforeScript, evidence, staleNotes } }`
+ *      with the image plywood.yml names, the engines' install lines
+ *      (plywood#22), the runner identity of `evidence` (chant#4870) and the
+ *      job that marks older preview notes stale on a push (chant#4987), so the waves and plans workflows run in plywood's image
  *      with its install lines, as the pull request workflow does. chant's
  *      generator and its wave jobs read both forms (`parseOpWavesSpec`), and
  *      plywood's own readers unwrap it ({@link unwrapWavesSpec}).
@@ -64,6 +65,8 @@ export interface WavesEngine {
   evidence?: PipelineEvidence;
   /** agent.apply-failed (chant#5357): each wave job records its failed updates as facts, signed with this secret's relay key. */
   agentFacts?: { relayKeyEnv?: string };
+  /** The job beside wave 1 that marks the open pull requests' notes stale on a push (chant#4987), from productPipelineJobs. */
+  staleNotes?: { command: string; env: Record<string, string> };
 }
 
 /** The waves jobs' image and lines from plywood's pipeline settings, as the review and drift jobs take them. */
@@ -74,7 +77,7 @@ export function wavesEngine(pipeline: { image?: string; engineSetup?: string[]; 
 
 /** The spec file's text: the bare spec, or `{ waves, options }` when there is an image, a line or a runner identity to hand chant's generator. */
 export function wavesSpecText(spec: unknown, engine: WavesEngine = {}): string {
-  const options = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}), ...(engine.evidence ? { evidence: engine.evidence } : {}), ...(engine.agentFacts ? { agentFacts: engine.agentFacts } : {}) };
+  const options = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}), ...(engine.evidence ? { evidence: engine.evidence } : {}), ...(engine.agentFacts ? { agentFacts: engine.agentFacts } : {}), ...(engine.staleNotes ? { staleNotes: engine.staleNotes } : {}) };
   return JSON.stringify(Object.keys(options).length ? { waves: spec, options } : spec, null, 2) + "\n";
 }
 

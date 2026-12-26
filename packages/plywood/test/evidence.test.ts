@@ -22,7 +22,8 @@ import { trustText } from "@intentius/chant/product/trust-plan";
 import { refGateChecks, TRUST_FILE, trustPlanInput } from "../src/init/trust";
 import { workflowPlan } from "../src/stages";
 import { wavesEngine, wavesSpecText } from "../src/waves-workflow";
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { renderWorkflow } from "../src/init/workflow";
+import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import { PRODUCT_WORDS } from "../src/words";
 
 afterEach(() => setChantProductForTests("reset"));
@@ -72,7 +73,7 @@ describe("plywood.yml evidence: the config", () => {
       assertProductWords: (w: unknown) => w,
       productPipelineJobs: (_f: string, _e: string, options: ProductPipelineOptions) => {
         seen.push(options);
-        return { words: { ...PRODUCT_WORDS, prGate: "up" }, plan: { jobName: "plan", command: "plan" }, post: { command: "post" }, comments: {} };
+        return productPipelineJobs(_f as "github", _e, options);
       },
     } as unknown as ChantProduct;
     workflowPlan(chant, parseConfig("gate: always\n").doc, "github", "production", undefined);
@@ -82,12 +83,24 @@ describe("plywood.yml evidence: the config", () => {
     expect(seen[1]!).toMatchObject({ evidence: { runnerKeySecret: "RUNNER_PEM" }, checkJob: true, refGateStatus: true });
   });
 
-  it("chant build --pr-loop gets the runner identity, the check job and the ref gate's status job only with the key (chant#4964)", () => {
-    const argv = (yml: string) => workflowPlan(fakeChant(() => tmpdir()), parseConfig(yml).doc, "github", "production", undefined).argv;
-    const plain = argv("gate: always\n");
-    for (const flag of ["--check-job", "--ref-gate-status", "--evidence-identity", "--evidence-runner-key-secret"]) expect(plain).not.toContain(flag);
-    expect(argv("evidence: { runner_key_secret: RUNNER_PEM }\n").slice(plain.length)).toEqual(["--evidence-runner-key-secret", "RUNNER_PEM", "--check-job", "--ref-gate-status"]);
-    expect(argv("evidence: { identity: oidc, audience: chant }\n").slice(plain.length)).toEqual(["--evidence-identity", "oidc", "--evidence-audience", "chant", "--check-job", "--ref-gate-status"]);
+  it("the workflow signs its checks, runs the check job and sets the ref gate's status only with the key (chant#4964)", async () => {
+    const text = (yml: string) => renderWorkflow("github", "production", workflowPlan(fakeChant(() => tmpdir()), parseConfig(yml).doc, "github", "production", undefined).options);
+    expect(await text("gate: always\n")).not.toMatch(/ci evidence sign|chant\/ref-gate|ci check/);
+    const keyed = await text("evidence: { runner_key_secret: RUNNER_PEM }\n");
+    expect(keyed).toMatch(/ci evidence sign/);
+    expect(keyed).toMatch(/ci check/);
+    expect(keyed).toContain("secrets.RUNNER_PEM");
+    expect(await text("evidence: { identity: oidc, audience: chant }\n")).toContain("CHANT_RUNNER_IDENTITY");
+  });
+
+  it("a project at the repository's root posts and signs under its member, the name its update reads (chant#4964)", async () => {
+    const plan = workflowPlan(fakeChant(() => tmpdir()), parseConfig("evidence: { identity: oidc }\n").doc, "github", "production", undefined, { repository: { options: {}, member: "shop" } });
+    const lines = (await renderWorkflow("github", "production", plan.options, plan.member)).split("\n");
+    for (const line of [/plywood preview .*--output/, / components pr-post /, / ci evidence sign .*--from-report \.chant\/pr /]) {
+      const found = lines.filter((l) => line.test(l));
+      expect(found.length, String(line)).toBeGreaterThan(0);
+      for (const l of found) expect(l.match(/ --member shop/g), l).toHaveLength(1);
+    }
   });
 
   it("the ref gate's rule names the check hooks, plan and policy, and no hook that takes local evidence", () => {
@@ -130,16 +143,7 @@ function fakeChant(root: () => string): ChantProduct {
   return fakeOf<ChantProduct>({
     ...CHANT_DEFAULTS,
     assertProductWords: (w) => w as never,
-    productPipelineJobs: (_forge, _env, options) => {
-      const spec = options.waves as Record<string, unknown> | undefined;
-      return {
-        words: { ...(options.words as typeof PRODUCT_WORDS), prGate: "up" },
-        plan: { jobName: "plan", command: "plan" },
-        post: { command: "post" },
-        comments: {},
-        ...(spec ? { waves: { spec, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [{ command: ["plywood", "run", "wave"] }] } } : {}),
-      } as never;
-    },
+    productPipelineJobs,
     approveLine: () => "",
     productWavesSpec: (spec) => ({ ...spec, gateName: "wave-{k}" }),
     runChantInProcess: async (argv) => {

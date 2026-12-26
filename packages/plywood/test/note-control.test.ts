@@ -1,7 +1,6 @@
 /**
  * The note job's read of the control repo (plywood#28): with a control repo
- * in plywood.yml, plywood hands it to chant's build as `--control` and
- * `--control-setting` (chant#4772), and the note job chant writes reads the
+ * in plywood.yml, plywood hands chant its target as `control`, and the note job chant writes reads the
  * control repo's records before the post.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -9,25 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { chantProduct, setChantProductForTests } from "../src/chant-product";
-import { controlBuildArgv } from "../src/config/control";
-import { parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
 import { runInit } from "../src/init";
 
 afterEach(() => setChantProductForTests("reset"));
-
-describe("controlBuildArgv", () => {
-  it("names the repo and each setting, with the member from the target unless plywood.yml names one", () => {
-    expect(controlBuildArgv(parseConfig("control: github.com/acme/control\n").doc, "shop")).toEqual([
-      "--control", "github.com/acme/control", "--control-setting", "member=shop", "--control-setting", "op=pulumi-up",
-    ]);
-    const doc = parseConfig("control:\n  repo: github.com/acme/control\n  member: web\n  read_token_secret: CONTROL_READ\n").doc;
-    expect(controlBuildArgv(doc, "shop")).toEqual([
-      "--control", "github.com/acme/control", "--control-setting", "member=web", "--control-setting", "op=pulumi-up", "--control-setting", "readTokenSecret=CONTROL_READ",
-    ]);
-    expect(controlBuildArgv(parseConfig("stacks: {}\n").doc, "shop")).toEqual([]);
-  });
-});
 
 const real = await chantProduct();
 

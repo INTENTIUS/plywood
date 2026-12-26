@@ -17,7 +17,7 @@
  *      for a new run of an action that ran already.
  *
  * `plywood action --from-event` is the line chant's action job runs
- * (`build --pr-loop --action-job`): it reads the `/plywood action <stack>
+ * (productPipelineJobs' `actionJob`): it reads the `/plywood action <stack>
  * <name>` comment or the dispatch's `stack` and `action` inputs through
  * chant's `productActionFromEnv`, and asks anew each time, since every
  * comment is a new request. A retried job still never runs an action twice

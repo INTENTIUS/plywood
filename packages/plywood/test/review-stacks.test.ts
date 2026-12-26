@@ -61,9 +61,9 @@ describe("plywood approve review", () => {
 describe("the review stack jobs", () => {
   const doc = parseConfig("review_stacks: { template: shop/dev }").doc;
 
-  it("go on chant's build with --pr-env when plywood.yml sets review_stacks", () => {
-    expect(workflowPlan(chant, doc, "github", "production", undefined, []).argv).toContain("--pr-env");
-    expect(workflowPlan(chant, {}, "github", "production", undefined, []).argv).not.toContain("--pr-env");
+  it("are chant's pr-env jobs when plywood.yml sets review_stacks", () => {
+    expect(workflowPlan(chant, doc, "github", "production", undefined).options.prEnvironment).toBe(true);
+    expect(workflowPlan(chant, {}, "github", "production", undefined).options.prEnvironment).toBeUndefined();
   });
 });
 

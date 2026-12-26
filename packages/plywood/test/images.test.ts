@@ -11,7 +11,6 @@ import {
   AWS_CLI_VERSION,
   CHAINGUARD_BIN_DIR,
   CHAINGUARD_IMAGES_SINCE,
-  chantBuildFlags,
   chantHasImageBase,
   chantPipelineOptions,
   dockerfile,
@@ -271,8 +270,7 @@ describe("image sets (plywood#181)", () => {
     setImageDigestsForTests(table(["debian", "chainguard"]));
     const repo = "ghcr.io/intentius/plywood-pulumi";
     const named = (yml: string) => {
-      const flags = chantBuildFlags(chantPipelineOptions(settings(yml).pipeline));
-      return flags[flags.indexOf("--image") + 1];
+      return chantPipelineOptions(settings(yml).pipeline).image;
     };
     expect(named("")).toBe(`${repo}:${imageTag("pulumi")}@${sha("a")}`);
     expect(named("image_base: debian\n")).toBe(`${repo}:${imageTag("pulumi")}@${sha("a")}`);

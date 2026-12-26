@@ -9,11 +9,10 @@ import { agentOf } from "../src/config/agents";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
 import type { StageIo } from "../src/stages";
-import { agentFactsArgv } from "../src/stages";
-import { ci } from "../src/stages";
+import { workflowPlan } from "../src/stages";
 import { wavesEngine, wavesSpecText } from "../src/waves-workflow";
 import { PRODUCT_WORDS } from "../src/words";
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import type { ChantProduct } from "../src/chant-product";
 import { fakeOf } from "./fake-of";
 
@@ -102,28 +101,15 @@ describe("agent.apply-failed on the wave jobs", () => {
 });
 
 describe("agent.apply-failed on the update before merge (chant#5399)", () => {
-  const argv = (y: string) => agentFactsArgv(agentOf(parseConfig(y).doc));
-  it("passes --agent-facts, and the relay key's secret when one is named", () => {
-    expect(argv("agent: { apply-failed: true, max_runs: 1 }\n")).toEqual(["--agent-facts", "apply-failed"]);
-    expect(argv("agent: { apply-failed: { relay_key_secret: RK }, max_runs: 1 }\n")).toEqual(["--agent-facts", "apply-failed", "--agent-facts-key-env", "RK"]);
+  const facts = (yml: string) => workflowPlan(fakeOf<ChantProduct>({ ...fake([]), productPipelineJobs }), parseConfig(`stacks:\n  shop/dev: {}\n${yml}`).doc, "github", "production", undefined).options.agentFacts;
+  const BEFORE = "apply: { when: pull-request }\n";
+  it("asks chant for the failed update's facts, with the relay key's secret when one is named", () => {
+    expect(facts(`agent: { apply-failed: true, max_runs: 1 }\n${BEFORE}`)).toEqual({ triggers: ["apply-failed"] });
+    expect(facts(`agent: { apply-failed: { relay_key_secret: RK }, max_runs: 1 }\n${BEFORE}`)).toEqual({ triggers: ["apply-failed"], relayKeyEnv: "RK" });
   });
-  it("passes nothing when agent.apply-failed is off", () => {
-    expect(argv("agent: { alert: true, max_runs: 1 }\n")).toEqual([]);
-    expect(agentFactsArgv(undefined)).toEqual([]);
-  });
-  it("reaches the pr-loop build line only with apply.when: pull-request", async () => {
-    const run = async (applyWhen: string) => {
-      const dir = mkdtempSync(join(tmpdir(), "plywood-facts-157-"));
-      mkdirSync(join(dir, ".git"));
-      writeFileSync(join(dir, "plywood.yml"), `stacks:\n  shop/dev: {}\nagent: { apply-failed: true, max_runs: 1 }\napply: { when: ${applyWhen} }\n`);
-      const calls: string[][] = [];
-      setChantProductForTests(fakeOf<ChantProduct>({ ...fake(calls), productPipelineJobs: (_f, _e, o) => ({ words: { ...(o.words as object), prGate: "up" }, plan: { jobName: "plan", command: "" }, post: { command: "" }, comments: {} }) as never }));
-      await ci(["--forge", "github"], false, EXIT, io(dir));
-      setChantProductForTests("reset");
-      return calls.find((c) => c[0] === "build") ?? [];
-    };
-    expect(await run("pull-request")).toEqual(expect.arrayContaining(["--apply-before-merge", "--agent-facts", "apply-failed"]));
-    expect(await run("merge")).not.toContain("--agent-facts");
+  it("asks for nothing with agent.apply-failed off, or with the update on merge", () => {
+    expect(facts(`agent: { alert: true, max_runs: 1 }\n${BEFORE}`)).toBeUndefined();
+    expect(facts("agent: { apply-failed: true, max_runs: 1 }\napply: { when: merge }\n")).toBeUndefined();
   });
 });
 

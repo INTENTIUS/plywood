@@ -1,16 +1,17 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { main, type Io } from "../src/cli";
-import { setChantProductForTests, type ChantProduct, type ProductPipelineOptions } from "../src/chant-product";
+import { chantProduct, setChantProductForTests, type ChantProduct, type ProductPipelineOptions } from "../src/chant-product";
 import { EXIT } from "../src/exit-codes";
 import { toChantSettings } from "../src/chant-config";
 import { parseConfig } from "../src/config/index";
 import { configCheck } from "../src/config-check";
-import { chantBuildFlags, chantPipelineOptions, imageFor, imageReference, installLine, TOOL_VERSIONS } from "../src/images";
-import { check, ci, passthrough, pipelineShape, preview, type StageIo } from "../src/stages";
+import { chantPipelineOptions } from "../src/images";
+import { renderWorkflow } from "../src/init/workflow";
+import { check, ci, passthrough, pipelineShape, preview, workflowPlan, type StageIo } from "../src/stages";
 import { TIPS } from "../src/tips";
 import { PRODUCT_WORDS, wordsForJobs } from "../src/words";
 import { fakeOf } from "./fake-of";
@@ -23,14 +24,7 @@ function fakeChant(code = 0) {
     assertProductWords: (w) => w as never,
     productPipelineJobs: (forge, env, options) => {
       pipelines.push({ forge, env, options });
-      const words = options.words as typeof PRODUCT_WORDS;
-      return {
-        words: { ...words, stages: { ...words.stages } },
-        plan: { jobName: "plan", command: "npx --no-install plywood components pr-plan --gate up" },
-        post: { command: "npx --no-install plywood components pr-post" },
-        record: { jobName: "record", command: "npx --no-install plywood components pr-record" },
-        comments: Object.fromEntries(Object.entries(words.commands).map(([typed, c]) => [c, `/plywood ${typed}`])),
-      };
+      return productPipelineJobs(forge as "github", env, options);
     },
     approveLine: () => "plywood approve up --plan sha256:x --sign",
     ...CHANT_DEFAULTS,
@@ -182,38 +176,78 @@ describe("plywood ci", () => {
     expect(configCheck(repo("forge: { kind: github }\n")).lines.join("\n")).toMatch(/locks\.when {3}preview \(ci\.locks plan\)/);
   });
 
-  it("checks the words against productPipelineJobs, then has chant's generator write the file", async () => {
+  it("checks the words against productPipelineJobs, then has chant's product plan generator write the file", async () => {
     const chant = fakeChant();
     setChantProductForTests(chant.api);
     const dir = repo();
     expect(await ci(["--forge", "forgejo"], false, EXIT, io(dir))).toBe(0);
     expect(chant.pipelines).toHaveLength(1);
     expect(chant.pipelines[0]!.options).toMatchObject({ locks: "plan", words: { commands: { preview: "plan", lock: "lock", unlock: "unlock" } } });
-    expect(chant.calls[0]!.argv).toEqual([
-      "build", ".", "--components", "--generate", "forgejo", "--pr-loop", "--env", "production", "--gate", "up", "--preview-comment", "--stale-notes",
-      ...(imageFor("pulumi").digest ? ["--image", imageReference(imageFor("pulumi"))] : []), "--before-script", installLine("pulumi", TOOL_VERSIONS.pulumi),
-      "--keep-own-jobs", "--run-group", "pull-request", "--output", join(dir, ".forgejo/workflows/plywood.yml"),
-    ]);
+    expect(chant.calls).toEqual([]);
+    const text = readFileSync(join(dir, ".forgejo/workflows/plywood.yml"), "utf8");
+    expect(text).toMatch(/npx --no-install plywood preview --output \.chant\/pr --no-status --env production/);
+    // plywood#51: a newer push cancels an older preview, and no other run.
+    expect(text).toMatch(/^concurrency:\n {2}group: .*pull_request\.number.*\n {2}cancel-in-progress: true/m);
   });
 
-  it("keeps plywood.yml's image and engine install lines in the build, as plywood init does (plywood#48)", async () => {
+  it("records a merge that updates nothing, and leaves the record to the update before merge or the waves", async () => {
+    for (const [yml, on] of [["stacks:\n  shop/dev: {}\n", true], ["stacks:\n  shop/dev: {}\napply:\n  when: pull-request\n", undefined]] as const) {
+      const chant = fakeChant();
+      setChantProductForTests(chant.api);
+      expect(await ci(["--forge", "github"], false, EXIT, io(repo(yml)))).toBe(0);
+      expect(chant.pipelines[0]!.options.productPlan!["recordOnMerge" as never]).toBe(on);
+      expect(chant.pipelines[0]!.options.productPlan).toMatchObject({ jobNames: { replan: "comment-preview", replanNote: "comment-preview-note" } });
+    }
+  });
+
+  it("copies the report to ci.reportUrl from the preview, and keeps the root's member", async () => {
+    const chant = fakeChant();
+    setChantProductForTests(chant.api);
+    const dir = repo();
+    writeFileSync(join(dir, "chant.workspace.json"), JSON.stringify({ name: "shop", schema: 1, members: [{ name: "shop", dir: ".", kind: "pulumi" }], ci: { reportUrl: "s3://acme/plywood" } }));
+    expect(await ci(["--forge", "github"], false, EXIT, io(dir))).toBe(0);
+    expect(readFileSync(join(dir, ".github/workflows/plywood.yml"), "utf8")).toContain('plywood preview --output .chant/pr --no-status --env production --member shop --report-url "s3://acme/plywood"');
+  });
+
+  it("leaves the file as it was and names the reason when chant's generator refuses", async () => {
+    const chant = fakeChant();
+    setChantProductForTests(chant.api);
+    const dir = repo();
+    writeFileSync(join(dir, "chant.workspace.json"), JSON.stringify({ name: "shop", schema: 1, ci: { system: "gitlab" } }));
+    mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+    writeFileSync(join(dir, ".github/workflows/plywood.yml"), "old: true\n");
+    expect(await ci(["--forge", "github"], false, EXIT, io(dir))).not.toBe(0);
+    expect(readFileSync(join(dir, ".github/workflows/plywood.yml"), "utf8")).toBe("old: true\n");
+  });
+
+  it("on GitLab takes a push to the default branch with waves on merge, for the waves file it includes", async () => {
+    const waves = { name: "pulumi-up", op: "pulumi-up", step: { kind: "pulumi-up" }, waves: [{ name: "dev", runs: [{ target: "shop/dev" }] }] } as never;
+    setChantProductForTests("reset");
+    const plan = workflowPlan((await chantProduct())!, parseConfig("stacks:\n  shop/dev: {}\n").doc, "gitlab", "production", waves);
+    const text = await renderWorkflow("gitlab", "production", plan.options);
+    const rules = text.slice(0, text.indexOf("\nstages:"));
+    expect(rules.match(/== "push" && \$CI_COMMIT_BRANCH == \$CI_DEFAULT_BRANCH/g)).toHaveLength(1);
+  });
+
+  it("keeps plywood.yml's image and engine install lines in the jobs, as plywood init does (plywood#48)", async () => {
     const yml = "image: plywood-tutorial-job:local\nplunge: 0.2.0\nstacks:\n  shop/dev: {}\n";
     const chant = fakeChant();
     setChantProductForTests(chant.api);
-    expect(await ci(["--forge", "forgejo"], false, EXIT, io(repo(yml)))).toBe(0);
-    const argv = chant.calls[0]!.argv;
-    const want = chantBuildFlags(chantPipelineOptions(toChantSettings(parseConfig(yml)).pipeline));
-    expect(want.slice(0, 2)).toEqual(["--image", "plywood-tutorial-job:local"]);
-    expect(want).toContain("--before-script");
-    expect(argv.slice(argv.indexOf("--image"), argv.indexOf("--image") + want.length)).toEqual(want);
+    const dir = repo(yml);
+    expect(await ci(["--forge", "forgejo"], false, EXIT, io(dir))).toBe(0);
+    const text = readFileSync(join(dir, ".forgejo/workflows/plywood.yml"), "utf8");
+    const want = chantPipelineOptions(toChantSettings(parseConfig(yml)).pipeline);
+    expect(want.image).toBe("plywood-tutorial-job:local");
+    expect(text).toContain("container: plywood-tutorial-job:local");
+    expect(want.beforeScript!.length).toBeGreaterThan(0);
+    expect(text).toContain("/opt/plywood/plunge-0.2.0/plunge");
   });
 
   it("asks for the /plywood preview comment's jobs (chant#4620, plywood#28)", async () => {
     const chant = fakeChant();
     setChantProductForTests(chant.api);
     expect(await ci(["--forge", "github"], false, EXIT, io(repo()))).toBe(0);
-    expect(chant.pipelines[0]!.options.previewComment).toBe(true);
-    expect(chant.calls[0]!.argv).toContain("--preview-comment");
+    expect(chant.pipelines[0]!.options.productPlan).toMatchObject({ replan: { flags: true }, record: true });
   });
 
   it("asks for the note-commands job on GitLab only (chant#4785)", async () => {
@@ -223,7 +257,6 @@ describe("plywood ci", () => {
       expect(await ci(["--forge", forge], false, EXIT, io(repo()))).toBe(0);
       const gitlab = forge === "gitlab";
       expect(chant.pipelines[0]!.options.noteCommands).toBe(gitlab ? true : undefined);
-      expect(chant.calls[0]!.argv.includes("--note-commands")).toBe(gitlab);
     }
   });
 

@@ -1,6 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { productPipelineJobs } from "@intentius/chant/ci-product";
 import type { ChantProduct } from "../src/chant-product";
+
+/** chant's own jobs for a pipeline's options: a fake records the options and answers with these, so the jobs a test sees are the ones chant renders. */
+export { productPipelineJobs };
 import { fakeOf, type FakeParts } from "./fake-of";
 
 /** An agent's settings without the Op spec's own fields, as chant's productXAgent splits them. */
@@ -40,16 +44,7 @@ export function writingChant(root: () => string): ChantProduct {
   return fakeOf<ChantProduct>({
     ...CHANT_DEFAULTS,
     assertProductWords: (w) => w as never,
-    productPipelineJobs: (_forge, _env, options) => {
-      const words = options.words as { product: string; stages: Record<string, string>; commands: Record<string, never>; prGate?: string };
-      return {
-        words: { ...words, stages: { ...words.stages }, prGate: words.prGate ?? "up" },
-        plan: { jobName: "plan", command: "npx --no-install plywood components pr-plan --gate up" },
-        post: { command: "npx --no-install plywood components pr-post" },
-        comments: {},
-        ...(options.waves ? { waves: { spec: options.waves, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [{ command: ["npx", "--no-install", "plywood", "run", "wave"] }] } } : {}),
-      };
-    },
+    productPipelineJobs,
     approveLine: () => "",
     runChantInProcess: async (argv) => {
       const out = argv.indexOf("--output");

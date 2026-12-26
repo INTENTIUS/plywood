@@ -55,8 +55,12 @@ describe.runIf(real !== undefined)("approvals.preview is off when plywood.yml sa
       const files = await generated(forge, NO_PREVIEW);
       expect(files[".chant/op-waves/pulumi-up.spec.json"], forge).not.toContain('"preview"');
       const waves = files[forge === "github" ? ".github/workflows/pulumi-up.yml" : forge === "forgejo" ? ".forgejo/workflows/pulumi-up.yml" : "pulumi-up.gitlab-ci.yml"]!;
-      // chant's inline check-job script reads E.GITHUB_TOKEN; the env key is what plywood would write.
-      expect(waves, forge).not.toMatch(/GITHUB_TOKEN:/);
+      // chant's inline check-job script reads E.GITHUB_TOKEN; the env key is what plywood would write. The stale-notes job marks notes, so it has its own.
+      const blocks = forge === "gitlab" ? [waves] : ["wave-1-dev", "wave-2-prod"].map((job) => jobBlock(waves, job));
+      for (const block of blocks) {
+        expect(block.length, forge).toBeGreaterThan(0);
+        expect(block, forge).not.toMatch(/GITHUB_TOKEN:/);
+      }
     }
   }, 120_000);
 });

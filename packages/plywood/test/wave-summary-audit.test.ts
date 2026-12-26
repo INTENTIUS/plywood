@@ -20,8 +20,8 @@ import { setChantProductForTests, type ProductPipelineOptions } from "../src/cha
 import { checkConfig, parseConfig } from "../src/config/index";
 import { estate, setChantEstateForTests } from "../src/estate";
 import { EXIT } from "../src/exit-codes";
-import { ci, respondArgv, respondOptions, waveSummaryArgv, type StageIo } from "../src/stages";
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { ci, respondOptions, type StageIo } from "../src/stages";
+import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import { fakeOf } from "./fake-of";
 import type { ChantProduct } from "../src/chant-product";
 
@@ -70,7 +70,7 @@ describe("respond.wave_refused: summary and agent.wave-refused", () => {
     for (const yml of ["stacks:\n  shop/dev: {}\n", "respond:\n  wave_refused: diff\n", "respond:\n  wave_refused: off\n"]) {
       const p = toChantSettings(parseConfig(yml)).pipeline;
       expect(p.waveSummary).toBeUndefined();
-      expect(respondOptions(p, []).options.waveSummary).toBeUndefined();
+      expect(respondOptions(p, []).waveSummary).toBeUndefined();
     }
   });
 
@@ -85,46 +85,31 @@ describe("respond.wave_refused: summary and agent.wave-refused", () => {
     expect(problems(`${SUMMARY}agent:\n  wave-refused: { max_runs: 3 }\n`)).toEqual([]);
   });
 
-  it("hands chant waveSummary and --respond wave-refused=summary, and chant's jobs carry the model's variables", async () => {
+  it("hands chant waveSummary and wave-refused: summary, and chant's jobs carry the model's variables", async () => {
     const seen: ProductPipelineOptions[] = [];
-    const calls: string[][] = [];
     setChantProductForTests(fakeOf<ChantProduct>({
       assertProductWords: (w) => w as never,
-      productPipelineJobs: (_f, _e, options) => {
+      productPipelineJobs: (forge, env, options) => {
         seen.push(options);
-        return { words: options.words as never, plan: { jobName: "plan", command: "plan" }, post: { command: "post" }, comments: {} } as never;
+        return productPipelineJobs(forge, env, options);
       },
       approveLine: () => "",
       ...CHANT_DEFAULTS,
-      runChantInProcess: async (argv) => {
-        calls.push(argv);
-        const out = argv.indexOf("--output");
-        if (argv[0] === "build" && out >= 0) {
-          mkdirSync(join(argv[out + 1]!, ".."), { recursive: true });
-          writeFileSync(argv[out + 1]!, "jobs: {}\n");
-        }
-        return 0;
-      },
+      runChantInProcess: async () => 0,
     }));
     const yml = `stacks:\n  shop/dev: {}\n${SUMMARY}agent:\n  wave-refused: { key_secret: SUMMARY_KEY, max_runs: 4 }\n`;
     const t = io(dir({ "plywood.yml": yml }));
     expect(await ci(["--forge", "github"], false, EXIT, t.stageIo)).toBe(0);
     expect(seen[0]!.respond).toEqual({ "wave-refused": "summary" });
     expect(seen[0]!.waveSummary).toEqual({ keyEnv: "SUMMARY_KEY", maxRuns: 4 });
-    expect(calls[0]).toEqual(expect.arrayContaining(["--respond", "wave-refused=summary"]));
-    // chant#5399: the pull request apply job gets the same settings on the build line.
-    const build = calls[0]!;
-    expect(build.filter((a, i) => build[i - 1] === "--wave-summary")).toEqual(["keyEnv=SUMMARY_KEY", "maxRuns=4"]);
     // chant's job variables for those settings.
     expect(waveSummaryJobEnv("github", "summary", seen[0]!.waveSummary)).toMatchObject({ SUMMARY_KEY: "${{ secrets.SUMMARY_KEY }}", CHANT_WAVE_SUMMARY_MAX_RUNS: "4" });
     expect(waveSummaryJobEnv("github", "diff", seen[0]!.waveSummary)).toEqual({});
   });
 
-  it("puts nothing on the build line at the defaults, and names the default key when only the mode is set", () => {
-    expect(respondArgv({ "wave-refused": "diff" }, undefined)).toEqual([]);
-    expect(respondOptions(toChantSettings(parseConfig("respond:\n  wave_refused: diff\n")).pipeline, []).argv).toEqual([]);
-    expect(respondOptions(toChantSettings(parseConfig(SUMMARY)).pipeline, []).argv).toEqual(["--respond", "wave-refused=summary", "--wave-summary", "keyEnv=ANTHROPIC_API_KEY"]);
-    expect(waveSummaryArgv(undefined)).toEqual([]);
+  it("asks for no summary at the defaults, and for chant's own settings when only the mode is set", () => {
+    expect(respondOptions(toChantSettings(parseConfig("respond:\n  wave_refused: diff\n")).pipeline, [])).not.toHaveProperty("waveSummary");
+    expect(respondOptions(toChantSettings(parseConfig(SUMMARY)).pipeline, [])).toEqual({ respond: { "wave-refused": "summary" }, waveSummary: {} });
   });
 });
 

@@ -68,22 +68,6 @@ export function controlOf(doc: RawConfig): ChantControlSettings | undefined {
   return out;
 }
 
-/**
- * `chant build --pr-loop`'s control flags (chant#4772): `--control <repo>`
- * and a `--control-setting <key>=<value>` for each other setting plywood.yml
- * gives, with `member` from the resolved target when plywood.yml names none.
- * The note job the build writes then reads the control repo's records for
- * the cross-stack edges (plywood#28).
- */
-export function controlBuildArgv(doc: RawConfig, member: string): string[] {
-  const all = controlOf(doc);
-  if (!all) return [];
-  // `release` is the dispatch's after an update, not a setting of the note job's read.
-  const { release: _release, ...settings } = all;
-  const { repo, ...rest } = { member, ...settings };
-  return ["--control", repo, ...Object.entries(rest).flatMap(([k, v]) => ["--control-setting", `${k}=${v}`])];
-}
-
 export const control: ConfigGroup = {
   name: "control",
   keys: ["control"],

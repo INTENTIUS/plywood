@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { opWavesPostsApprovalStatus } from "@intentius/chant/ci-product";
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,43 +20,16 @@ function fakeChant(codes: number[] = [], onCall?: (argv: string[]) => void) {
   const calls: Array<{ argv: string[]; words: unknown }> = [];
   const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
-    productPipelineJobs: (_forge, _env, options) => {
-      const words = options.words as typeof PRODUCT_WORDS;
-      const spec = options.waves as { waves: Array<{ name: string }> } | undefined;
-      return {
-        words: { ...words, stages: { ...words.stages } },
-        plan: { jobName: "plan", command: "npx --no-install plywood components pr-plan --gate up" },
-        post: { command: "npx --no-install plywood components pr-post" },
-        comments: Object.fromEntries(Object.entries(words.commands).map(([typed, c]) => [c, `/plywood ${typed}`])),
-        ...(spec
-          ? {
-              waves: {
-                spec: { ...spec, name: "pulumi-up", gateName: "wave-{k}", approvals: { pullRequest: { gate: "up" } } },
-                specFile: WAVES_SPEC_FILE,
-                jobs: spec.waves.map((_, i) => ({ command: ["npx", "--no-install", "plywood", "run", "wave", "--spec", WAVES_SPEC_FILE, "--wave", String(i + 1)] })),
-              },
-            }
-          : {}),
-      };
-    },
+    productPipelineJobs,
     approveLine: () => "plywood approve up --plan sha256:x --sign",
     ...CHANT_DEFAULTS,
     runChantInProcess: async (argv, words) => {
       calls.push({ argv, words });
-      writeBuildOutput(argv);
       onCall?.(argv);
       return codes.shift() ?? 0;
     },
   });
   return { api, calls };
-}
-
-/** chant build writes its --output file; plywood ci fails when none comes out. */
-function writeBuildOutput(argv: string[]): void {
-  const i = argv.indexOf("--output");
-  if (argv[0] !== "build" || i < 0) return;
-  mkdirSync(dirname(argv[i + 1]!), { recursive: true });
-  writeFileSync(argv[i + 1]!, "jobs: {}\n");
 }
 
 function io(cwd: string, env: NodeJS.ProcessEnv = {}): StageIo & { stdout: string[]; stderr: string[] } {
@@ -337,10 +310,10 @@ describe("wave jobs in the generated workflow", () => {
     });
     setChantProductForTests(chant.api);
     expect(await ci(["--forge", "github"], false, EXIT, io(dir))).toBe(0);
-    expect(chant.calls.map((c) => c.argv[0])).toEqual(["build", "run"]);
-    expect(chant.calls[1]!.argv).toEqual(["run", "--generate", "github", "--spec", WAVES_SPEC_FILE, "--run-group", "commit", "--output", ".github/workflows"]);
+    expect(chant.calls.map((c) => c.argv[0])).toEqual(["run"]);
+    expect(chant.calls[0]!.argv).toEqual(["run", "--generate", "github", "--spec", WAVES_SPEC_FILE, "--run-group", "commit", "--output", ".github/workflows"]);
     // The pull request workflow has no /plywood up job when the waves update on merge.
-    expect((chant.calls[0]!.words as typeof PRODUCT_WORDS).commands).not.toHaveProperty("up");
+    expect(readFileSync(join(dir, ".github/workflows/plywood.yml"), "utf8")).not.toContain("/plywood up");
     const workflow = readFileSync(join(dir, ".github/workflows/pulumi-up.yml"), "utf8");
     expect(workflow).toContain("run: npx --no-install plywood run wave --spec");
     expect(workflow).not.toContain("run: chant run wave");

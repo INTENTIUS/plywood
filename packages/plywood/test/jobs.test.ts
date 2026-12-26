@@ -15,8 +15,6 @@ import { contractPipelines } from "../src/identities";
 import {
   environmentFor,
   jobVariables,
-  prJobsFor,
-  prLoopJobFlags,
   prLoopJobOptions,
   secretReference,
   withJobSettings,
@@ -145,7 +143,7 @@ describe("the drift Ops", () => {
 describe("the pull request jobs (chant#4625)", () => {
   const runner: ChantRunner = { default: "self-hosted", preview: ["self-hosted", "small"], up: { group: "deployers" } };
 
-  it("maps preview to plan and up to apply, and writes the build flags", () => {
+  it("maps preview to plan and up to apply, and passes runner groups on", () => {
     const s = jobsOf(YML);
     expect(prLoopJobOptions(s, runner)).toEqual({
       runners: { plan: ["self-hosted", "small"], apply: { group: "deployers" }, default: "self-hosted" },
@@ -153,22 +151,7 @@ describe("the pull request jobs (chant#4625)", () => {
       secrets: { DATADOG_API_KEY: "DATADOG_API_KEY" },
       parallelism: 2,
     });
-    const { flags, notes } = prLoopJobFlags(s, runner);
-    expect(flags).toEqual([
-      "--pr-runner", "plan=self-hosted,small",
-      "--pr-runner", "default=self-hosted",
-      "--pr-variable", "AWS_REGION=us-east-1",
-      "--pr-variable", "RETRIES=3",
-      "--pr-secret", "DATADOG_API_KEY=DATADOG_API_KEY",
-      "--parallelism", "2",
-    ]);
-    expect(notes).toEqual([expect.stringContaining("runner group deployers is GitHub's")]);
-  });
-
-  it("the options and flags go to chant (chant#4625)", async () => {
-    const pipeline = toChantSettings(parseConfig(YML)).pipeline;
-    expect((await prJobsFor(pipeline)).flags).toContain("--parallelism");
-    expect(await prJobsFor({})).toEqual({ options: {}, flags: [], notes: [] });
+    expect(prLoopJobOptions(undefined, undefined)).toEqual({});
   });
 });
 

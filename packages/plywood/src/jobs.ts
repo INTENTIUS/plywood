@@ -7,14 +7,15 @@
  *                `parallelism` on the spec (chant#4625)
  *   drift Ops    each Op's `variables` and its stack's `environment`
  *   pull request `runners`, `variables`, `secrets` and `parallelism` for
- *                chant's product pipeline and `build --pr-loop` (chant#4625)
+ *                chant's product pipeline (chant#4625)
  *   forge check  each pipeline's `forgeEnvironment`
  *
  * A passed secret is written as the forge's reference to it
  * (`${{ secrets.<name> }}` on GitHub and Forgejo, `$<name>` on GitLab),
  * never as a value.
  */
-import type { OpWave, OpWavesSpec } from "@intentius/chant/op";
+import type { OpWavesSpec } from "@intentius/chant/op";
+import type { OpWave, OpWaveJobGroup } from "@intentius/chant/product/api";
 import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ForgeKind, ProductPipelineOptions } from "./chant-product";
 import type { ForgeEnvironment, JobSettings } from "./config/jobs";
@@ -89,7 +90,7 @@ export function withJobSettings(spec: OpWavesSpec, s: JobSettings, forge: ForgeK
       throw new Error(`wave ${wave.name} holds stacks in ${byEnv.size} environments and is split into ${wave.shares} shares; a wave splits by one or the other, so give its stacks one environment or move them to waves of their own`);
     }
     const taken = new Set<string>();
-    out.jobs = [...byEnv.values()].map((g) => ({ name: groupName(g.environment, taken), runs: g.runs, ...(g.environment ? { environment: { ...g.environment } } : {}) }));
+    out.jobs = [...byEnv.values()].map((g): OpWaveJobGroup => ({ name: groupName(g.environment, taken), runs: g.runs, ...(g.environment ? { environment: { ...g.environment } } : {}) }));
     return out;
   });
   return { ...spec, waves, ...(s.parallelism !== undefined && spec.step !== undefined ? { parallelism: s.parallelism } : {}) };
@@ -116,37 +117,4 @@ export function prLoopJobOptions(s: JobSettings | undefined, runner: ChantRunner
     ...(s && Object.keys(s.secrets).length ? { secrets: { ...s.secrets } } : {}),
     ...(s?.parallelism !== undefined ? { parallelism: s.parallelism } : {}),
   };
-}
-
-const isLabels = (spec: ChantRunnerSpec): spec is readonly string[] => Array.isArray(spec);
-
-/**
- * The same as `chant build --pr-loop` flags (chant#4625). `--pr-runner` takes
- * labels, so a GitHub runner group reaches the pull request jobs only
- * through `productPipelineJobs`; `notes` says so.
- */
-export function prLoopJobFlags(s: JobSettings | undefined, runner: ChantRunner | undefined): { flags: string[]; notes: string[] } {
-  const flags: string[] = [];
-  const notes: string[] = [];
-  for (const [stage, spec] of Object.entries(prLoopRunners(runner) ?? {})) {
-    if (typeof spec === "string") flags.push("--pr-runner", `${stage}=${spec}`);
-    else if (isLabels(spec)) flags.push("--pr-runner", `${stage}=${spec.join(",")}`);
-    else if ("group" in spec) notes.push(`runners: the ${stage === "plan" ? "preview" : stage === "apply" ? "up" : "default"} runner group ${spec.group} is GitHub's, and chant's pull request generator takes labels; its jobs keep the forge's default runner`);
-  }
-  for (const [name, value] of Object.entries(s?.variables ?? {})) flags.push("--pr-variable", `${name}=${value}`);
-  for (const [name, secret] of Object.entries(s?.secrets ?? {})) flags.push("--pr-secret", `${name}=${secret}`);
-  if (s?.parallelism !== undefined) flags.push("--parallelism", String(s.parallelism));
-  return { flags, notes };
-}
-
-/** Whether plywood.yml asks the pull request jobs for anything only chant#4625 gives them. */
-export function wantsChant4625(s: JobSettings | undefined, runner: ChantRunner | undefined): boolean {
-  return runner !== undefined || (s !== undefined && (Object.keys(s.variables).length > 0 || Object.keys(s.secrets).length > 0 || s.parallelism !== undefined));
-}
-
-/** The pull request jobs' part of the settings, for `plywood init` and `plywood ci`: chant's options and build flags (chant#4625). */
-export async function prJobsFor(pipeline: { jobs?: JobSettings; runner?: ChantRunner }): Promise<{ options: PrLoopJobOptions; flags: string[]; notes: string[] }> {
-  if (!wantsChant4625(pipeline.jobs, pipeline.runner)) return { options: {}, flags: [], notes: [] };
-  const { flags, notes } = prLoopJobFlags(pipeline.jobs, pipeline.runner);
-  return { options: prLoopJobOptions(pipeline.jobs, pipeline.runner), flags, notes };
 }

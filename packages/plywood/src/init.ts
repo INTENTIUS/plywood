@@ -69,9 +69,9 @@ import { stacksOf as configuredStacks } from "./config/stacks";
 import { replanDependentsOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
-import { chantBuildFlags, chantPipelineOptions } from "./images";
+import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, withWavePreview } from "./chant-next";
-import { prJobsFor, withJobSettings } from "./jobs";
+import { withJobSettings } from "./jobs";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
@@ -92,10 +92,10 @@ import {
   workspaceDeclaration,
   type InitStack,
 } from "./init/render";
-import { writeWorkflow } from "./init/workflow";
+import { repositoryPipeline, writeWorkflow } from "./init/workflow";
 import { reviewSuffixOf } from "./review-stacks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
-import { takeFlag, STACK_NAMES, WORKFLOW_FILE, workflowPlan, writtenNotes, type StageIo } from "./stages";
+import { takeFlag, repositoryUses, STACK_NAMES, staleNotesOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
 import { orderLines, orderWaves, stackOrder } from "./stack-order";
 import { importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
@@ -448,11 +448,6 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
         spec = undefined;
       }
     }
-    if (spec && stacks.length > 0) {
-      files.push(put(root, WAVES_SPEC_FILE, wavesSpecText(spec, wavesEngine(settings.pipeline)), opts.dryRun));
-      // plywood#22: the Op the spec names, which chant's waves generator discovers from a *.op.ts file.
-      files.push(put(root, UP_OP_FILE, upOpFile(spec), opts.dryRun));
-    }
     if (spec) files.push(...(await workflowStep(chant, root, doc, settings, forge.kind, opts, stacks.length > 0 ? spec : undefined, table, io)));
   }
 
@@ -620,8 +615,9 @@ async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], 
 
 /**
  * The pull request workflow, through chant's generator with plywood's words
- * and the image and install lines (src/images.ts), then the waves workflow
- * the merge updates in (src/waves-workflow.ts), as `plywood ci` writes them.
+ * and the image and install lines (src/images.ts), after the waves spec and
+ * its Op, and then the waves workflow the merge updates in
+ * (src/waves-workflow.ts), as `plywood ci` writes them.
  */
 async function workflowStep(
   chant: ChantProduct,
@@ -635,36 +631,43 @@ async function workflowStep(
   io: InitIo,
 ): Promise<InitFile[]> {
   const output = WORKFLOW_FILE[forge];
-  const prJobs = await prJobsFor(settings.pipeline);
+  const env = opts.env ?? planEnvironment(doc);
   let plan;
+  let problem: string | undefined;
   try {
-    // The build takes no product engine lines over argv, so they go to --before-script.
     // plywood#28: with a control repo, the note job reads its records for the cross-stack edges (chant#4619).
     const { noteControlTarget } = await import("./control");
     const control = await noteControlTarget(doc, root);
-    plan = workflowPlan(chant, doc, forge, opts.env ?? planEnvironment(doc), spec, chantBuildFlags(chantPipelineOptions(settings.pipeline)), { prJobs, ...(control ? { control } : {}) });
+    plan = workflowPlan(chant, doc, forge, env, spec, {
+      engine: chantPipelineOptions(settings.pipeline),
+      repository: await repositoryPipeline(root, forge, env, repositoryUses(doc, settings.pipeline.image)),
+      ...(control ? { control } : {}),
+    });
   } catch (e) {
-    return [{ file: output, status: "failed", note: (e as Error).message }];
+    problem = (e as Error).message;
   }
-  if (opts.dryRun) return [{ file: output, status: "skipped", note: "--dry-run: chant's generator was not run" }];
-  const argv = plan.argv.map((a, i) => (i === 1 && a === "." ? root : a));
-  const written = await writeWorkflow(chant, { root, forge, output, argv, words: plan.prWords });
-  if (written.status === "failed") return [{ file: output, status: "failed", note: `chant's generator exited ${written.code}; the old file is back as it was` }];
-  const notes = [
-    ...(written.kept.length ? [`kept your own jobs: ${written.kept.join(", ")}`] : []),
-    ...prJobs.notes,
-    ...plan.notes,
-    ...writtenNotes(plan, written.file),
-  ];
-  const out: InitFile[] = [{ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) }];
+  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promotionOf(doc) ? staleNotesOf(plan) : {}) };
+  const out: InitFile[] = spec
+    ? [
+        put(root, WAVES_SPEC_FILE, wavesSpecText(plan?.jobs.waves?.spec ?? spec, engine), opts.dryRun),
+        // plywood#22: the Op the spec names, which chant's waves generator discovers from a *.op.ts file.
+        put(root, UP_OP_FILE, upOpFile(spec), opts.dryRun),
+      ]
+    : [];
+  if (!plan) return [...out, { file: output, status: "failed", ...(problem ? { note: problem } : {}) }];
+  if (opts.dryRun) return [...out, { file: output, status: "skipped", note: "--dry-run: chant's generator was not run" }];
+  const written = await writeWorkflow({ root, forge, env, output, options: plan.options, ...(plan.member !== undefined ? { member: plan.member } : {}) });
+  if (written.status === "failed") return [...out, { file: output, status: "failed", note: `chant's generator refused, and any file there before is as it was: ${written.error}` }];
+  const notes = [...(written.kept.length ? [`kept your own jobs: ${written.kept.join(", ")}`] : []), ...plan.notes];
+  out.push({ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) });
   if (plan.jobs.waves && promotionOf(doc)) {
     // plywood#156: under promotion, .chant/pipeline.ts and chant's pipeline workflows, as plywood ci writes them.
     const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
     const stageIo = { ...io, cwd: root };
-    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: plan.jobs.waves.spec, words: plan.words, env: opts.env ?? planEnvironment(doc), check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
+    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: plan.jobs.waves.spec, words: plan.words, env, check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
     if (code !== table.done) out.push({ file: ".chant/pipeline.ts", status: "failed", note: `the pipeline: exit ${code}` });
   } else if (plan.jobs.waves) {
-    const code = await writeWaveJobs(chant, forge, plan.jobs.waves, plan.words, table, { ...io, cwd: root }, wavesEngine(settings.pipeline));
+    const code = await writeWaveJobs(chant, forge, plan.jobs.waves, plan.words, table, { ...io, cwd: root }, engine);
     if (code !== table.done) out.push({ file: WAVES_OUTPUT_DIR[forge], status: "failed", note: `the waves workflow: chant exited ${code}` });
   }
   return out;

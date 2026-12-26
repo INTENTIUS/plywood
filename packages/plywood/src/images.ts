@@ -367,16 +367,6 @@ function pluginSteps(engine: EngineName, plugins: readonly PluginPin[]): string 
 export type ChantEngineOptions = Pick<ComponentPipelineOptions, "image" | "beforeScript"> & { runner?: ChantRunner };
 
 /**
- * chant's build line for the image and the lines (`chant build --image`,
- * `--before-script`), for a pipeline generated over argv. The build takes
- * no product engine lines over argv, so they go to `--before-script` there.
- */
-export function chantBuildFlags(o: ChantEngineOptions): string[] {
-  const lines = o.beforeScript ?? [];
-  return [...(o.image ? ["--image", o.image] : []), ...lines.flatMap((l) => ["--before-script", l])];
-}
-
-/**
  * The options chant's pipeline takes for plywood's image and lines: every
  * job runs the lines first, and each skips the engines the image already
  * carries.

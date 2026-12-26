@@ -3,7 +3,7 @@
  * the ci-product entry are stood in with and without their floor.
  */
 import { CHANT_DEFAULTS, STUB_CHANT } from "./chant-defaults";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,42 +15,30 @@ import { toChantSettings } from "../src/chant-config";
 import { driftIssueBody } from "@intentius/chant/drift-issue";
 import { attributeStack, driftCloudFields, driftIssueNotes, driftOpSpec, DRIFT_SPEC_FILE, specHasUpdate } from "../src/drift";
 import { EXIT } from "../src/exit-codes";
-import { DECIDE_LEFT_OFF, ci, preview, respondArgv, writtenNotes, type StageIo } from "../src/stages";
+import { DECIDE_LEFT_OFF, ci, preview, respondOptions, type StageIo } from "../src/stages";
 import { up } from "../src/up";
 import { driftIssueWords, PRODUCT_WORDS } from "../src/words";
+import { productPipelineJobs } from "./chant-defaults";
 import { fakeOf } from "./fake-of";
 
-function fakeChant(extra: Partial<ChantProduct> = {}, file = "jobs:\n  plan:\n    steps:\n      - run: npx --no-install plywood components pr-plan\n") {
+function fakeChant(extra: Partial<ChantProduct> = {}) {
   const calls: string[][] = [];
   const pipelines: ProductPipelineOptions[] = [];
   const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
-    productPipelineJobs: (_forge, _env, options) => {
+    productPipelineJobs: (forge, env, options) => {
       pipelines.push(options);
-      const words = options.words as typeof PRODUCT_WORDS;
-      return {
-        words: { ...words, stages: { ...words.stages } },
-        plan: { jobName: "plan", command: "npx --no-install plywood components pr-plan --gate up" },
-        post: { command: "npx --no-install plywood components pr-post" },
-        comments: {},
-        ...(options.staleNotes ? { stale: { command: "npx --no-install plywood components pr-post --stale", env: {} } } : {}),
-      };
+      return productPipelineJobs(forge, env, options);
     },
     approveLine: () => "",
     ...CHANT_DEFAULTS,
-    runChantInProcess: async (argv) => {
-      calls.push(argv);
-      const out = argv.indexOf("--output");
-      if (argv[0] === "build" && out >= 0) {
-        mkdirSync(dirname(argv[out + 1]!), { recursive: true });
-        writeFileSync(argv[out + 1]!, file);
-      }
-      return 0;
-    },
+    runChantInProcess: async (argv) => (calls.push(argv), 0),
     ...extra,
   });
   return { api, calls, pipelines };
 }
+
+const workflow = (o: StageIo): string => readFileSync(join(o.cwd, ".github/workflows/plywood.yml"), "utf8");
 
 function io(cwd: string, env: NodeJS.ProcessEnv = {}): StageIo & { stdout: string[]; stderr: string[] } {
   const stdout: string[] = [];
@@ -97,23 +85,22 @@ describe("plywood ci on the parity features", () => {
     const o = io(repo());
     expect(await ci(["--forge", "github"], false, EXIT, o)).toBe(0);
     expect(chant.pipelines[0]!.staleNotes).toBe(true);
-    expect(chant.calls[0]).toContain("--stale-notes");
+    expect(workflow(o)).toContain("components pr-post --stale");
     expect(o.stderr.join("\n")).toContain("stale     npx --no-install plywood components pr-post --stale");
   });
 
-  it("hands chant the responses and the decide service (chant#4629) and puts them on the build line", async () => {
+  it("hands chant the responses and the decide service (chant#4629) and the jobs carry them", async () => {
     const yml = "stacks:\n  shop/dev: {}\nrespond:\n  wave_refused: off\n  description: check\ndecide:\n  backend: laya\n  model: m-1\n";
     const chant = fakeChant();
     setChantProductForTests(chant.api);
     const o = io(repo(yml));
     expect(await ci(["--forge", "github"], false, EXIT, o)).toBe(0);
     expect(chant.pipelines[0]).toMatchObject({ respond: { "wave-refused": "off", description: "check" }, decide: { backend: "laya", model: "m-1" } });
-    const build = chant.calls[0]!;
-    expect(build.slice(build.indexOf("--respond"), build.indexOf("--respond") + 6)).toEqual(["--respond", "wave-refused=off,description=check", "--decide-backend", "laya", "--decide-model", "m-1"]);
-    expect(o.stderr.join("\n")).not.toContain("reaches no pull request job yet");
+    expect(workflow(o)).toMatch(/CHANT_RESPOND: '?"?description=check/);
+    expect(workflow(o)).toContain('--decide-backend "laya" --decide-model "m-1"');
   });
 
-  it("leaves the decide service off the build line and the jobs unless respond.description is check", async () => {
+  it("leaves the decide service off the jobs unless respond.description is check", async () => {
     const yml = "stacks:\n  shop/dev: {}\nrespond:\n  apply_failed: off\ndecide:\n  backend: laya\n  model: m-1\n";
     expect(problems(yml)).toContain("warning decide");
     const chant = fakeChant();
@@ -121,36 +108,26 @@ describe("plywood ci on the parity features", () => {
     const o = io(repo(yml));
     expect(await ci(["--forge", "github"], false, EXIT, o)).toBe(0);
     expect(chant.pipelines[0]!.decide).toBeUndefined();
-    expect(chant.calls[0]).toEqual(expect.arrayContaining(["--respond", "apply-failed=off"]));
-    expect(chant.calls[0]).not.toContain("--decide-backend");
-    expect(chant.calls[0]).not.toContain("--decide-model");
+    expect(chant.pipelines[0]!.respond).toEqual({ "apply-failed": "off" });
+    expect(workflow(o)).not.toContain("--decide-backend");
     expect(o.stderr.join("\n")).toContain(DECIDE_LEFT_OFF);
   });
 
-  it("writes no --respond when every response is chant's default", () => {
-    expect(respondArgv({ "wave-refused": "diff", "apply-failed": "triage", description: "off" }, undefined)).toEqual([]);
-    expect(respondArgv({ description: "check" }, undefined)).toEqual(["--respond", "description=check"]);
-    expect(respondArgv({ description: "off" }, { backend: "laya", model: "m" })).toEqual([]);
+  it("asks no decide service for a description check without one, and none with the check off", () => {
+    const notes: string[] = [];
+    expect(respondOptions({ respond: { description: "check" } }, notes)).toEqual({ respond: {} });
+    expect(notes.join()).toContain("the description check is left off");
+    expect(respondOptions({ respond: { description: "off" }, decide: { backend: "laya", model: "m" } }, [])).toEqual({ respond: { description: "off" } });
   });
 
-  it("asks for the merge after an update before merge (chant#4636), and says when the file lacks it", async () => {
+  it("asks for the merge after an update before merge (chant#4636)", async () => {
     const yml = "stacks:\n  shop/dev: {}\napply:\n  when: pull-request\n  merge: auto\n  merge_token_env: PLYWOOD_MERGE_TOKEN\n  merge_method: squash\n";
     const chant = fakeChant();
     setChantProductForTests(chant.api);
     const o = io(repo(yml));
     expect(await ci(["--forge", "github"], false, EXIT, o)).toBe(0);
     expect(chant.pipelines[0]!.applyMerge).toEqual({ tokenEnv: "PLYWOOD_MERGE_TOKEN", method: "squash" });
-    expect(chant.calls[0]).toEqual(expect.arrayContaining(["--apply-before-merge", "--merge", "auto", "--merge-token-env", "PLYWOOD_MERGE_TOKEN", "--merge-method", "squash"]));
-    expect(o.stderr.join("\n")).toContain("wrote the update before merge without the merge");
-    expect(writtenNotes({ applyMerge: { tokenEnv: "X" } }, join(repo(), "none.yml"))).toEqual([]);
-  });
-
-  it("writes no merge note when chant's generator wrote the merge", async () => {
-    const chant = fakeChant({}, "jobs:\n  apply:\n    steps:\n      - run: npx --no-install plywood ci run apply --merge auto --merge-token-env T\n");
-    setChantProductForTests(chant.api);
-    const o = io(repo("stacks:\n  shop/dev: {}\napply:\n  when: pull-request\n  merge: auto\n  merge_token_env: T\n"));
-    expect(await ci(["--forge", "github"], false, EXIT, o)).toBe(0);
-    expect(o.stderr.join("\n")).not.toContain("without the merge");
+    expect(workflow(o)).toMatch(/ci run apply .*--merge auto --merge-token-env PLYWOOD_MERGE_TOKEN --merge-method squash/);
   });
 });
 

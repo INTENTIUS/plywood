@@ -1,14 +1,15 @@
 /**
  * `comment_allow`: who may run `/plywood preview` and `/plywood agent`,
- * beyond write access (plywood#194), on GitHub and Forgejo. Each lists
- * logins and `team:<org>/<team>` entries, and chant's jobs read them from
- * the workflow on the default branch (chant's `commentAllow`), so a pull
- * request cannot add its author.
+ * beyond write access (plywood#194). Each lists logins and
+ * `team:<org>/<team>` entries, and chant's jobs read them from the workflow
+ * on the default branch (chant's `commentAllow`), so a pull request cannot
+ * add its author. On GitLab the note poll judges `preview` against the
+ * note's author. It starts no agent job, so `agent` is refused there.
  *
  * The two commands are the ones whose jobs make the check. The lock jobs
  * and an update before merge check write access alone, so a list for them
  * would look like a limit and be none; it is refused here. An update's own
- * limit is its approval. GitLab's note job takes no list.
+ * limit is its approval.
  */
 import { commentAllowProblems, type CommentAllow } from "@intentius/chant/ci-product";
 import { error, isObject, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
@@ -17,6 +18,9 @@ import { error, isObject, type ConfigGroup, type ConfigProblem, type RawConfig }
 export const COMMENT_ALLOW_COMMANDS = { preview: "plan", agent: "agent" } as const;
 /** The secret that holds a token able to read the teams' members. */
 export const TEAM_TOKEN = "PLYWOOD_TEAM_TOKEN";
+
+/** Why GitLab takes no `comment_allow.agent`: no comment starts the agent there. */
+export const GITLAB_AGENT_LIST = "limits the comments that start the agent, and on GitLab a person starts it from a pipeline of the default branch; limit who may run pipelines on that branch";
 
 const entries = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.every((e) => typeof e === "string");
 
@@ -36,7 +40,7 @@ export const commentAllow: ConfigGroup = {
     comment_allow: {
       type: "object",
       additionalProperties: false,
-      description: "Who may run a comment command beyond write access, on GitHub and Forgejo. Read from the workflow on the default branch.",
+      description: "Who may run a comment command beyond write access. On GitLab only preview takes a list. Read from the workflow on the default branch.",
       properties: Object.fromEntries(Object.keys(COMMENT_ALLOW_COMMANDS).map((c) => [c, listSchema(c)])),
     },
   },
@@ -46,7 +50,7 @@ export const commentAllow: ConfigGroup = {
     if (!isObject(v)) return [error("comment_allow", "maps preview and agent to lists of logins and team:<org>/<team> entries")];
     const out: ConfigProblem[] = [];
     const forge = isObject(doc.forge) ? doc.forge.kind : doc.forge;
-    if (forge === "gitlab") out.push(error("comment_allow", "limits the comment jobs of GitHub and Forgejo, and GitLab's note job runs a command for everyone from Developer up"));
+    if (forge === "gitlab" && v.agent !== undefined) out.push(error("comment_allow.agent", GITLAB_AGENT_LIST));
     for (const [command, list] of Object.entries(v)) {
       const key = `comment_allow.${command}`;
       if (!(command in COMMENT_ALLOW_COMMANDS)) out.push(error(key, `is not a command a list limits; the ones that are: ${Object.keys(COMMENT_ALLOW_COMMANDS).join(", ")}`));

@@ -26,7 +26,7 @@ import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import { agentOf, type AgentCaps, type AgentSettings } from "./config/agents";
-import { commentAllowFor } from "./config/comment-allow";
+import { commentAllowFor, GITLAB_AGENT_LIST } from "./config/comment-allow";
 import { CONFIG_NAMES, type RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
@@ -151,6 +151,11 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   if (!a?.comment) return table.done;
   const forAgent = agentWords(words);
   const allow = commentAllowFor(doc, "agent");
+  // The config check knows the forge only when plywood.yml names it.
+  if (allow && forge === "gitlab") {
+    io.err(`${PRODUCT} ci: comment_allow.agent ${GITLAB_AGENT_LIST}`);
+    return table.failed;
+  }
   let spec: ScheduledOpSpec | undefined;
   try {
     spec = chant.productPipelineJobs(forge, env, { words: forAgent, agent: { name: AGENT_OP, ...chantAgentOptions(a, doc) }, ...(allow ? { commentAllow: allow } : {}) }).agent?.spec;

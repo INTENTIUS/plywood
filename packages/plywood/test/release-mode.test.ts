@@ -322,8 +322,20 @@ it.each(["github", "forgejo"] as const)("writes comment_allow into the jobs that
   expect(agent).not.toContain("PLYWOOD_TEAM_TOKEN");
 }, 60_000);
 
+it("gives GitLab's note poll the preview list, and the team token to no other job", async () => {
+  const r = await repo("gitlab", `${MERGE}comment_allow: { preview: [alice, "team:acme/platform"] }\n`);
+  expect(await r.ci()).toBe(EXIT.done);
+  const text = r.pr();
+  const jobs = parseYAML(text) as Record<string, { script?: string[] }>;
+  const poll = jobs["note-commands"]!.script!.find((l) => l.includes("pr-notes"))!;
+  expect(poll).toContain(`CHANT_COMMENT_ALLOW='{"plan":["alice","team:acme/platform"]}'`);
+  expect(poll).toContain('CHANT_COMMENT_ALLOW_TOKEN="$PLYWOOD_TEAM_TOKEN"');
+  expect(text.split("PLYWOOD_TEAM_TOKEN")).toHaveLength(2);
+}, 60_000);
+
 it("refuses a comment_allow list no job reads", () => {
-  expect(errors("forge: gitlab\ncomment_allow: { preview: [alice] }\n").join("\n")).toContain("GitLab's note job");
+  expect(errors("forge: gitlab\ncomment_allow: { preview: [alice] }\n")).toEqual([]);
+  expect(errors("forge: gitlab\nagent: { comment: true }\ncomment_allow: { agent: [alice] }\n").join("\n")).toContain("on GitLab a person starts it from a pipeline");
   expect(errors("comment_allow: { up: [alice], default: [alice] }\n")).toHaveLength(2);
   expect(errors("comment_allow: { agent: [alice] }\n").join("\n")).toContain("agent.comment: true");
   expect(errors("comment_allow: { preview: ['team:acme'] }\n").join("\n")).toMatch(/comment_allow\.preview \[0\] .*not a team/);

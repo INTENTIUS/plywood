@@ -123,6 +123,15 @@ describe("the words `plywood agent` runs under", () => {
     expect(parseProductComment(resolveProductWords(words as never), "/plywood agent rename the queue")).toEqual({ kind: "agent", ask: "rename the queue" });
   });
 
+  it("write no agent jobs on GitLab under a comment_allow.agent list, which no comment there reads", async () => {
+    const chant = fakeChant();
+    const err = io(repo());
+    const doc = parseConfig(`${YML}comment_allow: { agent: [alice] }\n`).doc;
+    expect(await writeAgentJobs(chant.api, "gitlab", "production", doc, PRODUCT_WORDS, EXIT, err)).toBe(EXIT.failed);
+    expect(err.stderr.join("\n")).toContain("comment_allow.agent limits the comments");
+    expect(chant.calls).toEqual([]);
+  });
+
   it("name GitLab's two ways to say who asked, and the token that reads a note", async () => {
     const chant = fakeChant();
     const err = io(repo());

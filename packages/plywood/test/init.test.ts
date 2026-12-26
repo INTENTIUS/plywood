@@ -179,7 +179,7 @@ describe("golden files", () => {
       { name: "staging", stacks: ["shop/staging"] },
       { name: "prod", stacks: ["shop/prod"] },
     ]);
-    expect(readFileSync(join(root, "plywood.yml"), "utf8")).toBe(plywoodYml({ apply: { when: "merge" } }));
+    expect(readFileSync(join(root, "plywood.yml"), "utf8")).toBe(plywoodYml({ apply: { when: "merge" }, replan_job: "replan" }));
     expect(checkConfig(parseConfig(readFileSync(join(root, "plywood.yml"), "utf8"))).filter((p) => p.severity === "error")).toEqual([]);
     // plywood#22: the file carries the waves jobs' install lines for chant's generator beside the spec.
     const file = JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"));
@@ -321,7 +321,7 @@ describe("a new repository's delivery (plywood#192)", () => {
   ])("is by release on %s: init writes the order it read, the release and promote workflows, and no wave on merge", async (_forge, remote, dir, ext) => {
     const { root, r, yml, notes, has } = await init(ONE_PROJECT, {}, remote);
     expect(r.ok, notes).toBe(true);
-    expect(yml).toBe(plywoodYml({ apply: { when: "release" }, promotion: ["dev", "staging", "prod"] }));
+    expect(yml).toBe(plywoodYml({ apply: { when: "release" }, promotion: ["dev", "staging", "prod"], replan_job: "replan" }));
     expect(notes).toContain("promotion is dev, staging, prod, the order init read from the stacks' names");
     expect([has(`${dir}plywood-release${ext}`), has(`${dir}plywood-promote${ext}`), has(`${dir}plywood-dev${ext}`), has(`${dir}pulumi-up${ext}`)]).toEqual([true, true, false, false]);
     expect(readFileSync(join(root, `${dir}plywood-promote${ext}`), "utf8")).toContain("promote-dev:");
@@ -345,7 +345,7 @@ describe("a new repository's delivery (plywood#192)", () => {
   ])("stays on merge with %s, and says why", async (_case, files, why) => {
     const { r, yml, notes, has } = await init(files);
     expect(r.ok, notes).toBe(true);
-    expect(yml).toBe(plywoodYml({}));
+    expect(yml).toBe(plywoodYml({ replan_job: "replan" }));
     expect(notes).toContain(why);
     expect(notes).toContain("list the environments in order under promotion");
     expect(has(".github/workflows/pulumi-up.yml")).toBe(true);
@@ -358,7 +358,7 @@ describe("a new repository's delivery (plywood#192)", () => {
   it.each([["merge", "merge", true], ["before-merge", "pull-request", false]] as const)("is the one --preset %s names", async (preset, when, waves) => {
     const { r, yml, has } = await init(ONE_PROJECT, { preset });
     expect(r.ok).toBe(true);
-    expect(yml).toBe(plywoodYml({ apply: { when } }));
+    expect(yml).toBe(plywoodYml({ apply: { when }, replan_job: "replan" }));
     expect([has(".github/workflows/pulumi-up.yml"), has(".github/workflows/plywood-release.yml")]).toEqual([waves, false]);
   }, 60_000);
 

@@ -22,7 +22,7 @@
  * Nothing here runs pulumi, plunge or git: chant does.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { readDeclarationText, withDeclarationHooks } from "@intentius/chant/components/product-hooks";
 import { GENERATED_MARKER } from "@intentius/chant/discovery/files";
 import type { OpWavesSpec } from "@intentius/chant/op";
@@ -32,6 +32,7 @@ import { toChantSettings, type ChantWaveSummary } from "./chant-config";
 import { approvalOf } from "./config/approval";
 import { configCheck } from "./config-check";
 import { deliveryChange } from "./delivery";
+import { replanJobChange, replanJobOf } from "./config/replan-job";
 import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
@@ -405,7 +406,9 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     };
     // plywood#192: the files written here may deliver otherwise than the committed ones, which is read before any is written.
     const change = deliveryChange(io.cwd, config.doc);
-    for (const line of change?.lines ?? []) io.err(`${PRODUCT} ci: ${line}`);
+    const workflowFile = resolve(io.cwd, output);
+    const renamed = replanJobChange(existsSync(workflowFile) ? readFileSync(workflowFile, "utf8") : undefined, config.doc);
+    for (const line of [...(change?.lines ?? []), ...(renamed?.lines ?? [])]) io.err(`${PRODUCT} ci: ${line}`);
     if (checkOnly) {
       if (!promoted) {
         io.err(`${PRODUCT} ci --check: plywood.yml sets no promotion, so there is no .chant/pipeline.ts to check`);
@@ -425,6 +428,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       ...(jobs.waves && !jobs.record ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
       ...(controlled.repo !== undefined ? { control: controlled.repo } : {}),
       ...(change ? { delivery: { from: change.from, to: change.to } } : {}),
+      ...(renamed ? { jobNames: { from: renamed.from, to: renamed.to } } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };
     if (json && dryRun) io.out(jsonLine("ci", table.done, { dryRun, ...summary }));
@@ -545,7 +549,7 @@ export function workflowPlan(
       record: true,
       // A merge that updates nothing records its preview; with waves on merge the waves record.
       ...(!shape.applyBeforeMerge && !shape.waves ? { recordOnMerge: true } : {}),
-      jobNames: previewJobNames(forge, member),
+      jobNames: previewJobNames(doc, forge, member),
       ...(member !== undefined ? { workflow: `chant-pr.${member}.${env}` } : {}),
       // plywood#51: Forgejo cancels an older run of the same workflow and branch. A group per pull request keeps that to
       // previews; an update of a review stack runs to its end.
@@ -602,11 +606,12 @@ function withoutWaves(options: WorkflowOptions, jobs: readonly ChantCommand[]): 
 
 /**
  * The preview jobs' names, which a repository's branch protection may ask
- * for: `comment-preview` and its note job, and on GitLab, for a project at
+ * for: `replan_job`'s and its note job's, and on GitLab, for a project at
  * the repository's root, each name after the member's.
  */
-function previewJobNames(forge: ForgeKind, member: string | undefined): NonNullable<NonNullable<ProductPipelineOptions["productPlan"]>["jobNames"]> {
-  const again = { replan: "comment-preview", replanNote: "comment-preview-note" };
+function previewJobNames(doc: RawConfig, forge: ForgeKind, member: string | undefined): NonNullable<NonNullable<ProductPipelineOptions["productPlan"]>["jobNames"]> {
+  const name = replanJobOf(doc);
+  const again = { replan: name, replanNote: `${name}-note` };
   if (forge !== "gitlab" || member === undefined) return again;
   return Object.fromEntries(Object.entries({ plan: "plan", note: "plan-note", ...again }).map(([job, name]) => [job, `${member}-${name}`]));
 }

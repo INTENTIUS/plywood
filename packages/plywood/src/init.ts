@@ -80,6 +80,7 @@ import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chant
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
 import { detectedPromotion } from "./init/promotion";
 import { deliveryChange } from "./delivery";
+import { NEW_REPLAN_JOB, replanJobChange } from "./config/replan-job";
 import { engineStep, INIT_ENGINES, type InitEngine } from "./init/engine";
 import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type Preset, type PresetName } from "./init/presets";
 import {
@@ -394,6 +395,8 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     notes.push(...made.notes);
     forge = made.forge;
     if (made.error !== undefined) return fail(made.error, forge);
+    // A workflow already here may have required checks by the earlier job names, so it keeps them (src/config/replan-job.ts).
+    if (!replanJobChange(workflowText(root, forge.kind), { replan_job: NEW_REPLAN_JOB })) made.keys.replan_job = NEW_REPLAN_JOB;
     const text = plywoodYml(imported ? mergeKeys(made.keys, imported.keys) : made.keys);
     config = parseConfig(text, "plywood.yml");
     const problems = checkConfig(config).filter((p) => p.severity === "error");
@@ -403,7 +406,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const problems = checkConfig(config).filter((p) => p.severity === "error");
   if (problems.length) return fail(problems.map((p) => `${kept}: ${p.key} ${p.message}`).join("\n"), forge);
   const doc = config.doc;
-  notes.push(...(deliveryChange(root, doc)?.lines ?? []));
+  notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(workflowText(root, forge.kind), doc)?.lines ?? []));
   const refusedLocks = previewLocksRefused(doc, forge.kind);
   if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
   const noPreviewLocks = locksWhenOn(doc, forge.kind).why;
@@ -720,6 +723,12 @@ async function workflowStep(
     if (code !== table.done) out.push({ file: WAVES_OUTPUT_DIR[forge], status: "failed", note: `the waves workflow: chant exited ${code}` });
   }
   return out;
+}
+
+/** The pull request workflow's text as the repository has it, or undefined. */
+function workflowText(root: string, forge: ForgeKind): string | undefined {
+  const file = join(root, WORKFLOW_FILE[forge]);
+  return existsSync(file) ? readFileSync(file, "utf8") : undefined;
 }
 
 /** The bucket check for each distinct self-managed backend; the lines to print. */

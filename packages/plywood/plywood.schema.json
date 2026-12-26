@@ -2476,6 +2476,14 @@
         ]
       }
     },
+    "replan_job": {
+      "enum": [
+        "replan",
+        "comment-preview"
+      ],
+      "default": "comment-preview",
+      "description": "The name of the job that previews a pull request again on a /plywood preview comment; its note job adds -note. plywood init sets replan in a new plywood.yml."
+    },
     "promotion": {
       "type": "array",
       "minItems": 2,

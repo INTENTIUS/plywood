@@ -29,6 +29,7 @@ import { DEFAULT_KEY_ENV } from "./config/agents";
 import { DEFAULT_DRIFT_RESPONSE } from "./config/drift";
 import { plywoodSchema } from "./config/index";
 import { DEFAULT_LOCKS_WHEN } from "./config/locks";
+import { NEW_REPLAN_JOB } from "./config/replan-job";
 import { main } from "./cli";
 import { EXIT } from "./exit-codes";
 import { GUARD } from "./guard";
@@ -96,7 +97,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
 
   "job.plan": { supported: true, except: { gitlab: MEMBER_JOBS } },
   "job.plan note": { supported: true, except: { gitlab: MEMBER_JOBS } },
-  ...gap(197, "job.replan", "job.replan note"),
+  ...supported("job.replan", "job.replan note"),
   ...supported("status.plan", "status.apply", "status.approval", "status.lock"),
   ...supported("credential.plan", "credential.plan note", "credential.apply", "credential.drift"),
   // The review stack jobs log in only where a rule of identity.stacks names `pr-*` in its environments, and the suite's plywood.yml has none.
@@ -136,6 +137,8 @@ function plywoodConfig(scenario: ProductScenario): Record<string, unknown> {
   return {
     forge: scenario.forge,
     stacks: { "shop/dev": {}, "shop/prod": {} },
+    // As plywood init writes it for a new repository.
+    replan_job: NEW_REPLAN_JOB,
     identity: { [word.plan!]: { aws: PLAN_ROLE }, [word.apply!]: { aws: APPLY_ROLE } },
     ...rest,
     ...(covers !== undefined ? { promote: { approval: covers } } : {}),

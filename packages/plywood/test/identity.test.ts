@@ -80,11 +80,12 @@ describe("identity in plywood.yml", () => {
 });
 
 describe("plywood config identities and forge check", () => {
-  it("prints each stack's identities and the rendered block with --json", () => {
+  it("prints each stack's identities and the rendered block with --json", async () => {
     const dir = mkdtempSync(join(tmpdir(), "plywood-identity-"));
     writeFileSync(join(dir, "plywood.yml"), CLOUD_YML);
     const t = io(dir);
-    expect(configIdentities(["--env", "production"], true, EXIT, t.stageIo)).toBe(0);
+    expect(await configIdentities(["--env", "production"], true, EXIT, t.stageIo)).toBe(0);
+    expect(t.err.join("\n")).toContain("cannot tell the forge, so no trust is printed");
     const env = JSON.parse(t.out[0]!);
     expect(env.identity.cloud.pulumi.organization).toBe("acme");
     expect(identityRows(parseConfig(CLOUD_YML), "production").filter((r) => r.cloud === "pulumi").map((r) => [r.stack, r.up])).toEqual([
@@ -92,8 +93,78 @@ describe("plywood config identities and forge check", () => {
       ["shop/prod-east", "team:prod-deployers"],
     ]);
     const text = io(dir);
-    expect(configIdentities([], false, EXIT, text.stageIo)).toBe(0);
+    expect(await configIdentities([], false, EXIT, text.stageIo)).toBe(0);
     expect(text.out.join("\n")).toContain("ESC environments open with each job's own token");
+  });
+});
+
+describe("the trust config identities prints", () => {
+  const ROLE = "arn:aws:iam::111111111111:role";
+  const AWS = `stacks: { shop/dev: {}, shop/prod: {} }\nidentity:\n  preview: { aws: "${ROLE}/preview" }\n  up: { aws: "${ROLE}/up" }\n`;
+  type Trust = { forge: string; aws: Array<{ role: string; jobs: string[]; policy: string }>; gcp: Array<{ condition: string }>; azure: Array<{ clientId: string; credentials: unknown[] }>; pulumi: Array<{ token: string; allow: unknown[] }>; placeholders: string[] };
+
+  async function trustOf(yml: string, ...args: string[]): Promise<Trust> {
+    const dir = mkdtempSync(join(tmpdir(), "plywood-trust-"));
+    writeFileSync(join(dir, "plywood.yml"), yml);
+    const t = io(dir);
+    expect(await configIdentities(["--repo", "acme/infra", ...args], true, EXIT, t.stageIo), t.err.join("\n")).toBe(0);
+    return JSON.parse(t.out[0]!).trust;
+  }
+  /** The subjects each role's trust policy accepts. */
+  const subjects = (t: Trust): Record<string, string[]> =>
+    Object.fromEntries(t.aws.map((a) => {
+      const statements = JSON.parse(a.policy).Statement as Array<{ Condition: Record<string, Record<string, string>> }>;
+      return [a.role.split("/").pop()!, statements.map((s) => Object.values(s.Condition).flatMap((c) => Object.entries(c)).find(([k]) => k.endsWith(":sub"))![1]).sort()];
+    }));
+
+  it("admits the preview jobs to the preview role, and the default branch alone to the up role", async () => {
+    expect(subjects(await trustOf(AWS, "--forge", "github"))).toEqual({
+      preview: ["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/main"],
+      up: ["repo:acme/infra:ref:refs/heads/main"],
+    });
+    expect(subjects(await trustOf(AWS, "--forge", "gitlab", "--branch", "trunk")).up).toEqual(["project_path:acme/infra:ref_type:branch:ref:trunk"]);
+    const forgejo = await trustOf(AWS, "--forge", "forgejo");
+    expect(forgejo.placeholders).toEqual(["host", "owner-id", "repo-id"]);
+  });
+
+  it("names the forge environment where the update and drift jobs run in one, and drops the bare branch from the up role", async () => {
+    const live = `${AWS}forge_environments: { "shop/*": live }\ndrift: { schedule: "0 6 * * *" }\nrespond: { drift: up }\n`;
+    const all = await trustOf(live, "--forge", "github");
+    expect(subjects(all).up).toEqual(["repo:acme/infra:environment:live"]);
+    expect(subjects(all).preview).toContain("repo:acme/infra:environment:live");
+    const some = await trustOf(live.replace("shop/*", "shop/prod"), "--forge", "github");
+    expect(subjects(some).up).toEqual(["repo:acme/infra:environment:live", "repo:acme/infra:ref:refs/heads/main"]);
+    // The update before the merge runs in no forge environment.
+    expect(subjects(await trustOf(`${AWS}forge_environments: { "shop/*": live }\napply: { when: pull-request }\n`, "--forge", "github")).up).toEqual(["repo:acme/infra:ref:refs/heads/main"]);
+  });
+
+  it("admits a pull request to the review stacks' up role alone", async () => {
+    const yml = `${AWS}  stacks:\n    "**":\n      preview: { aws: "${ROLE}/pr-preview" }\n      up: { aws: "${ROLE}/pr-up" }\n      environments: ["pr-*"]\nreview_stacks: { template: shop/dev }\n`;
+    const got = subjects(await trustOf(yml, "--forge", "github"));
+    expect(got["pr-up"]).toEqual(["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/main"]);
+    expect(got.up).toEqual(["repo:acme/infra:ref:refs/heads/main"]);
+  });
+
+  it("prints a condition for Google Cloud, a credential for Azure and an allow list for Pulumi Cloud", async () => {
+    const yml = [
+      "pulumi_cloud: { org: acme }",
+      "stacks: { shop/dev: {} }",
+      "identity:",
+      "  preview: { pulumi: team:previewers, gcp: p@x.iam.gserviceaccount.com, azure: 00000000-0000-0000-0000-000000000001 }",
+      "  up: { pulumi: team:deployers, gcp: u@x.iam.gserviceaccount.com, azure: 00000000-0000-0000-0000-000000000002 }",
+      "  gcp: { provider: projects/1/locations/global/workloadIdentityPools/p/providers/f }",
+      "  azure: { tenant_id: 00000000-0000-0000-0000-000000000009 }",
+      "",
+    ].join("\n");
+    const t = await trustOf(yml, "--forge", "github");
+    expect(t.gcp[0]!.condition).toContain("assertion.sub == 'repo:acme/infra:pull_request'");
+    expect(t.azure.map((a) => a.credentials.length)).toEqual([2, 1]);
+    expect(t.pulumi.find((p) => p.token === "team:deployers")!.allow).toEqual([{ issuer: "https://token.actions.githubusercontent.com", sub: "repo:acme/infra:ref:refs/heads/main", aud: "urn:pulumi:org:acme" }]);
+    const dir = mkdtempSync(join(tmpdir(), "plywood-trust-"));
+    writeFileSync(join(dir, "plywood.yml"), yml);
+    const text = io(dir);
+    expect(await configIdentities(["--forge", "github"], false, EXIT, text.stageIo)).toBe(0);
+    expect(text.out.join("\n")).toMatch(/attribute condition[\s\S]*federated credential[\s\S]*allow {2}issuer[\s\S]*placeholders to fill in {2}<owner>, <repo>/);
   });
 });
 

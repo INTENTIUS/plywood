@@ -6,7 +6,9 @@
  * block it renders (src/config/identity.ts), and for each stack plywood.yml
  * lists, the preview and up identity each cloud gives it, first match wins,
  * with chant's own target glob (`targetGlobMatch`, @intentius/chant/ci-identity).
- * It reads nothing from a forge or a cloud.
+ * It then prints the trust each cloud must hold for the jobs that log in
+ * (`contractTrust`, @intentius/chant/product/trust-policy, chant#5715), from
+ * the contract `forge check` reads. It reads nothing from a forge or a cloud.
  *
  * `forge check` holds the identities next to the forge's environments,
  * protected branches, required statuses and each cloud's trust policy,
@@ -22,7 +24,9 @@ import type { JobSettings } from "./config/jobs";
 import { environmentFor } from "./jobs";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { targetGlobMatch, type CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
+import { resolveCloudIdentity, targetGlobMatch, type CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
+import type { ForgeCheckContract, ForgeCheckRepository } from "@intentius/chant/forge-check";
+import { forgeOfCheckout } from "@intentius/chant/forge-remote";
 import { isOneRunner, toChantSettings, type ChantRunner } from "./chant-config";
 import { chantIdentityOf, IDENTITY_CLOUDS, pulumiCloudOf, stackIdentities, type IdentityCloud } from "./config/identity";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
@@ -30,8 +34,9 @@ import { stacksOf } from "./config/stacks";
 import type { ExitTable } from "./exit-codes";
 import { takeFlag, usage, type StageIo } from "./stages";
 import { CLOUD_NAMES, NO_IDENTITY, PRODUCT, PRODUCT_WORDS } from "./words";
-import type { ContractPipeline, ForgeCheckModule, ForgeTarget } from "@intentius/chant/product/api";
+import type { ContractPipeline, ContractTrust, ForgeCheckModule, ForgeTarget } from "@intentius/chant/product/api";
 import type { ForgeKind } from "./chant-product";
+import { identityJobs, withStackJobs, type IdentityJobsInput, type JobTokens } from "./identity-jobs";
 import { jsonLine } from "./envelope";
 
 export interface StackIdentityRow {
@@ -81,13 +86,64 @@ export function identityLines(config: PlywoodConfig, env: string, rows: readonly
   return lines;
 }
 
-/** `plywood config identities [--file <path>] [--env <env>]`. */
-export function configIdentities(args: string[], json: boolean, table: ExitTable, io: StageIo): number {
-  const file = takeFlag(args, "--file");
-  const env = takeFlag(file.rest, "--env");
-  if (file.missing || env.missing) return usage(`${file.missing ? "--file" : "--env"} takes a value`, table, io);
-  if (env.rest.length) return usage(`config identities does not take ${env.rest.join(" ")}`, table, io);
-  const path = file.value ?? findConfig(io.cwd);
+/** The repository whose jobs a printed trust admits, and that trust. */
+export interface PrintedTrust extends ContractTrust {
+  forge: ForgeKind;
+  repository: ForgeCheckRepository;
+}
+
+const PUBLIC_HOSTS: Record<ForgeKind, string> = { github: "github.com", gitlab: "gitlab.com", forgejo: "<host>" };
+
+/**
+ * The trust each cloud must hold for the jobs that log in, from the contract
+ * `forge check` compares the live clouds with, read offline: the repository
+ * is `--repo`'s or the origin remote's, the default branch `--branch`'s or
+ * main. Undefined without identities, or with no forge named anywhere.
+ */
+export async function identityTrust(config: PlywoodConfig, root: string, env: string, flags: { forge?: ForgeKind; repo?: string; branch?: string }): Promise<PrintedTrust | undefined> {
+  const settings = toChantSettings(config);
+  if (!settings.ci.identity) return undefined;
+  const named = flags.forge ?? (settings.pipeline.forge?.kind as ForgeKind | undefined);
+  const origin = forgeOfCheckout(root, named ? { kind: named } : {});
+  const forge = named ?? FORGES.find((f) => f === origin?.kind);
+  if (!forge) return undefined;
+  const repository: ForgeCheckRepository = { host: origin?.host ?? PUBLIC_HOSTS[forge], path: flags.repo ?? origin?.repo ?? "<owner>/<repo>", defaultBranch: flags.branch ?? "main" };
+  const contract = identityContract(await chantForgeCheck(), await import("@intentius/chant/forge-check"), { config, root, env, forge, repository });
+  const { contractTrust } = await import("@intentius/chant/product/trust-policy");
+  const trust = contractTrust(contract);
+  return { forge, repository, ...trust, placeholders: [...(repository.host.includes("<") ? ["host"] : []), ...trust.placeholders] };
+}
+
+/** The text lines for a trust: per identity, the jobs it admits and the policy, condition, credentials or grants to set. */
+export function trustLines(t: PrintedTrust): string[] {
+  const lines = [`  Trust for ${t.forge} ${t.repository.host}/${t.repository.path}, default branch ${t.repository.defaultBranch}`];
+  const entry = (cloud: IdentityCloud, id: string, jobs: readonly string[], body: readonly string[]): void => {
+    lines.push(`    ${CLOUD_NAMES[cloud]} ${id}`, `      jobs  ${jobs.join(", ")}`, ...body.map((l) => `      ${l}`));
+  };
+  for (const a of t.aws) entry("aws", a.role, a.jobs, ["trust policy", ...JSON.stringify(JSON.parse(a.policy), null, 2).split("\n")]);
+  for (const g of t.gcp) entry("gcp", g.provider, g.jobs, [`audience  ${g.audiences.join(", ")}`, `attribute condition  ${g.condition}`]);
+  for (const z of t.azure) {
+    entry("azure", z.clientId, z.jobs, z.credentials.map((c) => `federated credential  issuer ${c.issuer}, ${c.subject === null ? `expression ${c.expression}` : `subject ${c.subject}`}, audience ${c.audiences.join(", ")}`));
+  }
+  for (const p of t.pulumi) entry("pulumi", `${p.organization} ${p.token}`, p.jobs, p.allow.map((a) => `allow  issuer ${a.issuer}, sub ${a.sub}, aud ${a.aud}`));
+  if (t.placeholders.length) lines.push(`    placeholders to fill in  ${t.placeholders.map((p) => `<${p}>`).join(", ")}`);
+  return lines;
+}
+
+/** `plywood config identities [--file <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <default>]`. */
+export async function configIdentities(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
+  let rest = args;
+  const flags: Record<string, string | undefined> = {};
+  for (const flag of ["--file", "--env", "--forge", "--repo", "--branch"]) {
+    const f = takeFlag(rest, flag);
+    if (f.missing) return usage(`${flag} takes a value`, table, io);
+    flags[flag] = f.value;
+    rest = f.rest;
+  }
+  if (rest.length) return usage(`config identities does not take ${rest.join(" ")}`, table, io);
+  const forgeFlag = flags["--forge"];
+  if (forgeFlag !== undefined && !(FORGES as readonly string[]).includes(forgeFlag)) return usage(`--forge is ${forgeFlag}; give github, gitlab or forgejo`, table, io);
+  const path = flags["--file"] ?? findConfig(io.cwd);
   if (!path) return usage(`no plywood.yml in ${io.cwd} or above it; run '${PRODUCT} init', or pass --file`, table, io);
   let config: PlywoodConfig;
   try {
@@ -101,10 +157,20 @@ export function configIdentities(args: string[], json: boolean, table: ExitTable
     if (json) io.out(jsonLine("config identities", table.failed, { file: path, problems: errors }));
     return table.failed;
   }
-  const environment = env.value ?? "production";
+  const environment = flags["--env"] ?? "production";
   const rows = identityRows(config, environment);
-  if (json) io.out(jsonLine("config identities", table.done, { file: path, env: environment, identity: toChantSettings(config).ci.identity ?? null, stacks: rows }));
-  else for (const line of identityLines(config, environment, rows)) io.out(line);
+  const identity = toChantSettings(config).ci.identity ?? null;
+  const trust = await identityTrust(config, dirname(path), environment, {
+    ...(forgeFlag ? { forge: forgeFlag as ForgeKind } : {}),
+    ...(flags["--repo"] ? { repo: flags["--repo"] } : {}),
+    ...(flags["--branch"] ? { branch: flags["--branch"] } : {}),
+  });
+  if (json) io.out(jsonLine("config identities", table.done, { file: path, env: environment, identity, stacks: rows, trust: trust ?? null }));
+  else for (const line of [...identityLines(config, environment, rows), ...(trust ? trustLines(trust) : [])]) io.out(line);
+  if (identity && !trust) io.err(`${PRODUCT} config identities: cannot tell the forge, so no trust is printed; pass --forge github|gitlab|forgejo`);
+  if (trust && Object.keys(stacksOf(config.doc)).length === 0 && toChantSettings(config).pipeline.jobs?.environments.length) {
+    io.err(`${PRODUCT} config identities: ${path} lists no stacks, so the trust names no job in a forge environment`);
+  }
   return table.done;
 }
 
@@ -171,6 +237,36 @@ export function contractPipelines(
   });
 }
 
+/** The jobs of plywood.yml's pipeline that log in, with the token each presents, as `forge check` and `config identities` both read them. */
+function identityContract(
+  fc: ForgeCheckModule,
+  tokens: JobTokens,
+  i: { config: PlywoodConfig; root: string; env: string; forge: ForgeTarget["kind"]; repository: ForgeCheckRepository; refGateStatus?: string },
+): ForgeCheckContract {
+  const settings = toChantSettings(i.config);
+  const cloud = settings.ci.identity?.cloud;
+  const runner = upRunner(settings.pipeline.runner);
+  const input: IdentityJobsInput = {
+    doc: i.config.doc,
+    cloud,
+    env: i.env,
+    forge: i.forge,
+    repository: i.repository,
+    ...(settings.pipeline.jobs ? { jobs: settings.pipeline.jobs } : {}),
+    ...(runner ? { runner } : {}),
+  };
+  const own = identityJobs(input, tokens);
+  const contract = fc.pipelineContract({
+    forge: i.forge,
+    repository: i.repository,
+    pipelines: contractPipelines(fc, cloud, i.env, workspaceMembers(i.root), settings.pipeline.runner, settings.pipeline.jobs),
+    jobs: own,
+    words: PRODUCT_WORDS,
+    ...(i.refGateStatus ? { refGateStatus: i.refGateStatus } : {}),
+  });
+  return withStackJobs(contract, input, own);
+}
+
 /**
  * `plywood forge check [--file <path>] [--env <env>] [--forge <kind>]
  * [--repo <owner/name>] [--branch <default>] [--require-clouds]`: chant's
@@ -217,7 +313,8 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   }
   const env = flags["--env"] ?? "production";
   const cloud = settings.ci.identity?.cloud;
-  const pipelines = contractPipelines(fc, cloud, env, workspaceMembers(dirname(path)), settings.pipeline.runner, settings.pipeline.jobs);
+  const covered = cloud !== undefined && resolveCloudIdentity(cloud, env) !== undefined;
+  const tokens = await import("@intentius/chant/forge-check");
   // chant#4913, #4964: with evidence the pull request workflow renders the ref gate job, so the default branch requires its status.
   const refGate = settings.pipeline.evidence ? await import("@intentius/chant/ref-gate-rules") : undefined;
   const result = await fc.forgeCheck(
@@ -230,7 +327,10 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
         const defaultBranch = flags["--branch"] ?? live.defaultBranch ?? "main";
         const gate = refGate?.refGateStatusFor(dirname(path), defaultBranch);
         if (gate?.problem) io.err(`${PRODUCT} forge check: ${gate.problem}`);
-        return fc.pipelineContract({
+        return identityContract(fc, tokens, {
+          config,
+          root: dirname(path),
+          env,
           forge: target.kind,
           repository: {
             host: target.host,
@@ -239,8 +339,6 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
             ...(live.ownerId ? { ownerId: live.ownerId } : {}),
             ...(live.repoId ? { repoId: live.repoId } : {}),
           },
-          pipelines,
-          words: PRODUCT_WORDS,
           ...(gate?.status ? { refGateStatus: gate.status } : {}),
         });
       },
@@ -250,6 +348,6 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   if (json) io.out(JSON.stringify(result));
   else io.out(fc.describeForgeCheck(result));
   if (!cloud) io.err(`${PRODUCT} forge check: ${path} sets no identity, so no trust was checked`);
-  else if (pipelines.length === 0) io.err(`${PRODUCT} forge check: no identity rule covers environment ${env}, so no trust was checked`);
+  else if (!covered) io.err(`${PRODUCT} forge check: no identity rule covers environment ${env}, so no trust was checked`);
   return fc.forgeCheckExit(result);
 }

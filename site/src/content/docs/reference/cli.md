@@ -15,7 +15,7 @@ Every command takes `--json`, which prints one JSON object on stdout in place of
 | `plywood upgrade [<version>] [--chant <version>] [--forge <kind>] [--env <env>] [--no-install] [--dry-run]` | moves `@intentius/plywood` and the chant packages to a release, installs them, and writes the workflow again |
 | `plywood ci [--forge <kind>] [--env <env>] [--output <file>] [--dry-run]` | writes the pull request workflow |
 | `plywood config check [--file <path>]` | checks `plywood.yml` and prints the settings in force, with a warning for each identity, runner or state two environments share ([Scope state and cloud access](/plywood/guides/scope-state-access/#keep-environments-apart)) |
-| `plywood config identities [--file <path>] [--env <env>]` | prints the preview and up identity each stack takes, per cloud |
+| `plywood config identities [--file <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <b>]` | prints the preview and up identity each stack takes, per cloud, and the trust to set for each: an AWS trust policy, a Google Cloud attribute condition, Azure federated credentials and Pulumi Cloud's allowed subjects. The repository is the `origin` remote's unless `--repo` names it, and the default branch is `main` unless `--branch` does |
 | `plywood forge check [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <b>] [--require-clouds]` | prints the identities next to the forge, cloud and Pulumi Cloud setup |
 
 ## Stages

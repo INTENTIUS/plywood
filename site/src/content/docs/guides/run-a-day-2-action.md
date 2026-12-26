@@ -33,10 +33,12 @@ plywood's images carry the command provider in their Pulumi home, so a job in on
 
 ## From the forge
 
-On GitHub and Forgejo, `plywood ci` adds an action job to the workflow when any stack declares an action. Start it with a comment on an issue or a pull request:
+`plywood ci` adds an action job to the workflow when any stack declares an action. Start it with a comment on an issue or a pull request:
 
 ```text
 /plywood action shop/prod-us rotate
 ```
 
-You can also dispatch the workflow by hand with the `stack` and `action` inputs. The job runs `plywood action --from-event` at the target branch's commit, and the commenter is the requester. Each comment asks for a new request. The first job ends green while the request waits. After the approval, a second comment runs the action. GitLab has no action job: there the note-commands job answers `/plywood action` with a reply naming the command, so run `plywood action` from a pipeline of your own.
+You can also dispatch the workflow by hand with the `stack` and `action` inputs. Either start runs `plywood action --from-event` at the target branch's commit. On GitHub and Forgejo the commenter is the requester. Each comment asks for a new request. The first job ends green while the request waits. After the approval, a second comment runs the action.
+
+On GitLab, write the comment on a merge request. The scheduled [note-commands job](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) reads it and starts the action job. A pipeline of the default branch that you run by hand starts it too. Set `CHANT_ACTION_MEMBER` to the stack and `CHANT_ACTION` to the action. The requester is the GitLab user who started the pipeline, which for a note is the owner of the token the note-commands job uses. Have someone other than the person who wrote the note approve the request.

@@ -67,7 +67,7 @@ describe("chant's product vocabulary in plywood.yml", () => {
   it("refuses an earlier spelling set beside its key", () => {
     const text = "runners: [a]\nrunner: [b]\n";
     expect(errors(text).some((p) => p.key === "runners" && /both set/.test(p.message))).toBe(true);
-    expect(errors('approval_rules:\n  "*": { quorum: 2, count: 2 }\n').map((p) => `${p.key} ${p.message}`)).toEqual(["approval_rules.*.quorum is count's older spelling; set count alone"]);
+    expect(errors('approval_rules:\n  "*": { quorum: 2, count: 2 }\n').map((p) => `${p.key} ${p.message}`)).toEqual(["approval_rules.*.quorum and approval_rules.*.count are both set; set approval_rules.*.count alone (approval_rules.<rule>.count)"]);
   });
 
   it("leaves a config with no vocabulary key as it was", () => {

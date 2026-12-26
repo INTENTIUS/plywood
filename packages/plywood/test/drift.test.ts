@@ -295,7 +295,7 @@ describe.runIf(real !== undefined)("against the installed chant's workspace drif
     const was = process.cwd();
     process.chdir(dir);
     try {
-      const init = await runInit({ env: "production", bucketCheck: false, dryRun: false, yes: true, forge: "forgejo" }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} });
+      const init = await runInit({ preset: "merge", env: "production", bucketCheck: false, dryRun: false, yes: true, forge: "forgejo" }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} });
       expect(init.ok).toBe(true);
       const out = io(dir);
       await drift(["shop/prod-us"], true, EXIT, out);

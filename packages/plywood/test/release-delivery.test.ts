@@ -1,5 +1,6 @@
 /**
- * `apply.when: release` run for real (plywood#192), over a file backend in a
+ * Delivery by release run for real (plywood#192), as a repository gets it from
+ * `plywood init` alone and from a `plywood.yml` with `promotion`, over a file backend in a
  * temp directory with the pulumi on PATH: `plywood init` writes the
  * repository, the command of the release workflow cuts a release, and
  * `plywood promote` carries it into dev and then prod through their waves.
@@ -37,7 +38,7 @@ let restore = (): void => {};
 afterEach(() => restore());
 
 /** The repository, its origin and its backend, with plywood run in process at its root. */
-function estate(yml: string) {
+function estate(yml: string | undefined) {
   const root = mkdtempSync(join(tmpdir(), "plywood-release-"));
   const dir = join(root, "repo");
   const state = join(root, "state");
@@ -70,7 +71,7 @@ function estate(yml: string) {
       run("pulumi", ["stack", "init", s, "--no-select", "--non-interactive"], join(dir, p));
     }
   }
-  writeFileSync(join(dir, "plywood.yml"), yml);
+  if (yml !== undefined) writeFileSync(join(dir, "plywood.yml"), yml);
   // The project has plywood installed, as `npx --no-install plywood` in its workflows expects; here it is this source.
   const bin = join(dir, "node_modules", ".bin");
   mkdirSync(bin, { recursive: true });
@@ -120,7 +121,18 @@ function estate(yml: string) {
     if (!existsSync(config)) writeFileSync(config, "config: {}\n");
     run("pulumi", ["up", "--yes", "--non-interactive", "--stack", name, "--config-file", config, "--config", `value=${value}`], join(dir, project));
   };
-  return { dir, git, plywood, held, merge, cut, approve, byHand };
+  /** Promotes `release` into `to` as ana until it updated, bo approving each gate it waits at; the gates, in order. */
+  const through = async (to: string, release: string): Promise<string[]> => {
+    const gates: string[] = [];
+    for (let round = 0; round < 4; round++) {
+      const r = await plywood("promote", "--to", to, "--release", release, "--actor", "ana");
+      if (r.code === EXIT.done) return gates;
+      expect(r.code, r.text).toBe(EXIT.waiting);
+      gates.push((await approve(r.text)).split(" ")[1]!);
+    }
+    throw new Error(`promote --to ${to} still waits after ${gates.join(", ")}`);
+  };
+  return { dir, git, plywood, held, merge, cut, approve, byHand, through };
 }
 
 const YML = `stacks:
@@ -130,13 +142,12 @@ const YML = `stacks:
   shop/prod: { dir: shop }
 forge: github
 promotion: [dev, prod]
-apply: { when: release }
 environments:
   dev: {}
   prod: { gate: always }
 `;
 
-async function delivered(yml: string) {
+async function delivered(yml?: string) {
   const e = estate(yml);
   const init = await e.plywood("init", "--yes", "--no-bucket-check");
   expect(init.code, init.text).toBe(EXIT.done);
@@ -147,6 +158,17 @@ async function delivered(yml: string) {
 }
 
 describe.runIf(hasPulumi)("a release delivered into every environment", () => {
+  it("is the default of a new project: plywood init with no plywood.yml, a merge that updates nothing, and a promote per environment", async () => {
+    const e = await delivered();
+    expect(readFileSync(join(e.dir, "plywood.yml"), "utf8")).toMatch(/^apply:\n {2}when: release\npromotion:\n {2}- dev\n {2}- prod$/m);
+    expect(STACKS.map(e.held)).toEqual([undefined, undefined, undefined, undefined]);
+    const release = await e.cut();
+    await e.through("dev", release);
+    expect(STACKS.map(e.held)).toEqual(["v1", undefined, "v1", undefined]);
+    await e.through("prod", release);
+    expect(STACKS.map(e.held)).toEqual(["v1", "v1", "v1", "v1"]);
+  }, 240_000);
+
   it("is cut on merge, carried into dev and then prod through each gate, and every approve line plywood prints clears its gate", async () => {
     const e = await delivered(YML);
     // The merge itself updates nothing.
@@ -159,19 +181,9 @@ describe.runIf(hasPulumi)("a release delivered into every environment", () => {
     expect(early.code, early.text).toBe(EXIT.failed);
     expect(early.text).toContain('has not applied in "dev"');
 
-    const gates: string[] = [];
-    const through = async (to: string): Promise<void> => {
-      for (let round = 0; round < 4; round++) {
-        const r = await promote(to);
-        if (r.code === EXIT.done) return;
-        expect(r.code, r.text).toBe(EXIT.waiting);
-        gates.push((await e.approve(r.text)).split(" ")[1]!);
-      }
-      throw new Error(`promote --to ${to} still waits after ${gates.join(", ")}`);
-    };
-    await through("dev");
+    const gates = await e.through("dev", release);
     expect(STACKS.map(e.held)).toEqual(["v1", undefined, "v1", undefined]);
-    await through("prod");
+    gates.push(...(await e.through("prod", release)));
     expect(STACKS.map(e.held)).toEqual(["v1", "v1", "v1", "v1"]);
     // Each environment's gate over the release, and prod's wave at its own gate: always.
     expect(gates).toEqual(["dev", "prod", "plywood-prod-wave-1"]);

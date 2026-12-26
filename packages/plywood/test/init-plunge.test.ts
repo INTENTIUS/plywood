@@ -18,7 +18,7 @@ function io(cwd: string, env: NodeJS.ProcessEnv = {}): InitIo {
   return { cwd, env, out: () => undefined, err: () => undefined };
 }
 
-const OPTS: InitOptions = { env: "production", bucketCheck: true, dryRun: false, yes: true, engine: "plunge" };
+const OPTS: InitOptions = { preset: "merge", env: "production", bucketCheck: true, dryRun: false, yes: true, engine: "plunge" };
 
 let lastRoot = "";
 

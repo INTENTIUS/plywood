@@ -171,7 +171,7 @@ function repo(origin: string, files: Record<string, string>): string {
   return dir;
 }
 
-const OPTS: InitOptions = { env: "production", bucketCheck: false, dryRun: false, yes: true };
+const OPTS: InitOptions = { preset: "merge", env: "production", bucketCheck: false, dryRun: false, yes: true };
 const PRE_COMMIT = { ".pre-commit-config.yaml": "repos: []\n" };
 
 async function initIn(dir: string, opts: Partial<InitOptions> = {}) {

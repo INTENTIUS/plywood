@@ -3,7 +3,8 @@
  * each a small set of plywood keys. Approval binds to the pull request's
  * preview in every preset (chant#4550 ruling B, plywood's `pull-request`
  * preset), so a preset chooses when updates run and when a wave waits, and
- * never per-wave approval.
+ * never per-wave approval. A preset that delivers by release also gets the
+ * `promotion` init reads from the stacks' names (src/init/promotion.ts).
  *
  * Beside them, init switches on what the repository already uses:
  * `.pre-commit-config.yaml` becomes a check hook (chant#4556's
@@ -14,19 +15,24 @@ import type { RawConfig } from "../config/types";
 export interface Preset {
   name: PresetName;
   summary: string;
-  /** The plywood.yml keys the preset writes; empty means plywood's defaults. */
+  /** The plywood.yml keys the preset writes, beside `promotion`. */
   keys: RawConfig;
 }
 
-export const PRESET_NAMES = ["merge", "before-merge", "approve-all"] as const;
+export const PRESET_NAMES = ["release", "merge", "before-merge", "approve-all"] as const;
 export type PresetName = (typeof PRESET_NAMES)[number];
-export const DEFAULT_PRESET: PresetName = "merge";
+export const DEFAULT_PRESET: PresetName = "release";
 
 export const PRESETS: readonly Preset[] = [
   {
+    name: "release",
+    summary: "preview on every pull request, cut a release on merge, and update each environment with plywood promote; a wave waits for an approval when its preview deletes or replaces",
+    keys: { apply: { when: "release" } },
+  },
+  {
     name: "merge",
     summary: "preview on every pull request, update on merge; a wave waits for an approval when its preview deletes or replaces",
-    keys: {},
+    keys: { apply: { when: "merge" } },
   },
   {
     name: "before-merge",
@@ -35,8 +41,8 @@ export const PRESETS: readonly Preset[] = [
   },
   {
     name: "approve-all",
-    summary: "preview on every pull request, update on merge; every wave that changes something waits for an approval",
-    keys: { gate: "always" },
+    summary: "the release preset, where every wave that changes something waits for an approval",
+    keys: { apply: { when: "release" }, gate: "always" },
   },
 ];
 

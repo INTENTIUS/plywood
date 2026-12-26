@@ -162,6 +162,11 @@ export function environmentOf(stack: string): string {
   return ENV_ORDER.includes(head) ? head : last;
 }
 
+/** Whether plywood knows where a stack's environment comes in the order. */
+export function knownEnvironment(stack: string): boolean {
+  return ENV_ORDER.includes(environmentOf(stack));
+}
+
 function rank(stack: string): number {
   const env = environmentOf(stack);
   const at = ENV_ORDER.indexOf(env);

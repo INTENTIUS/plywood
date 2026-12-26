@@ -125,7 +125,7 @@ export const importPulumiActions: Importer = (root, detected: Detected, named) =
         if (command === "up" || command === "update") {
           if (jobOn.pullRequest) keys = mergeKeys(keys, { apply: { when: "pull-request" } });
           for (const b of jobOn.pushBranches) addBranch(keys, b, key);
-          if (!jobOn.pullRequest && jobOn.pushBranches.length === 0) unsupported.push({ file, setting: `${where}.with.command`, why: "up runs on a trigger other than a push or a pull request; plywood updates on merge" });
+          if (!jobOn.pullRequest && jobOn.pushBranches.length === 0) unsupported.push({ file, setting: `${where}.with.command`, why: "up runs on a trigger other than a push or a pull request; apply.when says when plywood updates" });
         } else if (command !== "preview") {
           unsupported.push({ file, setting: `${where}.with.command`, why: `${command || "(none)"} is not preview or up; plywood runs those two, and plywood drift for refresh` });
         }

@@ -214,7 +214,7 @@ async function initWithHooks(forge: "github" | "forgejo" | "gitlab"): Promise<st
   writeFileSync(join(dir, "chant.workspace.json"), JSON.stringify({ name: "shop", schema: 1, ci: { hooks: { ...CI_HOOKS, before: { ...CI_HOOKS.before, plan: [hook("config"), hook("prod-config", { targets: ["shop-prod"] })] } } } }, null, 2));
   const was = process.cwd();
   process.chdir(dir);
-  const r = await runInit({ env: "production", bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} }).finally(() => process.chdir(was));
+  const r = await runInit({ preset: "merge", env: "production", bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} }).finally(() => process.chdir(was));
   expect(r.ok, JSON.stringify([r.notes, r.files])).toBe(true);
   return dir;
 }

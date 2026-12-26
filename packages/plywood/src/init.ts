@@ -1,7 +1,7 @@
 /**
  * `plywood init`: sets plywood up from what the repository already has.
  *
- *   plywood init [--preset merge|before-merge|approve-all]
+ *   plywood init [--preset release|merge|before-merge|approve-all]
  *                [--gate always|on-destructive|never] [--engine pulumi|plunge]
  *                [--forge github|gitlab|forgejo] [--env <env>]
  *                [--no-bucket-check] [--dry-run] [--yes] [--json]
@@ -13,7 +13,9 @@
  * (src/init/detect.ts). Then it writes, each only when its content changes:
  *
  *   plywood.yml           only what detection could not settle, and the
- *                         preset's keys; a plywood.yml already there is kept
+ *                         preset's keys; by default `apply.when: release` with
+ *                         the `promotion` the stacks' names show (plywood#192);
+ *                         a plywood.yml already there is kept
  *   chant.workspace.json  a member of chant's pulumi kind per project (the
  *                         picture `chant workspace graph` and behold read),
  *                         the pulumi lexicon's pin, and plywood.yml's ci keys
@@ -75,8 +77,10 @@ import { withJobSettings } from "./jobs";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
+import { detectedPromotion } from "./init/promotion";
+import { deliveryChange } from "./delivery";
 import { engineStep, INIT_ENGINES, type InitEngine } from "./init/engine";
-import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type PresetName } from "./init/presets";
+import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type Preset, type PresetName } from "./init/presets";
 import {
   chantConfigTs,
   chantConfigWrittenByPlywood,
@@ -220,11 +224,38 @@ function existingConfig(root: string): string | undefined {
 }
 
 /**
+ * How a new plywood.yml delivers: the preset's `apply`, with the `promotion`
+ * a release moves through. `--from` keeps its own say: a pipeline that
+ * updated before merge, or from more than one branch, goes on that way.
+ * Where the stacks' names give no order, neither key is written, so the
+ * merge updates them, and a note says why; `--preset release` given by name is refused instead.
+ */
+function deliveryKeys(detected: Detected, opts: InitOptions, preset: Preset, from: RawConfig): { keys: RawConfig; note?: string } | { error: string } {
+  if (from.apply !== undefined) return { keys: {} };
+  const { apply } = preset.keys;
+  if (!isObject(apply) || apply.when !== "release") return { keys: { apply } };
+  const branches = isObject(from.branches) ? Object.keys(from.branches) : [];
+  const found = branches.some((b) => b !== detected.defaultBranch) ? { why: `--from has stacks that update from ${branches.join(", ")}, and a release is cut from ${detected.defaultBranch}` } : detectedPromotion(detected.stacks);
+  if ("why" in found) {
+    const ask = "list the environments in order under promotion in plywood.yml";
+    if (opts.preset === "release") return { error: `--preset release: ${found.why}; ${ask} and run '${PRODUCT} init', or pass --preset merge` };
+    return { keys: {}, note: `a merge updates the stacks: ${found.why}. To update from a release, ${ask} and run '${PRODUCT} init' again` };
+  }
+  const { promotion } = found;
+  const [first] = promotion;
+  if (opts.env !== undefined && opts.env !== first) return { error: `--env ${opts.env}: updates come from a release, and the pull request jobs plan in ${first}, the first environment of promotion; leave --env out, or pass --preset merge` };
+  return {
+    keys: { apply, promotion },
+    note: `promotion is ${promotion.join(", ")}, the order init read from the stacks' names; a merge cuts a release, and '${PRODUCT} promote --to ${first}' updates ${first} from it. Change the order in plywood.yml, or set apply: { when: merge } to update ${first} on merge`,
+  };
+}
+
+/**
  * The keys of a new plywood.yml: the preset's, the gate and engine flags,
  * the forge when the remote does not settle it (or names a self-hosted one),
  * and a backend the jobs cannot read from the repository.
  */
-export async function newConfigKeys(detected: Detected, opts: InitOptions, io: InitIo): Promise<{ keys: RawConfig; notes: string[]; forge: { kind: ForgeKind; because: string } }> {
+export async function newConfigKeys(detected: Detected, opts: InitOptions, io: InitIo, from: RawConfig = {}): Promise<{ keys: RawConfig; notes: string[]; forge: { kind: ForgeKind; because: string }; error?: string }> {
   const notes: string[] = [];
   let presetName = opts.preset;
   if (!presetName && io.ask && !opts.yes) {
@@ -232,7 +263,11 @@ export async function newConfigKeys(detected: Detected, opts: InitOptions, io: I
     presetName = (await io.ask("Preset", PRESET_NAMES, DEFAULT_PRESET)) as PresetName;
   }
   const preset = presetByName(presetName ?? DEFAULT_PRESET)!;
-  const keys: RawConfig = structuredClone(preset.keys);
+  const { apply: _apply, ...rest } = structuredClone(preset.keys);
+  const delivery = deliveryKeys(detected, opts, preset, from);
+  const keys: RawConfig = { ...("keys" in delivery ? structuredClone(delivery.keys) : {}), ...rest };
+  const refused = "error" in delivery ? delivery.error : undefined;
+  if ("note" in delivery && delivery.note) notes.push(delivery.note);
   if (opts.gate) keys.gate = opts.gate;
   const engine = engineStep({ engine: opts.engine, detected, env: io.env });
   Object.assign(keys, engine.keys);
@@ -259,7 +294,7 @@ export async function newConfigKeys(detected: Detected, opts: InitOptions, io: I
     keys.backend = fromEnv;
     notes.push(`backend ${fromEnv} came from PULUMI_BACKEND_URL; it is in plywood.yml so the jobs use it too`);
   }
-  return { keys, notes, forge };
+  return { keys, notes, forge, ...(refused !== undefined ? { error: refused } : {}) };
 }
 
 /**
@@ -354,9 +389,10 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     if (opts.engine === "plunge" && !onPlunge) notes.push(...keptPlungeLines(kept, detected, io.env));
     forge = forgeFor(config.doc, detected, opts);
   } else {
-    const made = await newConfigKeys(detected, opts, io);
+    const made = await newConfigKeys(detected, opts, io, imported?.keys);
     notes.push(...made.notes);
     forge = made.forge;
+    if (made.error !== undefined) return fail(made.error, forge);
     const text = plywoodYml(imported ? mergeKeys(made.keys, imported.keys) : made.keys);
     config = parseConfig(text, "plywood.yml");
     const problems = checkConfig(config).filter((p) => p.severity === "error");
@@ -366,6 +402,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const problems = checkConfig(config).filter((p) => p.severity === "error");
   if (problems.length) return fail(problems.map((p) => `${kept}: ${p.key} ${p.message}`).join("\n"), forge);
   const doc = config.doc;
+  notes.push(...(deliveryChange(root, doc)?.lines ?? []));
   const refusedLocks = previewLocksRefused(doc, forge.kind);
   if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
   const noPreviewLocks = locksWhenOn(doc, forge.kind).why;

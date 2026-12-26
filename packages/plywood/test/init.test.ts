@@ -63,7 +63,10 @@ function io(cwd: string, env: NodeJS.ProcessEnv = {}): InitIo & { stdout: string
   return { stdout, stderr, cwd, env, out: (s) => stdout.push(s), err: (s) => stderr.push(s) };
 }
 
-const OPTS: InitOptions = { env: "production", bucketCheck: true, dryRun: false, yes: true };
+/** Updates on merge, chosen by name: the files each stack's wave is read from. */
+const OPTS: InitOptions = { preset: "merge", env: "production", bucketCheck: true, dryRun: false, yes: true };
+/** What `plywood init --yes` runs with. */
+const DEFAULTS: InitOptions = { bucketCheck: false, dryRun: false, yes: true };
 
 function write(root: string, files: Record<string, string>): void {
   for (const [rel, text] of Object.entries(files)) {
@@ -165,7 +168,7 @@ describe("the pins init writes", () => {
 });
 
 describe("golden files", () => {
-  it("one project with three stacks: an empty plywood.yml, a wave per environment, a component per stack", async () => {
+  it("--preset merge on one project with three stacks: a plywood.yml that says so, a wave per environment, a component per stack", async () => {
     const chant = fakeChant();
     setChantProductForTests(chant.api);
     const root = repo("git@github.com:acme/shop.git", ONE_PROJECT);
@@ -176,7 +179,7 @@ describe("golden files", () => {
       { name: "staging", stacks: ["shop/staging"] },
       { name: "prod", stacks: ["shop/prod"] },
     ]);
-    expect(readFileSync(join(root, "plywood.yml"), "utf8")).toBe(plywoodYml({}));
+    expect(readFileSync(join(root, "plywood.yml"), "utf8")).toBe(plywoodYml({ apply: { when: "merge" } }));
     expect(checkConfig(parseConfig(readFileSync(join(root, "plywood.yml"), "utf8"))).filter((p) => p.severity === "error")).toEqual([]);
     // plywood#22: the file carries the waves jobs' install lines for chant's generator beside the spec.
     const file = JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"));
@@ -296,6 +299,88 @@ describe("golden files", () => {
     const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"))) as { waves: Array<{ gate: string }> };
     expect(spec.waves.every((w: { gate: string }) => w.gate === "always")).toBe(true);
   });
+});
+
+describe("a new repository's delivery (plywood#192)", () => {
+  /** init on the installed chant, whose generators resolve the repository they run in. */
+  async function init(files: Record<string, string>, opts: Partial<InitOptions> = {}, remote = "git@github.com:acme/shop.git") {
+    setChantProductForTests("reset");
+    const root = repo(remote, files);
+    const out = io(root);
+    const was = process.cwd();
+    process.chdir(root);
+    const r = await runInit({ ...DEFAULTS, ...opts }, EXIT, out).finally(() => process.chdir(was));
+    const yml = existsSync(join(root, "plywood.yml")) ? readFileSync(join(root, "plywood.yml"), "utf8") : undefined;
+    return { root, r, yml, doc: yml === undefined ? undefined : parseConfig(yml).doc, notes: r.notes.join("\n"), has: (f: string) => existsSync(join(root, f)) };
+  }
+
+  it.each([
+    ["github", "git@github.com:acme/shop.git", ".github/workflows/", ".yml"],
+    ["forgejo", "https://codeberg.org/acme/shop.git", ".forgejo/workflows/", ".yml"],
+    ["gitlab", "https://gitlab.com/acme/shop.git", "", ".gitlab-ci.yml"],
+  ])("is by release on %s: init writes the order it read, the release and promote workflows, and no wave on merge", async (_forge, remote, dir, ext) => {
+    const { root, r, yml, notes, has } = await init(ONE_PROJECT, {}, remote);
+    expect(r.ok, notes).toBe(true);
+    expect(yml).toBe(plywoodYml({ apply: { when: "release" }, promotion: ["dev", "staging", "prod"] }));
+    expect(notes).toContain("promotion is dev, staging, prod, the order init read from the stacks' names");
+    expect([has(`${dir}plywood-release${ext}`), has(`${dir}plywood-promote${ext}`), has(`${dir}plywood-dev${ext}`), has(`${dir}pulumi-up${ext}`)]).toEqual([true, true, false, false]);
+    expect(readFileSync(join(root, `${dir}plywood-promote${ext}`), "utf8")).toContain("promote-dev:");
+    // A second run keeps every file.
+    const was = process.cwd();
+    process.chdir(root);
+    const again = await runInit(DEFAULTS, EXIT, io(root)).finally(() => process.chdir(was));
+    expect(again.files.filter((f) => f.status === "written")).toEqual([]);
+  }, 60_000);
+
+  it("takes each region as an environment where a project has two stacks of one, and gates every wave under approve-all", async () => {
+    const { yml, doc } = await init({ ...ONE_PROJECT, "infra/Pulumi.prod.yaml": "", "infra/Pulumi.prod-us.yaml": "", "infra/Pulumi.prod-eu.yaml": "" }, { preset: "approve-all" });
+    expect(doc?.promotion, yml).toEqual(["dev", "staging", "prod", "prod-eu", "prod-us"]);
+    expect(doc).toMatchObject({ apply: { when: "release" }, gate: "always" });
+  }, 60_000);
+
+  it.each<[string, Record<string, string>, string]>([
+    ["one environment", { "Pulumi.yaml": "name: shop\nruntime: yaml\n", "Pulumi.prod.yaml": "" }, "prod is the only environment, and a release moves through at least two"],
+    ["a name with no place in the order", { "Pulumi.yaml": "name: shop\nruntime: yaml\n", "Pulumi.dev.yaml": "", "Pulumi.blue.yaml": "" }, "the name blue does not say which environment comes first"],
+    ["a project with no stack in an environment", { ...TWO_PROJECTS, "app/stacks/Pulumi.qa.yaml": "" }, "a merge updates the stacks"],
+  ])("stays on merge with %s, and says why", async (_case, files, why) => {
+    const { r, yml, notes, has } = await init(files);
+    expect(r.ok, notes).toBe(true);
+    expect(yml).toBe(plywoodYml({}));
+    expect(notes).toContain(why);
+    expect(notes).toContain("list the environments in order under promotion");
+    expect(has(".github/workflows/pulumi-up.yml")).toBe(true);
+    // Asked for by name, a release has to have its environments.
+    const asked = await init(files, { preset: "release" });
+    expect([asked.r.ok, asked.yml]).toEqual([false, undefined]);
+    expect(asked.notes).toContain("--preset release:");
+  }, 60_000);
+
+  it.each([["merge", "merge", true], ["before-merge", "pull-request", false]] as const)("is the one --preset %s names", async (preset, when, waves) => {
+    const { r, yml, has } = await init(ONE_PROJECT, { preset });
+    expect(r.ok).toBe(true);
+    expect(yml).toBe(plywoodYml({ apply: { when } }));
+    expect([has(".github/workflows/pulumi-up.yml"), has(".github/workflows/plywood-release.yml")]).toEqual([waves, false]);
+  }, 60_000);
+
+  it("refuses an --env other than the first environment, before it writes a file", async () => {
+    const { r, yml, notes } = await init(ONE_PROJECT, { env: "production" });
+    expect([r.ok, yml]).toEqual([false, undefined]);
+    expect(notes).toContain("--env production: updates come from a release, and the pull request jobs plan in dev");
+  });
+
+  it("keeps the delivery --from reads", async () => {
+    const step = (branch: string, on: string) => `on:\n  ${on}\njobs:\n  up:\n    steps:\n${["dev", "prod"].map((s) => `      - uses: pulumi/actions@v6\n        with: { command: up, stack-name: ${s}, work-dir: infra }\n`).join("")}`.replace("BRANCH", branch);
+    const files = (text: string) => ({ "infra/Pulumi.yaml": "name: shop\nruntime: yaml\n", "infra/Pulumi.dev.yaml": "", "infra/Pulumi.prod.yaml": "", ".github/workflows/up.yml": text });
+    const from = { from: { source: "pulumi-actions" as const, files: [] } };
+    const before = await init(files(step("", "pull_request: {}")), from);
+    expect(before.doc?.apply).toEqual({ when: "pull-request" });
+    expect(before.doc).not.toHaveProperty("promotion");
+    const main = await init(files(step("main", "push: { branches: [BRANCH] }")), from);
+    expect(main.doc).toMatchObject({ apply: { when: "release" }, promotion: ["dev", "prod"], branches: { main: ["shop/dev", "shop/prod"] } });
+    const other = await init(files(step("live", "push: { branches: [BRANCH] }")), from);
+    expect(other.doc).not.toHaveProperty("promotion");
+    expect(other.notes).toContain("--from has stacks that update from live, and a release is cut from main");
+  }, 60_000);
 });
 
 describe("a second run", () => {
@@ -436,7 +521,7 @@ describe("the bucket check", () => {
 describe("flags, templates and pure parts", () => {
   it("parses init's flags", () => {
     expect(parseInitArgs(["--gate", "destroy", "--engine", "plunge"])).toMatchObject({ gate: "on-destructive", engine: "plunge", bucketCheck: true });
-    expect(parseInitArgs(["--preset", "nope"])).toEqual({ error: expect.stringContaining("not one of merge, before-merge, approve-all") });
+    expect(parseInitArgs(["--preset", "nope"])).toEqual({ error: expect.stringContaining("not one of release, merge, before-merge, approve-all") });
     expect(parseInitArgs(["--from", "x.yml"])).toEqual({ error: expect.stringContaining("its path names none") });
     expect(parseInitArgs(["--from", ".github/workflows/pulumi.yml"])).toMatchObject({ from: { source: "pulumi-actions", files: [".github/workflows/pulumi.yml"] } });
     expect(parseInitArgs(["--print-prompt"])).toEqual({ printPrompt: true });

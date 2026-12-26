@@ -48,11 +48,9 @@ const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: 
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
-    "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.release plans", "stage.release targets",
+    "stage.check", "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.release plans", "stage.release targets",
     "stage.approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
-  // The pull request workflow has a check job only with `evidence`.
-  ...gap(194, "stage.check"),
   ...supported(
     "command.init", "command.init --forge", "command.init --gate", "command.init --dry-run", "command.init --no-bucket-check",
     "command.config check", "command.config identities", "command.config identities narrow",

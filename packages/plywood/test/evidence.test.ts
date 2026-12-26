@@ -18,6 +18,7 @@ import { EXIT } from "../src/exit-codes";
 import { runInit, type InitOptions } from "../src/init";
 import { repoName } from "../src/init/detect";
 import { remoteRepoPath } from "@intentius/chant/forge-remote";
+import { parseYAML } from "@intentius/chant/yaml";
 import { trustText } from "@intentius/chant/product/trust-plan";
 import { refGateChecks, TRUST_FILE, trustPlanInput } from "../src/init/trust";
 import { workflowPlan } from "../src/stages";
@@ -79,13 +80,19 @@ describe("plywood.yml evidence: the config", () => {
     workflowPlan(chant, parseConfig("gate: always\n").doc, "github", "production", undefined);
     workflowPlan(chant, parseConfig("evidence: { runner_key_secret: RUNNER_PEM }\n").doc, "github", "production", undefined);
     expect("evidence" in seen[0]!).toBe(false);
-    expect("checkJob" in seen[0]! || "refGateStatus" in seen[0]!).toBe(false);
+    expect(seen[0]!.checkJob).toBe(true);
+    expect("refGateStatus" in seen[0]!).toBe(false);
     expect(seen[1]!).toMatchObject({ evidence: { runnerKeySecret: "RUNNER_PEM" }, checkJob: true, refGateStatus: true });
   });
 
-  it("the workflow signs its checks, runs the check job and sets the ref gate's status only with the key (chant#4964)", async () => {
+  it("the workflow runs the check job on every pull request, and signs its checks and sets the ref gate's status only with the key (chant#4964)", async () => {
     const text = (yml: string) => renderWorkflow("github", "production", workflowPlan(fakeChant(() => tmpdir()), parseConfig(yml).doc, "github", "production", undefined).options);
-    expect(await text("gate: always\n")).not.toMatch(/ci evidence sign|chant\/ref-gate|ci check/);
+    const plain = await text("gate: always\n");
+    expect(plain).not.toMatch(/ci evidence sign|chant\/ref-gate/);
+    const jobs = (parseYAML(plain) as { jobs: Record<string, { if: string; permissions: unknown }> }).jobs;
+    expect(jobs["check"]).toMatchObject({ if: "github.event_name == 'pull_request' && github.event.action != 'closed'", permissions: { contents: "read" } });
+    expect(JSON.stringify(jobs["check"])).toContain('plywood ci check --base');
+    expect(JSON.stringify(jobs["check"])).not.toContain("secrets.");
     const keyed = await text("evidence: { runner_key_secret: RUNNER_PEM }\n");
     expect(keyed).toMatch(/ci evidence sign/);
     expect(keyed).toMatch(/ci check/);

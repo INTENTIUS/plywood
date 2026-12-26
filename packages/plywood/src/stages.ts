@@ -572,7 +572,9 @@ export function workflowPlan(
     ...(forge === "gitlab" ? { noteCommands: true } : {}),
     // chant#4870, #4869: plywood.yml evidence, the runner identity the plan and policy checks are signed with.
     // chant#4964: with evidence, the check job signs the check hooks and the ref gate job sets chant/ref-gate.
-    ...(pipeline.evidence ? { evidence: pipeline.evidence, checkJob: true, refGateStatus: true } : {}),
+    ...(pipeline.evidence ? { evidence: pipeline.evidence, refGateStatus: true } : {}),
+    // The check hooks run in a job of their own on every pull request; with evidence it signs each one that passed (chant#4964).
+    checkJob: true,
     ...(opts.engine?.image ? { image: opts.engine.image } : {}),
     ...(opts.engine?.beforeScript?.length ? { beforeScript: opts.engine.beforeScript } : {}),
   };

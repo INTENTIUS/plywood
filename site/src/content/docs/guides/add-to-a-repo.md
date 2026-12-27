@@ -57,7 +57,7 @@ Make `plywood/preview` a required status on the default branch, or `chant/ref-ga
 
 ## The root file on GitLab
 
-GitLab reads `.gitlab-ci.yml`, which stays yours. plywood adds one include to it, writes its jobs to the file the include names, and lists the stages of every included file:
+GitLab reads `.gitlab-ci.yml`, which stays yours. plywood adds one include to it and writes its jobs to the file the include names. The root also lists the stages of every included file:
 
 ```yaml
 include:
@@ -72,7 +72,12 @@ stages:
 
 `plywood ci` names each other file it writes, such as `pulumi-up.gitlab-ci.yml` with the waves. Include it too, in any order.
 
-The list takes in the files you include with `local:` and the ones they include. Add the stages of a `remote:`, `template:` or `project:` include yourself, and of a `local:` path with a wildcard. plywood does not read those files, and it keeps what you add. When you wrote the `stages:` list, plywood leaves it as it is, and `plywood ci` names the stages to add.
+The list takes in the files you include with `local:` and the ones they include. Add the stages of these includes to it yourself:
+
+- `remote:`, `template:` and `project:`
+- a `local:` path with a wildcard
+
+plywood keeps the stages you add. A `stages:` list you wrote yourself stays as it is, and `plywood ci` names the ones to add.
 
 An earlier plywood wrote its jobs into `.gitlab-ci.yml` itself. That file works as it is. The next `plywood init` or `plywood ci` moves the jobs to `.gitlab/plywood.yml` and says so once. Your own jobs stay in the root with their stages and your `include:`. Commit both files.
 

@@ -34,8 +34,7 @@ stacks:
   shop/prod-eu:
     dir: .
     backend: s3://plywood-tutorial-state?region=us-east-1&endpoint=http://floci:4566&use_path_style=true
-forge:
-  kind: forgejo
-  url: http://forgejo:3000
+forge: forgejo
+forge_url: http://forgejo:3000
 reports:
-  url: s3://plywood-tutorial-reports/shop
+  bucket: s3://plywood-tutorial-reports/shop

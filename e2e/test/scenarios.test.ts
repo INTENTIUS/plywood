@@ -135,7 +135,7 @@ describe("the shop repository's plywood.yml", () => {
     expect(base).toMatch(/shop\/staging:\n {4}dir: \.\n {4}backend: s3:\/\/plywood-tutorial-plunge\?/);
     expect(base).toContain(`backend: ${s3BackendUrl(BUCKETS.records, FLOCI_NET)}\n`);
     expect(base).toMatch(/shop\/prod-us:\n {4}dir: \.\n {4}backend: s3:\/\/plywood-tutorial-state\?/);
-    for (const id of Object.keys(scenarioFiles())) expect(base).toContain(`url: ${readScenario(id).reportUrl}`);
+    for (const id of Object.keys(scenarioFiles())) expect(base).toContain(`bucket: ${readScenario(id).reportUrl}`);
     expect(base).not.toMatch(/^locks:/m);
   });
 

@@ -7,10 +7,14 @@
  * generator render both, keeps the team's own jobs from the old file
  * (`keepOwnJobs`, chant#4769), and says whether anything changed. The old
  * file stays as it is when the generator refuses.
+ *
+ * On GitLab the jobs are in `.gitlab/plywood.yml`, and the repository's own
+ * `.gitlab-ci.yml` includes it: chant's `gitlabRootFile` writes the include
+ * and moves the jobs out of a root an earlier plywood wrote whole.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { keepOwnJobs } from "@intentius/chant/ci-own-jobs";
+import { GITLAB_ROOT_FILE, gitlabRootFile, keepOwnJobs } from "@intentius/chant/ci-own-jobs";
 import { GENERATED_MARKER } from "@intentius/chant/discovery/files";
 import { readDeclarationText } from "@intentius/chant/components/product-hooks";
 import type { ForgeKind, ProductPipelineOptions } from "../chant-product";
@@ -18,6 +22,20 @@ import { PRODUCT } from "../words";
 
 /** What chant's product plan generators take: the pipeline's options, with the plan, and the image and lines every job runs. */
 export type WorkflowOptions = ProductPipelineOptions & { productPlan: NonNullable<ProductPipelineOptions["productPlan"]>; image?: string; beforeScript?: string[]; header?: string[]; includedFiles?: string[] };
+
+/** Where the pull request workflow is written for each forge. */
+export const WORKFLOW_FILE: Readonly<Record<ForgeKind, string>> = {
+  github: ".github/workflows/plywood.yml",
+  forgejo: ".forgejo/workflows/plywood.yml",
+  gitlab: ".gitlab/plywood.yml",
+};
+
+/** The file with the pull request jobs as the repository has them, or undefined: on GitLab an earlier plywood wrote them in the root file. */
+export function committedWorkflow(root: string, forge: ForgeKind, output: string = WORKFLOW_FILE[forge]): string | undefined {
+  const files = [output, ...(forge === "gitlab" && output === WORKFLOW_FILE.gitlab ? [GITLAB_ROOT_FILE] : [])];
+  const file = files.map((f) => (isAbsolute(f) ? f : join(root, f))).find((f) => existsSync(f));
+  return file === undefined ? undefined : readFileSync(file, "utf8");
+}
 
 /** What the repository says about its pull request jobs, in chant's options. */
 export interface RepositoryPipeline {
@@ -108,14 +126,36 @@ export interface WriteWorkflowResult {
   status: "written" | "unchanged" | "failed";
   /** The team's own jobs carried over from the old file, and on GitLab its `include:`. */
   kept: string[];
+  /** GitLab's `.gitlab-ci.yml`, when `file` is the one it includes. `notice` is set the one time the jobs move out of it. */
+  root?: { file: string; status: "written" | "unchanged"; notice?: string };
   /** Why chant's generator wrote nothing. */
   error?: string;
 }
 
 /**
- * The text of each GitLab file chant generated beside the root file: the
- * waves, a stage's waves, the promotes and rechecks, the scheduled drift
- * jobs and the agents'. GitLab creates a pipeline from the root's
+ * `text` with its include of `path` last in the list. GitLab reads the
+ * `stages:` of the last file included, and `path` names the stages of the
+ * others, so an include added after it would leave its jobs without theirs.
+ * An entry with keys of its own, such as `rules:`, stays where it is.
+ */
+function includedLast(text: string, path: string): string {
+  const lines = text.split("\n");
+  const from = lines.findIndex((l) => /^include:\s*$/.test(l));
+  if (from < 0) return text;
+  let to = from + 1;
+  while (to < lines.length && /^(?:\s|-|$)/.test(lines[to]!)) to++;
+  while (lines[to - 1]!.trim() === "") to--;
+  const at = lines.findIndex((l, i) => i > from && i < to && l.trim() === `- local: ${path}`);
+  if (at < 0 || at === to - 1) return text;
+  const indent = lines[at]!.indexOf("-");
+  if (lines[at + 1]!.search(/\S/) > indent) return text;
+  return [...lines.slice(0, at), ...lines.slice(at + 1, to), lines[at]!, ...lines.slice(to)].join("\n");
+}
+
+/**
+ * The text of each GitLab file chant generated for the root file to include:
+ * the waves, a stage's waves, the promotes and rechecks, the scheduled drift
+ * jobs and the agents'. GitLab creates a pipeline from one file's
  * `workflow: rules` alone, so chant's generator reads which pipelines these
  * files have jobs for and admits those, and no other.
  */
@@ -128,26 +168,46 @@ export function includedGitlabFiles(root: string, rootFile: string): string[] {
 }
 
 /**
- * Writes the workflow file. On GitLab it goes last, after the files it
- * includes ({@link includedGitlabFiles}).
+ * Writes the workflow file, and on GitLab the root file that includes it. It
+ * goes last there, after the other files ({@link includedGitlabFiles}). An
+ * `output` of the caller's own is written alone.
  */
 export async function writeWorkflow(input: WriteWorkflowInput): Promise<WriteWorkflowResult> {
   const file = isAbsolute(input.output) ? input.output : join(input.root, input.output);
   const previous = existsSync(file) ? readFileSync(file, "utf8") : undefined;
+  const included = input.forge === "gitlab" && input.output === WORKFLOW_FILE.gitlab;
+  const rootFile = join(input.root, GITLAB_ROOT_FILE);
   let text: string;
   let kept: string[];
+  let root: { text: string; previous?: string; notice?: string } | undefined;
   try {
     const bin = input.options.words.bin;
+    const bins = bin ? [bin] : [PRODUCT];
     const options = input.forge === "gitlab" ? { ...input.options, includedFiles: includedGitlabFiles(input.root, file) } : input.options;
-    const own = keepOwnJobs(previous, await renderWorkflow(input.forge, input.env, options), input.forge, { bins: bin ? [bin] : [PRODUCT] });
+    const own = keepOwnJobs(previous, await renderWorkflow(input.forge, input.env, options), input.forge, { bins });
     text = own.text;
     // The stages chant puts in belong to the kept jobs and files, so the include alone is named.
     kept = [...own.kept, ...own.keys.filter((k) => k === "include").map((k) => `${k}:`)];
+    if (included) {
+      const before = existsSync(rootFile) ? readFileSync(rootFile, "utf8") : undefined;
+      const next = gitlabRootFile(before, { path: input.output, content: text, product: PRODUCT, bins, wroteRoot: true });
+      root = { text: includedLast(next.text, input.output), ...(before !== undefined ? { previous: before } : {}), ...(next.notice ? { notice: next.notice } : {}) };
+      kept = [...kept, ...next.kept];
+    }
   } catch (e) {
     return { file, status: "failed", kept: [], error: (e as Error).message };
   }
-  if (text === previous) return { file, status: "unchanged", kept };
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, text);
-  return { file, status: "written", kept };
+  /** Both texts are known before either file is written, so a refusal leaves the two as they were. */
+  const write = (at: string, now: string, was: string | undefined): "written" | "unchanged" => {
+    if (now === was) return "unchanged";
+    mkdirSync(dirname(at), { recursive: true });
+    writeFileSync(at, now);
+    return "written";
+  };
+  return {
+    file,
+    status: write(file, text, previous),
+    kept,
+    ...(root ? { root: { file: GITLAB_ROOT_FILE, status: write(rootFile, root.text, root.previous), ...(root.notice ? { notice: root.notice } : {}) } } : {}),
+  };
 }

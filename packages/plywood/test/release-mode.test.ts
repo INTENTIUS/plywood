@@ -64,7 +64,7 @@ describe("the keys", () => {
 const FILES = {
   github: { pr: ".github/workflows/plywood.yml", dir: ".github/workflows", ext: ".yml" },
   forgejo: { pr: ".forgejo/workflows/plywood.yml", dir: ".forgejo/workflows", ext: ".yml" },
-  gitlab: { pr: ".gitlab-ci.yml", dir: ".", ext: ".gitlab-ci.yml" },
+  gitlab: { pr: ".gitlab/plywood.yml", dir: ".", ext: ".gitlab-ci.yml" },
 } as const;
 type Forge = keyof typeof FILES;
 
@@ -341,7 +341,7 @@ it("gives GitLab's note poll the preview list, and the team token to no other jo
 it.each([["release", RELEASE], ["merge", MERGE]])("runs the note poll and no other job in the poll's own schedule on GitLab, with apply.when: %s", async (_when, yml) => {
   const r = await repo("gitlab", `${yml}recheck: { schedule: "*/15 * * * *" }\ncontrol: github.com/acme/control\nreview_stacks: { template: shop/dev, ttl: 72h }\n`);
   expect(await r.ci()).toBe(EXIT.done);
-  const scheduled = readdirSync(r.dir).filter((f) => f.endsWith(".gitlab-ci.yml")).flatMap((f) =>
+  const scheduled = [FILES.gitlab.pr, ...readdirSync(r.dir).filter((f) => f.endsWith(".gitlab-ci.yml"))].flatMap((f) =>
     Object.entries(parseYAML(readFileSync(join(r.dir, f), "utf8")) as Record<string, { rules?: Array<{ if?: string }> }>)
       .filter(([name]) => name !== "workflow")
       .flatMap(([name, job]) => (Array.isArray(job?.rules) ? job.rules : []).filter((rule) => rule.if?.includes("schedule")).map((rule) => ({ name, if: rule.if! }))),

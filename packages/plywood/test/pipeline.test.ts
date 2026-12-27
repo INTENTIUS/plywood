@@ -452,7 +452,7 @@ describe("the stale marking under promotion with updates on merge (chant#5709)",
   for (const [forge, pr, first] of [
     ["github", ".github/workflows/plywood.yml", ".github/workflows/plywood-dev.yml"],
     ["forgejo", ".forgejo/workflows/plywood.yml", ".forgejo/workflows/plywood-dev.yml"],
-    ["gitlab", ".gitlab-ci.yml", "plywood-dev.gitlab-ci.yml"],
+    ["gitlab", ".gitlab/plywood.yml", "plywood-dev.gitlab-ci.yml"],
   ] as const) {
     it(`runs once for a merge on ${forge}, in the first stage's workflow`, async () => {
       setChantProductForTests("reset");

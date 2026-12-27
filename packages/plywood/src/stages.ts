@@ -43,7 +43,7 @@ import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
-import { repositoryPipeline, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
+import { committedWorkflow, repositoryPipeline, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
 import { unwrapWavesSpec, wavesEngine, writeWaveJobs } from "./waves-workflow";
 import { writeDriftJobs } from "./drift";
 import { requireRefuses } from "./package-trust";
@@ -269,12 +269,7 @@ function planEnvArgv(cwd: string): string[] {
   }
 }
 
-/** Where `plywood ci` writes the workflow for each forge. */
-export const WORKFLOW_FILE: Readonly<Record<ForgeKind, string>> = {
-  github: ".github/workflows/plywood.yml",
-  forgejo: ".forgejo/workflows/plywood.yml",
-  gitlab: ".gitlab-ci.yml",
-};
+export { WORKFLOW_FILE };
 
 /** The waves spec the merge applies, `.chant/op-waves/pulumi-up.spec.json`, or a stage's (`plywood-<stage>`), when the repository has one. */
 export function readWavesSpec(cwd: string, name: string = OP_NAME): OpWavesSpec | undefined {
@@ -420,8 +415,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     };
     // plywood#192: the files written here may deliver otherwise than the committed ones, which is read before any is written.
     const change = deliveryChange(io.cwd, config.doc);
-    const workflowFile = resolve(io.cwd, output);
-    const renamed = replanJobChange(existsSync(workflowFile) ? readFileSync(workflowFile, "utf8") : undefined, config.doc);
+    const renamed = replanJobChange(committedWorkflow(io.cwd, forge, output), config.doc);
     for (const line of [...(change?.lines ?? []), ...(renamed?.lines ?? [])]) io.err(`${PRODUCT} ci: ${line}`);
     if (checkOnly) {
       if (!promoted) {
@@ -489,7 +483,8 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });
       const code = written.status === "failed" ? table.failed : table.done;
       if (!json && written.kept.length) io.err(`  kept your own: ${written.kept.join(", ")}`);
-      if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept }));
+      if (written.root?.notice) io.err(written.root.notice);
+      if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept, ...(written.root ? { root: written.root } : {}) }));
       if (code !== table.done) io.err(`${PRODUCT} ci: chant's generator wrote no ${output}, and any file there before is as it was: ${written.error}`);
       return code;
     };

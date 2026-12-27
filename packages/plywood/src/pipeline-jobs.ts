@@ -261,7 +261,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
     return table.failed;
   }
   if (reject !== undefined) write(REJECT_WORKFLOW, reject, `/${PRODUCT} reject workflow`);
-  if (i.forge === "gitlab") io.err(`${PRODUCT} ci: GitLab reads one root file; include the pipeline's files from .gitlab-ci.yml (include: local: <file>)`);
+  if (i.forge === "gitlab") io.err(`${PRODUCT} ci: GitLab reads one root file; include the pipeline's files from .gitlab-ci.yml (include: local: <file>), above .gitlab/${PRODUCT}.yml`);
   const after = `'${PRODUCT} promote --to <env>' carries it`;
   if (!fromRelease) io.err(`${PRODUCT} ci: the merge updates ${first} and cuts a release; ${after} on through each stage's gate`);
   else io.err(`${PRODUCT} ci: ${spec.release?.cut === false ? `a merge updates nothing; '${PRODUCT} release cut' cuts a release` : "a merge cuts a release and updates nothing"}, and ${after} into ${first} and on through each stage's gate`);

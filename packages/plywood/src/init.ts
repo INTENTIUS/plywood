@@ -98,7 +98,7 @@ import {
   workspaceDeclaration,
   type InitStack,
 } from "./init/render";
-import { repositoryPipeline, writeWorkflow } from "./init/workflow";
+import { committedWorkflow, repositoryPipeline, writeWorkflow } from "./init/workflow";
 import { reviewSuffixOf } from "./review-stacks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
 import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, mergeJobsOf, noteScheduleOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
@@ -415,7 +415,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     forge = made.forge;
     if (made.error !== undefined) return fail(made.error, forge);
     // A workflow already here may have required checks by the earlier job names, so it keeps them (src/config/replan-job.ts).
-    if (!replanJobChange(workflowText(root, forge.kind), { replan_job: NEW_REPLAN_JOB })) made.keys.replan_job = NEW_REPLAN_JOB;
+    if (!replanJobChange(committedWorkflow(root, forge.kind), { replan_job: NEW_REPLAN_JOB })) made.keys.replan_job = NEW_REPLAN_JOB;
     const text = plywoodYml(imported ? mergeKeys(made.keys, imported.keys) : made.keys);
     config = parseConfig(text, "plywood.yml");
     const problems = checkConfig(config).filter((p) => p.severity === "error");
@@ -425,7 +425,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const problems = checkConfig(config).filter((p) => p.severity === "error");
   if (problems.length) return fail(problems.map((p) => `${kept}: ${p.key} ${p.message}`).join("\n"), forge);
   const doc = config.doc;
-  notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(workflowText(root, forge.kind), doc)?.lines ?? []));
+  notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(committedWorkflow(root, forge.kind), doc)?.lines ?? []));
   const refusedLocks = previewLocksRefused(doc, forge.kind);
   if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
   const settings: ChantSettings = toChantSettings(config);
@@ -738,6 +738,7 @@ async function workflowStep(
     }
     const notes = [...(written.kept.length ? [`kept your own: ${written.kept.join(", ")}`] : []), ...plan.notes];
     out.push({ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) });
+    if (written.root) out.push({ file: written.root.file, status: written.root.status, ...(written.root.notice ? { note: written.root.notice } : {}) });
     return true;
   };
   // GitLab's root file admits the pipelines of the files it includes, so it is written after them.
@@ -754,12 +755,6 @@ async function workflowStep(
   }
   if (forge === "gitlab") await pullRequest();
   return out;
-}
-
-/** The pull request workflow's text as the repository has it, or undefined. */
-function workflowText(root: string, forge: ForgeKind): string | undefined {
-  const file = join(root, WORKFLOW_FILE[forge]);
-  return existsSync(file) ? readFileSync(file, "utf8") : undefined;
 }
 
 /** The bucket check for each distinct self-managed backend; the lines to print. */

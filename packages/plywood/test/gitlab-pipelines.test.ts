@@ -5,7 +5,7 @@
  * files it includes, whose own rules match. Each test names a pipeline by
  * its variables and lists every job it has.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseYAML } from "@intentius/chant/yaml";
@@ -15,6 +15,10 @@ import { main } from "../src/cli";
 import { EXIT } from "../src/exit-codes";
 
 afterEach(() => setChantProductForTests("reset"));
+
+/** The file with plywood's jobs, which `.gitlab-ci.yml` includes. */
+const JOBS_FILE = ".gitlab/plywood.yml";
+const MOVED = "plywood: the GitLab jobs are in .gitlab/plywood.yml now, and .gitlab-ci.yml includes it";
 
 type Rule = { if?: string; when?: string };
 type Vars = Record<string, string>;
@@ -38,30 +42,41 @@ const runs = (rules: Rule[] | undefined, vars: Vars): boolean => {
 
 /** The jobs of the pipeline GitLab creates in `dir`, or undefined when it creates none. */
 function pipeline(dir: string, vars: Vars): string[] | undefined {
-  const files = readdirSync(dir).filter((f) => f.endsWith(".gitlab-ci.yml")).sort();
+  const files = [...readdirSync(dir).filter((f) => f.endsWith(".gitlab-ci.yml")).sort(), JOBS_FILE];
   const docs = files.map((f) => parseYAML(readFileSync(join(dir, f), "utf8")) as Doc);
-  const root = docs[files.indexOf(".gitlab-ci.yml")]!;
+  // The rules are the included file's, and no other file has any to take their place.
+  expect(files.filter((_f, i) => docs[i]!.workflow !== undefined)).toEqual([JOBS_FILE]);
+  const root = docs.at(-1)!;
   const all = { CI_DEFAULT_BRANCH: "main", CI_COMMIT_BRANCH: "main", ...vars };
   if (!runs(root.workflow!.rules, all)) return undefined;
   return Object.entries(Object.assign({}, ...docs) as Doc).filter(([, j]) => j !== null && typeof j === "object" && "script" in j && runs(j.rules, all)).map(([name]) => name).sort();
 }
 
-/** A repository `plywood init` and then `plywood ci` set up for `yml`. */
-async function repo(yml: string): Promise<{ dir: string; again: (...argv: string[]) => Promise<void> }> {
+/** The stages GitLab reads for `dir`: the root's own, else those of the last file it includes that lists any. */
+function stagesOf(dir: string): string[] {
+  const read = (f: string) => parseYAML(readFileSync(join(dir, f), "utf8")) as { include?: { local?: string }[]; stages?: string[] };
+  const root = read(".gitlab-ci.yml");
+  const listed = (root.include ?? []).flatMap((i) => (i.local && existsSync(join(dir, i.local)) ? [read(i.local).stages] : []));
+  return root.stages ?? listed.filter((s) => s !== undefined).at(-1) ?? [];
+}
+
+/** A repository `plywood init` and then `plywood ci` set up for `yml`; `again` runs a command and gives what it said on stderr. */
+async function repo(yml: string): Promise<{ dir: string; again: (...argv: string[]) => Promise<string[]> }> {
   const dir = mkdtempSync(join(tmpdir(), "plywood-gitlab-"));
   mkdirSync(join(dir, ".git"));
   writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: yaml\n");
   for (const stack of ["dev", "prod"]) writeFileSync(join(dir, `Pulumi.${stack}.yaml`), "config: {}\n");
   writeFileSync(join(dir, "plywood.yml"), `forge: gitlab\nstacks: { shop/dev: {}, shop/prod: {} }\n${yml}`);
-  const again = async (...argv: string[]): Promise<void> => {
+  const again = async (...argv: string[]): Promise<string[]> => {
     const err: string[] = [];
     const was = process.cwd();
     process.chdir(dir);
     try {
-      expect(await main(argv, { out: () => {}, err: (s) => err.push(s) }), err.join("\n")).toBe(EXIT.done);
+      expect(await main(argv, { out: (s) => err.push(s), err: (s) => err.push(s) }), err.join("\n")).toBe(EXIT.done);
     } finally {
       process.chdir(was);
     }
+    return err;
   };
   await again("init", "--yes", "--no-bucket-check");
   await again("ci");
@@ -92,7 +107,7 @@ describe("a repository whose merge updates its stacks", () => {
     expect(at("push", { CI_COMMIT_BRANCH: "feature" })).toBeUndefined();
 
     // A later init keeps the pipelines of the files ci wrote, and so does a second ci.
-    const root = () => readFileSync(join(dir, ".gitlab-ci.yml"), "utf8");
+    const root = () => [".gitlab-ci.yml", JOBS_FILE].map((f) => readFileSync(join(dir, f), "utf8")).join("---\n");
     const before = root();
     await again("init", "--yes", "--no-bucket-check");
     expect(root()).toBe(before);
@@ -101,25 +116,60 @@ describe("a repository whose merge updates its stacks", () => {
   }, 120_000);
 });
 
-describe("a root file a person added to", () => {
-  it("keeps their include and job, and names the stages of every file it includes", async () => {
-    const { dir, again } = await repo(`drift: { schedule: "0 6 * * *" }\nrollouts: { schedule: "0 * * * *" }\n`);
+describe("the root file", () => {
+  const INIT = ["init", "--yes", "--no-bucket-check"];
+  const DRIFT = `drift: { schedule: "0 6 * * *" }\nrollouts: { schedule: "0 * * * *" }\n`;
+  /** The root and jobs an earlier plywood wrote: one file, whole. */
+  const old = async () => {
+    const r = await repo(DRIFT);
+    const { dir } = r;
+    writeFileSync(join(dir, ".gitlab-ci.yml"), "");
+    await r.again("ci", "--output", ".gitlab-ci.yml");
+    // The file a repository of an earlier plywood does not have, moved out of the way.
+    renameSync(join(dir, JOBS_FILE), join(dir, "unused.txt"));
+    return { ...r, file: join(dir, ".gitlab-ci.yml") };
+  };
+  const allStages = (dir: string) => [JOBS_FILE, ...readdirSync(dir).filter((n) => n.endsWith(".gitlab-ci.yml"))].flatMap((f) => (parseYAML(readFileSync(join(dir, f), "utf8")) as { stages?: string[] }).stages ?? []);
+
+  it("is the include alone in a new repository, and takes the files a person includes above it", async () => {
+    const { dir, again } = await repo(DRIFT);
     const file = join(dir, ".gitlab-ci.yml");
+    expect(parseYAML(readFileSync(file, "utf8"))).toEqual({ include: [{ local: JOBS_FILE }] });
+    // Added after plywood's, the waves file would hand the pipeline its own stages; the next ci puts plywood's last.
+    writeFileSync(file, `${readFileSync(file, "utf8")}  - local: pulumi-up.gitlab-ci.yml\n\nlint:\n  stage: test\n  script:\n    - npm run lint\n`);
+    expect((await again("ci")).join("\n")).not.toContain(MOVED);
+    expect(parseYAML(readFileSync(file, "utf8"))).toEqual({ include: [{ local: "pulumi-up.gitlab-ci.yml" }, { local: JOBS_FILE }], lint: { stage: "test", script: ["npm run lint"] } });
+    expect(stagesOf(dir)).toEqual(expect.arrayContaining(allStages(dir)));
+  }, 120_000);
+
+  it.each([["ci"], INIT])("of an earlier plywood keeps working, and the next %s moves the jobs out of it once, with the person's own kept", async (...command: string[]) => {
+    const { dir, again, file } = await old();
     const text = readFileSync(file, "utf8");
-    const own = "include:\n  - local: ci/lint.yml\n  - project: acme/ci\n    file: /scan.yml\n";
-    writeFileSync(file, `${text.replace(/^stages:\n/m, `${own}\nstages:\n  - lint\n`)}\nlint:\n  stage: lint\n  script:\n    - npm run lint\n`);
+    const before = parseYAML(text) as Record<string, unknown>;
+    const own = "include:\n  - local: pulumi-up.gitlab-ci.yml\n  - project: acme/ci\n    file: /scan.yml\n";
+    writeFileSync(file, `${text.replace(/^stages:\n/m, `${own}\nstages:\n  - lint\n`)}\n# Ours.\nlint:\n  stage: lint\n  script:\n    - npm run lint\n`);
+    const said = await again(...command);
+    const line = `${MOVED}; .gitlab-ci.yml keeps your lint, include:. Commit both files`;
+    expect(said.join("\n").split(line)).toHaveLength(2);
     const root = () => parseYAML(readFileSync(file, "utf8")) as { include: unknown; stages: string[]; lint?: unknown };
-    for (const command of [["ci"], ["init", "--yes", "--no-bucket-check"], ["ci"]]) {
-      await again(...command);
-      expect(root().include, command[0]).toEqual([{ local: "ci/lint.yml" }, { project: "acme/ci", file: "/scan.yml" }]);
-      expect(root().lint, command[0]).toEqual({ stage: "lint", script: ["npm run lint"] });
-      expect(root().stages, command[0]).toContain("lint");
-      // The root's stages replace each included file's own, so it names them all.
-      for (const f of readdirSync(dir).filter((n) => n.endsWith(".gitlab-ci.yml"))) {
-        const { stages = [] } = parseYAML(readFileSync(join(dir, f), "utf8")) as { stages?: string[] };
-        expect(root().stages, f).toEqual(expect.arrayContaining(stages));
-      }
+    const jobs = parseYAML(readFileSync(join(dir, JOBS_FILE), "utf8")) as Record<string, unknown>;
+    // Each job of the old root is in the included file, as it was.
+    expect(jobs).toEqual(before);
+    expect(Object.keys(root()).sort()).toEqual(["include", "lint", "stages"]);
+    const moved = readFileSync(file, "utf8");
+    for (const next of [["ci"], INIT, ["ci"]]) {
+      expect(root().include).toEqual([{ local: "pulumi-up.gitlab-ci.yml" }, { project: "acme/ci", file: "/scan.yml" }, { local: JOBS_FILE }]);
+      expect(root().lint).toEqual({ stage: "lint", script: ["npm run lint"] });
+      expect(stagesOf(dir)).toEqual(expect.arrayContaining(["lint", ...allStages(dir)]));
+      expect((await again(...next)).join("\n"), next[0]).not.toContain(MOVED);
+      expect(readFileSync(file, "utf8"), next[0]).toBe(moved);
     }
+  }, 120_000);
+
+  it("of an earlier plywood with no job of a person's becomes the include alone", async () => {
+    const { again, file } = await old();
+    expect((await again("ci")).filter((l) => l.startsWith(MOVED))).toEqual([`${MOVED}. Commit both files`]);
+    expect(parseYAML(readFileSync(file, "utf8"))).toEqual({ include: [{ local: JOBS_FILE }] });
   }, 120_000);
 });
 

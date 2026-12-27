@@ -34,7 +34,7 @@ identity:
       preview: { aws: "${ROLE}/pr-preview" }
       up: { aws: "${ROLE}/pr-up" }
 `;
-const FILES: Record<Forge, string[]> = { github: [".github/workflows/plywood.yml"], forgejo: [".forgejo/workflows/plywood.yml"], gitlab: [".gitlab/plywood.yml", ".gitlab-ci.yml"] };
+const FILES: Record<Forge, string[]> = { github: [".github/workflows/plywood.yml"], forgejo: [".forgejo/workflows/plywood.yml"], gitlab: [".gitlab/plywood.yml"] };
 
 /** The review stack jobs of the pull request workflow, by the name after the member's, and the workspace's `ci.prEnvironment`. */
 async function reviewJobs(forge: Forge, ephemeral: string): Promise<{ jobs: Record<string, Job>; declared: unknown }> {

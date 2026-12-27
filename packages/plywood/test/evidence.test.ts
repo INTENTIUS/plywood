@@ -301,7 +301,7 @@ async function generated(forge: "github" | "forgejo" | "gitlab", yml: string | u
 /** The waves workflow files chant writes for the spec. */
 const WAVES_FILE = /pulumi-up(\.gitlab-ci)?\.ya?ml$/;
 /** The pull request workflow, by forge. */
-const PR_FILE = { github: ".github/workflows/plywood.yml", gitlab: ".gitlab-ci.yml", forgejo: ".forgejo/workflows/plywood.yml" } as const;
+const PR_FILE = { github: ".github/workflows/plywood.yml", gitlab: ".gitlab/plywood.yml", forgejo: ".forgejo/workflows/plywood.yml" } as const;
 /** The files the key may change: plywood.yml itself, the waves spec, the waves workflows, the pull request workflow, chant's record of the files it generated, and the trust file. */
 const KEYED = (f: string) => f === "plywood.yml" || f === TRUST_FILE || f === ".chant/generated.json" || f.startsWith(".chant/op-waves/") || WAVES_FILE.test(f) || (Object.values(PR_FILE) as string[]).includes(f);
 

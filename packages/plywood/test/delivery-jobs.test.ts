@@ -91,7 +91,7 @@ describe("the request and rollout jobs", () => {
     const suffix = forge === "gitlab" ? ".gitlab-ci.yml" : ".yml";
     expect(readdirSync(out)).toEqual(expect.arrayContaining([`plywood-request${suffix}`, `plywood-rollout${suffix}`]));
     if (forge !== "gitlab") return;
-    const root = parseYAML(readFileSync(join(dir, ".gitlab-ci.yml"), "utf8")) as { stages: string[]; workflow: { rules: { if: string }[] } };
+    const root = parseYAML(readFileSync(join(dir, ".gitlab/plywood.yml"), "utf8")) as { stages: string[]; workflow: { rules: { if: string }[] } };
     expect(root.stages).toEqual(expect.arrayContaining(["request", "rollout"]));
     const rules = root.workflow.rules.map((r) => r.if).join("\n");
     for (const v of ["$CHANT_REQUEST_TEMPLATE", "$CHANT_ROLLOUT_PACKAGE", '$CHANT_SCHEDULED_OP == "plywood-rollout"']) expect(rules).toContain(v);

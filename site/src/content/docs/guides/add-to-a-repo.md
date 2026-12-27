@@ -14,7 +14,7 @@ npx plywood init
 1. Finds each `Pulumi.yaml` and lists its stacks from the `Pulumi.<stack>.yaml` files beside it.
 2. Writes `plywood.yml` with only the settings it could not read from the repository. A `plywood.yml` already there is kept as it is.
 3. Writes the environments to `promotion` in `plywood.yml`, first to last, in the order it reads from the stacks' names. Updates then come [from a release](/plywood/guides/deliver-by-release/) that each merge cuts.
-4. Renders the pipeline for the forge your `origin` remote names: `.github/workflows/plywood.yml`, `.gitlab-ci.yml` or `.forgejo/workflows/plywood.yml`, and the workflows that cut and promote a release beside it.
+4. Renders the pipeline for the forge your `origin` remote names: `.github/workflows/plywood.yml`, `.gitlab/plywood.yml` or `.forgejo/workflows/plywood.yml`, and the workflows that cut and promote a release beside it.
 5. Prints the secrets and settings left for you to add.
 
 A release moves through two environments or more. `init` keeps updates on merge where it finds a single one or a stack name it cannot place in the order, and it says why. It then writes one wave per environment to `.chant/op-waves/pulumi-up.spec.json`. The first wave is the canary. List the environments under `promotion` and run `init` again to settle a name it could not place.
@@ -50,14 +50,27 @@ Each environment's own gate also asks before a release enters it, unless its `ga
 | Forge | Pipeline file | Status |
 |---|---|---|
 | GitHub | `.github/workflows/plywood.yml` | `plywood/preview` check |
-| GitLab | `.gitlab-ci.yml` | `plywood/preview` external status |
+| GitLab | `.gitlab/plywood.yml` | `plywood/preview` external status |
 | Forgejo | `.forgejo/workflows/plywood.yml` | `plywood/preview` commit status |
 
 Make `plywood/preview` a required status on the default branch, or `chant/ref-gate` when `plywood.yml` has `evidence` ([Sign the checks](/plywood/guides/sign-checks/)). [plywood.yml](/plywood/reference/config/) lists every key.
 
+## The root file on GitLab
+
+GitLab reads `.gitlab-ci.yml`, which stays yours. plywood adds one include to it and writes its jobs to the file the include names:
+
+```yaml
+include:
+  - local: .gitlab/plywood.yml
+```
+
+`plywood ci` names each other file it writes, such as `pulumi-up.gitlab-ci.yml` with the waves. Include it too, above `.gitlab/plywood.yml`, because GitLab takes the `stages:` of the last file. When your root lists `stages:` of its own, add plywood's to them; `plywood ci` names the ones it needs.
+
+An earlier plywood wrote its jobs into `.gitlab-ci.yml` itself. That file works as it is. The next `plywood init` or `plywood ci` moves the jobs to `.gitlab/plywood.yml`, keeps your own jobs, `include:` and stages, and says so once. Commit both files.
+
 ## Comment commands on GitLab
 
-GitLab starts no pipeline on a merge request note, so the `.gitlab-ci.yml` that plywood writes has a `note-commands` job that reads the notes for you. It runs only in a pipeline of the default branch started with `CHANT_NOTE_COMMANDS=1`, one run at a time. Add a pipeline schedule for it under Build, Pipeline schedules:
+GitLab starts no pipeline on a merge request note, so the `.gitlab/plywood.yml` that plywood writes has a `note-commands` job that reads the notes for you. It runs only in a pipeline of the default branch started with `CHANT_NOTE_COMMANDS=1`, one run at a time. Add a pipeline schedule for it under Build, Pipeline schedules:
 
 - target branch: the default branch;
 - variable `CHANT_NOTE_COMMANDS` with the value `1`;

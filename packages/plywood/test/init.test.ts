@@ -250,7 +250,7 @@ describe("golden files", () => {
   it("writes the pipeline for the forge origin names", async () => {
     for (const [remote, file, forge] of [
       ["git@github.com:acme/shop.git", ".github/workflows/plywood.yml", "github"],
-      ["https://gitlab.com/acme/shop.git", ".gitlab-ci.yml", "gitlab"],
+      ["https://gitlab.com/acme/shop.git", ".gitlab/plywood.yml", "gitlab"],
       ["https://codeberg.org/acme/shop.git", ".forgejo/workflows/plywood.yml", "forgejo"],
     ] as const) {
       const chant = fakeChant();
@@ -287,7 +287,7 @@ describe("golden files", () => {
     const refused = await runInit(OPTS, EXIT, io(written));
     expect(refused.ok).toBe(false);
     expect(refused.notes.join("\n")).toContain("plywood.yml: locks.when is preview and the forge is GitLab");
-    expect(existsSync(join(written, ".gitlab-ci.yml"))).toBe(false);
+    for (const f of [".gitlab-ci.yml", ".gitlab/plywood.yml"]) expect(existsSync(join(written, f)), f).toBe(false);
     const unset = await runInit(OPTS, EXIT, io(repo("https://gitlab.com/acme/shop.git", ONE_PROJECT)));
     expect(unset.ok).toBe(true);
   });
@@ -479,10 +479,27 @@ describe("own jobs", () => {
   it("leaves the file as it was, with the reason, when chant's generator refuses", async () => {
     const root = mkdtempSync(join(tmpdir(), "plywood-own-"));
     writeFileSync(join(root, ".gitlab-ci.yml"), "old: true\n");
-    const r = await writeWorkflow({ root, forge: "gitlab", env: "production", output: ".gitlab-ci.yml", options: { ...options(), locks: "plan" } });
-    expect(r.status).toBe("failed");
-    expect(r.error).toBeTruthy();
-    expect(readFileSync(join(root, ".gitlab-ci.yml"), "utf8")).toBe("old: true\n");
+    for (const output of [".gitlab-ci.yml", ".gitlab/plywood.yml"]) {
+      const r = await writeWorkflow({ root, forge: "gitlab", env: "production", output, options: { ...options(), locks: "plan" } });
+      expect(r.status).toBe("failed");
+      expect(r.error).toBeTruthy();
+      expect(readFileSync(join(root, ".gitlab-ci.yml"), "utf8")).toBe("old: true\n");
+    }
+  });
+
+  it("adds its include to a person's root and changes no other line, and refuses a root whose stages leave plywood's out", async () => {
+    const root = mkdtempSync(join(tmpdir(), "plywood-own-"));
+    const file = join(root, ".gitlab-ci.yml");
+    const write = () => writeWorkflow({ root, forge: "gitlab", env: "production", output: ".gitlab/plywood.yml", options: options() });
+    writeFileSync(file, "stages: [test]\nunit-tests:\n  stage: test\n  script: [npm test]\n");
+    const refused = await write();
+    expect(refused).toMatchObject({ status: "failed", error: expect.stringContaining(".gitlab-ci.yml lists its own stages") });
+    expect(existsSync(join(root, ".gitlab/plywood.yml"))).toBe(false);
+    const own = "# Ours.\nunit-tests:\n  script: [npm test]\n";
+    writeFileSync(file, own);
+    expect(await write()).toMatchObject({ status: "written", kept: [], root: { file: ".gitlab-ci.yml", status: "written" } });
+    expect(readFileSync(file, "utf8")).toBe(own.replace("unit-tests", "include:\n  - local: .gitlab/plywood.yml\n\nunit-tests"));
+    expect(await write()).toMatchObject({ status: "unchanged", root: { status: "unchanged" } });
   });
 });
 

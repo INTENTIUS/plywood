@@ -579,6 +579,6 @@ export async function writeDriftJobs(chant: ChantProduct, forge: ForgeKind, doc:
     ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && (readFileSync(join(dir, f), "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${DRIFT_SPEC_FILE}`))
     : [];
   for (const f of files) io.err(`${PRODUCT} ci: drift job at ${join(outDir, f).replace(/^\.\//, "")} on ${settings.schedule}`);
-  if (files.length && forge === "gitlab") io.err(`${PRODUCT} ci: GitLab runs the drift job from a pipeline schedule; include the file from .gitlab-ci.yml and add a schedule`);
+  if (files.length && forge === "gitlab") io.err(`${PRODUCT} ci: GitLab runs the drift job from a pipeline schedule; include the file from .gitlab-ci.yml, above .gitlab/${PRODUCT}.yml, and add a schedule`);
   return table.done;
 }

@@ -23,7 +23,8 @@ import { productStatusContext, resolveProductWords, type CiProductStage } from "
 import { supported, type JobIdentity, type ProductCliResult, type ProductDeclaration, type ProductScenario, type RenderedProduct, type Support } from "@intentius/chant/product/contract";
 import { configSupport } from "@intentius/chant/product/conformance";
 import type { ForgeKind } from "./chant-product";
-import { applyWhenOf } from "./config/apply";
+import { applyWhenOf, MERGE_APPROVALS, mergeApprovalOf } from "./config/apply";
+import { defaultReviewTtl, REVIEW_IDENTITIES } from "./config/review-stacks";
 import { DEFAULT_APPROVAL, DEFAULT_GATE, quorumOf, RULES_DEFAULT_APPROVAL } from "./config/approval";
 import { DEFAULT_KEY_ENV } from "./config/agents";
 import { DEFAULT_DRIFT_RESPONSE } from "./config/drift";
@@ -32,6 +33,7 @@ import { defaultLocksWhen } from "./config/locks";
 import { templatesOf } from "./config/packages";
 import { NEW_REPLAN_JOB } from "./config/replan-job";
 import { main } from "./cli";
+import { jsonObject } from "./envelope";
 import { EXIT } from "./exit-codes";
 import { GUARD } from "./guard";
 import { DEFAULT_PROMOTE_APPROVAL, PROMOTE_APPROVALS } from "./config/stage";
@@ -70,6 +72,8 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.control import", "command.control retire", "command.control list", "command.control reconcile", "command.control reconcile write",
     "command.plan", "command.apply", "command.apply --wave", "command.drift", "command.check", "command.check --base", "command.write ci",
     "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.query", "command.audit", "command.guard",
+    // `guard install`, which this chant's contract lists with an empty name.
+    "command.",
   ),
   ...supported("command.config check --config", "command.config identities --config", "command.forge check --default-branch", "command.approve ephemeral"),
 
@@ -93,7 +97,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
 
   ...configSupport("plywood"),
   ...supported("config.apply.runtime.secrets", "config.apply.runtime.issuer"),
-  ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
+  ...supported("config.identity roles", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
   // Each wave job logs the link. The note job has the template too, for a report that names its trace; chant's `components pr-plan` names none.
   ...supported("config.telemetry.trace_url"),
   ...supported("config.release.first", "config.notify.relay_name", "config.environments.<name>.hooks.<when>"),
@@ -111,24 +115,23 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported("artifact.github workflow", "artifact.forgejo workflow", "artifact.gitlab pipeline", "artifact.stage graph", "artifact.agent guard"),
   ...supported("exit.table", "exit.help", "exit.usage", "exit.no arguments", "exit.drift", "exit.guard"),
 
-  // `status` names each code but 0, whose word waits on the ruling (src/envelope.ts); the suite records no value for plywood until then.
   ...supported("json.command", "json.schema", "json.status", "json.results", "json.error", "json.exit code", "json.ok", "json.status of 0"),
 
   "job.plan": { supported: true, except: { gitlab: MEMBER_JOBS } },
   "job.plan note": { supported: true, except: { gitlab: MEMBER_JOBS } },
   ...supported("job.replan", "job.replan note"),
   ...supported("status.plan", "status.apply", "status.approval", "status.lock"),
-  ...supported("credential.plan", "credential.plan note", "credential.apply", "credential.drift"),
-  // The review stack jobs log in only where a rule of identity.stacks names `pr-*` in its environments, and the suite's plywood.yml has none.
-  ...gap(14, "credential.ephemeral"),
+  ...supported("credential.plan", "credential.plan note", "credential.apply", "credential.drift", "credential.ephemeral"),
 };
 
 /**
- * What one approval of a promotion covers (`promote.approval`): `per-wave`
- * unless plywood.yml sets another, and plywood runs every value. What an
- * approval of a merged pull request covers is the words' `approval`.
+ * What one approval of a promotion covers (`promote.approval`), of a merged
+ * pull request (`apply.approval`), and when a review stack's job takes the up
+ * identity (`ephemeral.identity`). plywood runs every value of each.
  */
 const APPROVAL_COVERAGE = "stage.approval coverage";
+const MERGE_COVERAGE = "stage.merge approval coverage";
+const EPHEMERAL = "credential.ephemeral";
 
 /** The roles the rendered pipelines name, by the stage that takes them. */
 const PLAN_ROLE = "arn:aws:iam::111111111111:role/conformance-preview";
@@ -153,17 +156,22 @@ function plywoodConfig(scenario: ProductScenario): Record<string, unknown> {
   const { locks, ephemeral, ...rest } = structuredClone(scenario.config) as Record<string, Record<string, unknown> | undefined>;
   const word: Readonly<Record<string, string>> = WORDS.stages;
   const covers = scenario.applyMode === "release" ? scenario.rulings[APPROVAL_COVERAGE] : undefined;
+  const merge = scenario.rulings[MERGE_COVERAGE];
+  const identity = scenario.rulings[EPHEMERAL];
+  const roles = { [word.plan!]: { aws: PLAN_ROLE }, [word.apply!]: { aws: APPLY_ROLE } };
   return {
     forge: scenario.forge,
     stacks: { "shop/dev": {}, "shop/prod": {} },
     // As plywood init writes it for a new repository.
     replan_job: NEW_REPLAN_JOB,
-    identity: { [word.plan!]: { aws: PLAN_ROLE }, [word.apply!]: { aws: APPLY_ROLE } },
+    // A review stack's jobs log in only where a rule names `pr-*` in its environments.
+    identity: { ...roles, ...(ephemeral ? { stacks: { "shop/*": { ...roles, environments: ["pr-*"] } } } : {}) },
     ...rest,
+    ...(merge !== undefined ? { apply: { ...rest.apply, when: "merge", approval: merge } } : {}),
     ...(scenario.host !== undefined ? { apply: { ...rest.apply, runtime: { on: scenario.host } } } : {}),
     ...(covers !== undefined ? { promote: { approval: covers } } : {}),
     ...(locks ? { locks: { ...locks, ...(typeof locks.when === "string" ? { when: word[locks.when] ?? locks.when } : {}) } } : {}),
-    ...(ephemeral ? { ephemeral: { template: "shop/dev", ...ephemeral } } : {}),
+    ...(ephemeral ? { ephemeral: { template: "shop/dev", ...ephemeral, ...(identity !== undefined ? { identity } : {}) } } : {}),
   };
 }
 
@@ -198,7 +206,7 @@ async function render(forge: ForgeKind, scenario: ProductScenario): Promise<Rend
     if (r.code !== EXIT.done) throw new Error(`plywood ${argv.join(" ")} exits ${r.code}: ${r.stderr}`);
   }
   const files = filesUnder(root);
-  const jobs = new Map(Object.entries(files).filter(([f]) => /^\.(github|forgejo)\/workflows\/|gitlab-ci\.yml$/.test(f)).flatMap(([, text]) => [...jobBlocks(text, forge)]));
+  const jobs = new Map(Object.entries(files).filter(([f]) => /^\.(github|forgejo)\/workflows\/|gitlab-ci\.yml$|^\.gitlab\/plywood\.yml$/.test(f)).flatMap(([, text]) => [...jobBlocks(text, forge)]));
   const words = resolveProductWords(WORDS);
   const all = [...jobs.values()].join("\n");
   const held = (name: RegExp): JobIdentity | undefined => {
@@ -207,7 +215,11 @@ async function render(forge: ForgeKind, scenario: ProductScenario): Promise<Rend
   };
   // On a runtime the wave's first job decides it, with the preview identity, and the job after it starts the machine that updates.
   const applies = scenario.host === undefined ? /^wave-1/ : /^(promote-[^-]+-)?wave-1-.*-share-1$/;
-  const credentials = { plan: held(/(^|-)plan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(applies), drift: held(/drift/), ephemeral: held(/(^|-)env-up$/) };
+  // One job makes the review stack, or one plans it with the preview identity and the next updates it with the up identity.
+  const planned = held(/(^|-)env-plan$/);
+  const made = held(/(^|-)env-up$/);
+  const ephemeral = planned === undefined ? made : planned === "plan" && made === "apply" ? "plan-then-apply" : made;
+  const credentials = { plan: held(/(?<!env-)\bplan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(applies), drift: held(/drift/), ephemeral };
   return {
     jobs: [...jobs.keys()],
     statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),
@@ -232,13 +244,15 @@ export const declaration: ProductDeclaration = {
     "policy.engine": "conftest",
     ...Object.fromEntries(Object.entries(CHANT_RESPOND_DEFAULTS).map(([k, v]) => [`respond.${k}`, v])),
     "respond.drift": DEFAULT_DRIFT_RESPONSE,
-    "ephemeral.ttl": "72h",
+    "ephemeral.ttl": defaultReviewTtl(),
     "review.key_secret": DEFAULT_KEY_ENV,
     "review.timeout": 10,
     "agent.key_secret": DEFAULT_KEY_ENV,
     "templates.apps": templatesOf(config).apps,
     "templates.require": templatesOf(config).require,
-    // Choices no key sets.
+    // Choices no key of the vocabulary sets.
+    [MERGE_COVERAGE]: mergeApprovalOf(config),
+    "json.status of 0": jsonObject("check", EXIT.done).status,
     "stage.approval source with rules": RULES_DEFAULT_APPROVAL,
     "stage.drift issue per": "target",
     "stage.wave order": "environment",
@@ -250,7 +264,7 @@ export const declaration: ProductDeclaration = {
     "exit.drift": EXIT.drift,
     "exit.guard": GUARD.rules.wrapperExit,
   }),
-  choices: { [APPROVAL_COVERAGE]: PROMOTE_APPROVALS },
+  choices: { [APPROVAL_COVERAGE]: PROMOTE_APPROVALS, [MERGE_COVERAGE]: MERGE_APPROVALS, [EPHEMERAL]: REVIEW_IDENTITIES },
   cli: (argv, { cwd }) => run(argv, cwd),
   render: (forge, scenario) => render(forge as ForgeKind, scenario),
   manifests: [join(SRC, "../../../package.json"), join(SRC, "../package.json")],

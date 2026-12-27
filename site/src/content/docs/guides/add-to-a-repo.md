@@ -66,7 +66,7 @@ include:
 
 `plywood ci` names each other file it writes, such as `pulumi-up.gitlab-ci.yml` with the waves. Include it too, above `.gitlab/plywood.yml`, because GitLab takes the `stages:` of the last file. When your root lists `stages:` of its own, add plywood's to them; `plywood ci` names the ones it needs.
 
-An earlier plywood wrote its jobs into `.gitlab-ci.yml` itself. That file works as it is. The next `plywood init` or `plywood ci` moves the jobs to `.gitlab/plywood.yml`, keeps your own jobs, `include:` and stages, and says so once. Commit both files.
+An earlier plywood wrote its jobs into `.gitlab-ci.yml` itself. That file works as it is. The next `plywood init` or `plywood ci` moves the jobs to `.gitlab/plywood.yml` and says so once. Your own jobs stay in the root with their stages and your `include:`. Commit both files.
 
 ## Comment commands on GitLab
 

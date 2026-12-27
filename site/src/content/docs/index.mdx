@@ -53,6 +53,10 @@ plunge is the Pulumi fork from the team behind plywood. With `engine: plunge` in
 | A saved plan that carries the version of each record it read, so `up` refuses a record that moved after review | [Stages](/plywood/reference/stages/) |
 | Drift read one resource at a time, with no program run | [Turn on drift checks](/plywood/guides/turn-on-drift-checks/) |
 
+## A pipeline you own
+
+`init` writes the preview and update jobs into your repository as CI files with an approval gate between them. The jobs take the two cloud identities you name, so your ABAC policies on those identities apply to both. You set the gate and the environments in `plywood.yml`, and `plywood ci` keeps the jobs you add to the pull request workflow. Each change to the pipeline is a diff your team reviews. plywood adds no service.
+
 ## Security
 
 | Guard | In practice |

@@ -5,6 +5,21 @@ description: 'The reach of each job, starting with the preview job that runs the
 
 A Pulumi preview runs the program, so the preview job runs code from the pull request.
 
+## Own the pipeline
+
+The guards on this page are jobs in your repository and identities in your cloud account. plywood generates a clear starting point, and your team decides how each guard is set.
+
+| Pattern | Where you own it |
+|---|---|
+| Split jobs | `plan` runs the pull request's program, and `plan-note` writes the note with the base branch's code. Both are in the generated pipeline file |
+| Cloud identities | The preview and up identities are in your cloud account. `npx plywood config identities` prints the trust each one needs |
+| Approvals | Each approval is a record on your repository's `chant/lifecycle` branch, bound to the preview digest it was shown |
+| Update machine | `apply.runtime` names a profile in your `chant.config.ts`, and the machine runs in your own account |
+
+Branch protection and your identities' trust policies complete the setup.
+
+## Each job's reach
+
 The job names are the ones on GitHub and Forgejo. GitLab puts the member's name in front of most of them.
 
 | Job | Runs | Holds | Never holds |

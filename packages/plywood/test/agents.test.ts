@@ -61,7 +61,7 @@ describe("plywood mcp", () => {
   it("declares every tool read-only and names none as a write", async () => {
     const dir = repo("stacks:\n  shop/dev: { dir: shop }\n");
     const tools = plywoodMcpTools({ cwd: dir });
-    expect(tools.map((t) => t.name)).toEqual(["stacks", "settings", "tips", "verbs", "estate", "dora", "audit", "waiting"]);
+    expect(tools.map((t) => t.name)).toEqual(["stacks", "settings", "tips", "verbs", "templates", "estate", "dora", "audit", "waiting"]);
     expect(tools.every((t) => t.readOnly === true)).toBe(true);
     const write = /^(approve|apply|override|unlock|lock|merge|write|delete|push|commit|update|create|exec|init|generate|respond)/;
     expect(tools.filter((t) => write.test(t.name))).toEqual([]);
@@ -92,8 +92,8 @@ describe("plywood mcp --propose", () => {
     const hook = chant.calls[0]!.options!.mcp as ReturnType<typeof plywoodMcpHook>;
     expect(hook.readOnly).toBe(true);
     expect(hook.propose).toBe(true);
-    expect(listed(hook, dir, true)).toEqual(["plywood:stacks", "plywood:settings", "plywood:tips", "plywood:verbs", "plywood:estate", "plywood:dora", "plywood:audit", "plywood:waiting", "plywood:propose", "plywood:request_plan", "plywood:request_from_template"]);
-    expect(hook.instructions).toContain("refuses every call");
+    expect(listed(hook, dir, true)).toEqual(["plywood:stacks", "plywood:settings", "plywood:tips", "plywood:verbs", "plywood:templates", "plywood:estate", "plywood:dora", "plywood:audit", "plywood:waiting", "plywood:propose", "plywood:request_plan", "plywood:request_from_template"]);
+    expect(hook.instructions).toContain("may open a pull request or comment on one, and nothing else");
     expect(out.stdout).toEqual([]);
   });
 
@@ -158,7 +158,7 @@ describe("the review agent", () => {
 });
 
 describe("the agent guard (chant's, chant#4770)", () => {
-  const refused = ["pulumi up", "pulumi up --yes --stack dev", "cd shop && pulumi -C infra up", "npx plunge up", "FOO=1 pulumi destroy -y", "/usr/local/bin/pulumi update", "env -i pulumi up", "bash -c 'pulumi up'", "plywood up --pr 3", "plywood approve up --plan sha256:x", "plywood drift --respond up"];
+  const refused = ["pulumi up", "pulumi up --yes --stack dev", "cd shop && pulumi -C infra up", "npx plunge up", "FOO=1 pulumi destroy -y", "/usr/local/bin/pulumi update", "env -i pulumi up", "bash -c 'pulumi up'", "plywood up --pr 3", "plywood approve up --plan sha256:x", "plywood drift --respond up", "plywood state unlock shop/dev", "plywood cancel shop/dev"];
   const allowed = ["pulumi preview", "pulumi stack ls", "plunge drift --resource urn:x", "git commit -m 'pulumi up later'", "plywood preview", "plywood drift", "echo pulumi"];
 
   it("refuses an update, destroy or plywood's own applying verbs, and lets every read through", async () => {

@@ -1,5 +1,5 @@
 /**
- * `plywood estate [--report-url <url>] [--prefix <p>] [--file <plywood.yml>]
+ * `plywood estate [--bucket <url>] [--prefix <p>] [--file <plywood.yml>]
  * [--fail-overdue] [--json]`: the estate page, the overdue drift checks and
  * the delivery metrics, read from the workspace ledger by chant
  * (`@intentius/chant/ci-estate`, chant#4612). plywood keeps no row and no
@@ -7,7 +7,7 @@
  * schedules to judge (one `plywood-drift-<stack>` Op per stack on
  * `drift.schedule`).
  *
- * With a report URL (`--report-url`, else plywood.yml's `reports.bucket`, chant's
+ * With a reports bucket (`--bucket`, `--report-url` before, else plywood.yml's `reports.bucket`, chant's
  * `ci.reportUrl`) chant writes `estate.json`, `estate.html` and `dora.json`
  * under `<prefix>/` (default `estate`) through the report store
  * (chant#4554), under the neutral schema ids `chant.estate/v1` and
@@ -74,7 +74,7 @@ export async function estate(args: string[], json: boolean, table: ExitTable, io
   const failOverdue = args.includes("--fail-overdue");
   let rest = args.filter((a) => a !== "--fail-overdue");
   const flags: Record<string, string | undefined> = {};
-  for (const flag of ["--file", "--report-url", "--prefix"]) {
+  for (const flag of ["--file", "--bucket", "--prefix"]) {
     const f = takeFlag(rest, flag);
     if (f.missing) return usage(`${flag} takes a value`, table, io);
     flags[flag] = f.value;
@@ -99,11 +99,11 @@ export async function estate(args: string[], json: boolean, table: ExitTable, io
   const root = path ? dirname(path) : io.cwd;
   const { load, words, built } = await ledgerEstate(root, config);
 
-  const url = flags["--report-url"] ?? (config ? toChantSettings(config).ci.reportUrl : undefined);
+  const url = flags["--bucket"] ?? (config ? toChantSettings(config).ci.reportUrl : undefined);
   let written: { keys: string[]; metrics?: unknown } | undefined;
   let audit: { key: string; added: number } | undefined;
   if (url) {
-    const target = chant.parseReportUrl(url, flags["--report-url"] ? "--report-url" : "reports.bucket");
+    const target = chant.parseReportUrl(url, flags["--bucket"] ? "--bucket" : "reports.bucket");
     if (target && typeof target === "object" && "error" in target) return usage(String((target as { error: unknown }).error), table, io);
     written = await chant.writeEstate(built, { put: chant.reportPut(target), words, env: io.env, ...(flags["--prefix"] ? { prefix: flags["--prefix"] } : {}) });
     // The audit record: every approval, override and update on the gate ledger, as chant.audit/v1 lines.
@@ -121,6 +121,6 @@ export async function estate(args: string[], json: boolean, table: ExitTable, io
   for (const o of built.overdue) io.out(`  ${o.message}`);
   if (written) io.out(`  wrote ${written.keys.join(", ")} under ${url}`);
   if (audit) io.out(`  ${audit.added} new line${audit.added === 1 ? "" : "s"} in ${audit.key}`);
-  if (!written) io.out(`  no report URL (reports.bucket or --report-url), so nothing was written`);
+  if (!written) io.out(`  no reports bucket (reports.bucket or --bucket), so nothing was written`);
   return code;
 }

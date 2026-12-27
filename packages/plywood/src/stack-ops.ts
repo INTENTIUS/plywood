@@ -1,15 +1,17 @@
 /**
- * Stack operations behind a gate (plywood#16): `plywood export`, `cancel`,
- * `move` and `rollback`. plywood holds the verbs and the text; chant's
- * pulumi lexicon runs each one (chant#4578, #4542, #4562):
+ * Stack operations behind a gate (plywood#16): `plywood state export`,
+ * `state unlock`, `move` and `rollback`. plywood holds the verbs and the
+ * text; chant's pulumi lexicon runs each one (chant#4578, #4542, #4562).
+ * `export` and `cancel` are the first two's older names, which src/cli.ts
+ * still reads.
  *
- *   plywood export <stack> --out <file> [--version <n>]
+ *   plywood state export <stack> --out <file> [--version <n>]
  *       gatedStackExport: a gated request `stack-export` on the workspace
  *       ledger. Once a second person approves it, `stack export` runs and
  *       the file lands mode 600 at --out on the requester's machine. chant
  *       refuses it in CI, inside a git working tree, and over a file that
  *       exists, before anything is asked.
- *   plywood cancel <stack> --lock <id>
+ *   plywood state unlock <stack> --lock <id>
  *       gatedStackCancel: `stack-cancel` of that lock id. After the approval
  *       chant checks the stack still holds that lock, then runs `pulumi
  *       cancel --yes`. A plunge stack is refused: plunge keeps no stack lock.
@@ -251,8 +253,16 @@ export function commonFlags(args: string[]): { by?: string; dir?: string; rest: 
   return { by: by.value, dir: dir.value, rest: dir.rest };
 }
 
+/** `plywood state export|unlock ...`. */
+export async function stackState(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub === "export") return exportStack(rest, json, table, io);
+  if (sub === "unlock") return unlockStack(rest, json, table, io);
+  return usage(`state takes export or unlock: ${STACK_OP_WORDS.usage["state export"]}, or ${STACK_OP_WORDS.usage["state unlock"]}`, table, io);
+}
+
 /**
- * `plywood export <stack> --out <file> [--version <n>] [--by <name>] [--dir
+ * `plywood state export <stack> --out <file> [--version <n>] [--by <name>] [--dir
  * <path>] [--json]`. `--version` is an update number on a backend that
  * numbers its updates (Pulumi Cloud), else the `sha256:` digest of the
  * export; chant's default is the version the stack holds now.
@@ -265,10 +275,10 @@ export async function exportStack(args: string[], json: boolean, table: ExitTabl
   const version = takeFlag(out.rest, "--version");
   if (version.missing) return usage("--version takes the update number, or the sha256: digest of an export, that the stack holds now", table, io);
   const extra = version.rest.filter((a) => a.startsWith("-"));
-  if (extra.length) return usage(`export does not take ${extra.join(" ")}`, table, io);
+  if (extra.length) return usage(`state export does not take ${extra.join(" ")}`, table, io);
   const named = positionals(version.rest);
-  if (named.length !== 1) return usage(`export takes one stack: ${STACK_OP_WORDS.usage.export}`, table, io);
-  if (!out.value) return usage(`export needs --out <file>, a path on your machine outside every git working tree: ${STACK_OP_WORDS.usage.export}`, table, io);
+  if (named.length !== 1) return usage(`state export takes one stack: ${STACK_OP_WORDS.usage["state export"]}`, table, io);
+  if (!out.value) return usage(`state export needs --out <file>, a path on your machine outside every git working tree: ${STACK_OP_WORDS.usage["state export"]}`, table, io);
   const read = readConfig(io.cwd);
   if ("error" in read) return usage(read.error, table, io);
   const stack = resolveStack(read.config, read.path, named[0]!, common.dir);
@@ -276,12 +286,12 @@ export async function exportStack(args: string[], json: boolean, table: ExitTabl
   useBackend([stack], io.env);
   const rules = requestRules(read.config);
   const outFile = resolve(io.cwd, out.value);
-  return runRequest("export", json, table, io, async (ops) => {
+  return runRequest("state export", json, table, io, async (ops) => {
     const outcome = await ops.gatedStackExport({
       ...requestCommon(common.by, rules, io),
       dir: stack.dir, stack: stack.stack, out: outFile, ...(version.value ? { version: version.value } : {}), ...(stack.engine ? { engine: stack.engine } : {}),
     });
-    return reportOutcome("export", outcome, stack.stack, (r: PulumiStackExportResult) => STACK_OP_WORDS.exported(stack.key, r), json, table, io);
+    return reportOutcome("state export", outcome, stack.stack, (r: PulumiStackExportResult) => STACK_OP_WORDS.exported(stack.key, r), json, table, io);
   });
 }
 
@@ -300,16 +310,16 @@ export function cancelForge(config: PlywoodConfig, root: string): ForgeTargetOpt
   return { ...(kind ? { kind } : {}), ...(url ? { url } : {}) };
 }
 
-/** `plywood cancel <stack> --lock <id> [--by <name>] [--dir <path>] [--json]`. */
-export async function cancelStack(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
+/** `plywood state unlock <stack> --lock <id> [--by <name>] [--dir <path>] [--json]`. */
+export async function unlockStack(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
   const common = commonFlags(args);
   if (common.missing) return usage(`${common.missing} takes a value`, table, io);
   const lock = takeFlag(common.rest, "--lock");
   if (lock.missing) return usage("--lock takes the lock id", table, io);
   const extra = lock.rest.filter((a) => a.startsWith("-"));
-  if (extra.length) return usage(`cancel does not take ${extra.join(" ")}`, table, io);
+  if (extra.length) return usage(`state unlock does not take ${extra.join(" ")}`, table, io);
   const named = positionals(lock.rest);
-  if (named.length !== 1) return usage(`cancel takes one stack: ${STACK_OP_WORDS.usage.cancel}`, table, io);
+  if (named.length !== 1) return usage(`state unlock takes one stack: ${STACK_OP_WORDS.usage["state unlock"]}`, table, io);
   const read = readConfig(io.cwd);
   if ("error" in read) return usage(read.error, table, io);
   const stack = resolveStack(read.config, read.path, named[0]!, common.dir);
@@ -319,15 +329,15 @@ export async function cancelStack(args: string[], json: boolean, table: ExitTabl
   const ops = await chantStackOps();
   const lockId = await ops.pulumiStackLockToCancel(lock.value, { dir: stack.dir, stack: stack.stack, project: stack.project, ...(stack.engine ? { engine: stack.engine } : {}), env: io.env });
   if ("refusal" in lockId) return usage(lockRefusal(lockId, stack.stack), table, io);
-  if (lockId.read && !json) io.err(`${PRODUCT} cancel: ${stack.key} holds lock ${lockId.lockId}`);
+  if (lockId.read && !json) io.err(`${PRODUCT} state unlock: ${stack.key} holds lock ${lockId.lockId}`);
   const rules = requestRules(read.config);
-  return runRequest("cancel", json, table, io, async (ops) => {
+  return runRequest("state unlock", json, table, io, async (ops) => {
     const outcome = await ops.gatedStackCancel({
       ...requestCommon(common.by, rules, io),
       dir: stack.dir, stack: stack.stack, lockId: lockId.lockId, project: stack.project, ...(stack.engine ? { engine: stack.engine } : {}),
       forge: cancelForge(read.config, dirname(read.path)),
     });
-    return reportOutcome("cancel", outcome, stack.stack, (r) => STACK_OP_WORDS.cancelled(stack.key, lockId.lockId, r.lockChecked), json, table, io);
+    return reportOutcome("state unlock", outcome, stack.stack, (r) => STACK_OP_WORDS.cancelled(stack.key, lockId.lockId, r.lockChecked), json, table, io);
   });
 }
 
@@ -383,7 +393,7 @@ export async function moveStack(args: string[], json: boolean, table: ExitTable,
 
 /** `plywood move <stack> --onto plunge`: chant's adopt Op, as plywood init wrote it (chant#4562). */
 async function moveOntoPlunge(engine: string, args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
-  if (engine !== "plunge") return usage(`--onto takes plunge, not '${engine}'; a move between backends is an export and an import (see '${PRODUCT} export')`, table, io);
+  if (engine !== "plunge") return usage(`--onto takes plunge, not '${engine}'; a move between backends is an export and an import (see '${PRODUCT} state export')`, table, io);
   const extra = args.filter((a) => a.startsWith("-"));
   if (extra.length) return usage(`move --onto does not take ${extra.join(" ")}`, table, io);
   const named = positionals(args);

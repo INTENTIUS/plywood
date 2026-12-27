@@ -1,5 +1,5 @@
 /**
- * `plywood init --from pulumi-actions`: GitHub Actions workflows that use
+ * `plywood import pulumi-actions`: GitHub Actions workflows that use
  * `pulumi/actions`. Each step's inputs, as the action names them:
  *
  *   stack-name      the stack, `org/stack` or `stack`; the project comes from
@@ -36,7 +36,7 @@ const WHY: Readonly<Record<string, string>> = {
   plan: "plywood's update applies the preview its approval names, through chant",
 };
 
-/** The pulumi/actions workflow files: those `--from` named, else every one in the forge workflow directories. */
+/** The pulumi/actions workflow files: those the command named, else every one in the forge workflow directories. */
 export function pulumiActionsFiles(root: string, named: readonly string[]): string[] {
   if (named.length) return [...named];
   const out: string[] = [];

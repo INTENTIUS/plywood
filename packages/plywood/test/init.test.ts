@@ -368,7 +368,7 @@ describe("a new repository's delivery (plywood#192)", () => {
     expect(notes).toContain("--env production: updates come from a release, and the pull request jobs plan in dev");
   });
 
-  it("keeps the delivery --from reads", async () => {
+  it("keeps the delivery an import reads", async () => {
     const step = (branch: string, on: string) => `on:\n  ${on}\njobs:\n  up:\n    steps:\n${["dev", "prod"].map((s) => `      - uses: pulumi/actions@v6\n        with: { command: up, stack-name: ${s}, work-dir: infra }\n`).join("")}`.replace("BRANCH", branch);
     const files = (text: string) => ({ "infra/Pulumi.yaml": "name: shop\nruntime: yaml\n", "infra/Pulumi.dev.yaml": "", "infra/Pulumi.prod.yaml": "", ".github/workflows/up.yml": text });
     const from = { from: { source: "pulumi-actions" as const, files: [] } };
@@ -379,7 +379,7 @@ describe("a new repository's delivery (plywood#192)", () => {
     expect(main.doc).toMatchObject({ apply: { when: "release" }, promotion: ["dev", "prod"], branches: { main: ["shop/dev", "shop/prod"] } });
     const other = await init(files(step("live", "push: { branches: [BRANCH] }")), from);
     expect(other.doc).not.toHaveProperty("promotion");
-    expect(other.notes).toContain("--from has stacks that update from live, and a release is cut from main");
+    expect(other.notes).toContain("the imported settings have stacks that update from live, and a release is cut from main");
   }, 60_000);
 });
 

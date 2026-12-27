@@ -1,5 +1,5 @@
 /**
- * What each importer gives `plywood init --from` (plywood#21): plywood.yml
+ * What each importer gives `plywood import` (plywood#21): plywood.yml
  * keys, and every setting of the source it could not carry, by name.
  * Importers read files in the repository and nothing else: no API call,
  * no engine, no git.
@@ -35,7 +35,7 @@ export interface ImportResult {
   notes: string[];
 }
 
-/** An importer: the repository, what init detected, and the files `--from` named (empty: the source's usual places). */
+/** An importer: the repository, what init detected, and the files the command named (empty: the source's usual places). */
 export type Importer = (root: string, detected: Detected, files: readonly string[]) => ImportResult;
 
 /** A YAML or JSON file in the repository, parsed. */
@@ -96,7 +96,7 @@ export function mergeKeys(base: RawConfig, over: RawConfig): RawConfig {
 
 /** The lines init prints for an import. */
 export function importLines(r: ImportResult): string[] {
-  const out = [`--from ${r.source}: read ${r.files.length ? r.files.join(", ") : "no file"}`];
+  const out = [`import ${r.source}: read ${r.files.length ? r.files.join(", ") : "no file"}`];
   for (const n of r.notes) out.push(`  ${n}`);
   if (r.unsupported.length) out.push(`  ${r.unsupported.length} setting${r.unsupported.length === 1 ? "" : "s"} not carried:`);
   for (const u of r.unsupported) out.push(`    ${u.file}: ${u.setting}: ${u.why}`);

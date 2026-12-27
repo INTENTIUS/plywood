@@ -1,10 +1,10 @@
 /**
- * `plywood init --from deployments`: Pulumi Deployments settings the user
+ * `plywood import deployments`: Pulumi Deployments settings the user
  * exported, read from the repository. No API call is made. The file is
  * `Pulumi.<stack>.deploy.yaml` beside the project's Pulumi.yaml (as
  * `pulumi deployment settings pull` writes it, under `settings:`), or the
- * same name with `.json` for the REST API's response body; `--from
- * deployments=<file>` names one.
+ * same name with `.json` for the REST API's response body; `import
+ * deployments <file>` names one.
  *
  *   sourceContext.git.repoDir        stacks.<key>.dir
  *   sourceContext.git.branch         branches.<branch>

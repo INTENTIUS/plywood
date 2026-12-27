@@ -1,5 +1,5 @@
 /**
- * `plywood init --from env0`: env0's files in the repository.
+ * `plywood import env0`: env0's files in the repository.
  *
  *   env0.workflow.yml   a workflow's environments and their `needs`: each
  *                       environment whose name, or `templateName`, matches a

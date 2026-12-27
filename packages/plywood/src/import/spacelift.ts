@@ -1,5 +1,5 @@
 /**
- * `plywood init --from spacelift`: `.spacelift/config.yml` (version 1),
+ * `plywood import spacelift`: `.spacelift/config.yml` (version 1),
  * the stack settings Spacelift reads from the repository. A stack's branch,
  * autodeploy and policies live in Spacelift itself, so they are not here to
  * read. Each stack, with `stack_defaults` laid under it:

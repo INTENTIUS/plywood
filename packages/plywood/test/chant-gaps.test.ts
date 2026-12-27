@@ -238,7 +238,7 @@ describe("plywood estate on chant#4612", () => {
   it("refuses a report URL chant cannot read", async () => {
     const { fake } = fakeEstate();
     setChantEstateForTests(fake);
-    expect(await estate(["--report-url", "ftp://x"], false, EXIT, io(repo({ "plywood.yml": DRIFT_YML })).stageIo)).toBe(EXIT.failed);
+    expect(await estate(["--bucket", "ftp://x"], false, EXIT, io(repo({ "plywood.yml": DRIFT_YML })).stageIo)).toBe(EXIT.failed);
   });
 
   it("imports chant's estate from the pinned chant, with no feature-detect", async () => {

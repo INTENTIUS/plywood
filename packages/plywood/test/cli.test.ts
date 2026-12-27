@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { CHANT_DEFAULTS } from "./chant-defaults";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -58,6 +59,33 @@ describe("plywood CLI", () => {
     await main(["config", "check", "--config", file, "--json"], now);
     expect(now.stderr).toEqual([]);
     expect(helpText()).not.toContain("config check [--file");
+  });
+
+  it("reads the older command names, says the new one, and runs it", async () => {
+    // Outside a repository each command stops at its first check, whose words are the new command's.
+    const was = process.cwd();
+    process.chdir(mkdtempSync(join(tmpdir(), "plywood-cli-")));
+    try {
+      for (const [line, notice, said] of [
+        [["export", "shop/dev"], "'export' is now 'state export'", "state export needs --out"],
+        [["cancel", "shop/dev", "--lock"], "'cancel' is now 'state unlock'", "--lock takes the lock id"],
+        [["init", "--from", "ci.yml"], "'init --from' is now 'import'", "ci.yml is not one of pulumi-actions"],
+        [["init", "--dry-run", "--from=ci.yml"], "'init --from' is now 'import'", "ci.yml is not one of pulumi-actions"],
+        [["estate", "--report-url", "ftp://x"], "--report-url is now --bucket", "ftp://x"],
+        [["control", "put", "defaults", "--file"], "--file is now --settings", "--settings, --approver"],
+      ] as const) {
+        const io = capture();
+        expect(await main([...line], io), line.join(" ")).toBe(EXIT.failed);
+        expect(io.stderr[0]).toBe(`plywood: ${notice}`);
+        expect(io.stderr.join("\n")).toContain(said);
+      }
+      const unknown = capture();
+      expect(await main(["state", "list"], unknown)).toBe(EXIT.failed);
+      expect(unknown.stderr).toEqual([expect.stringContaining("state takes export or unlock")]);
+    } finally {
+      process.chdir(was);
+    }
+    for (const name of ["state export <stack>", "state unlock <stack>", "import <source>", "estate [--bucket", "[--settings <yml>]"]) expect(helpText()).toContain(name);
   });
 
   it("holds a command's fields under results and, as before, beside the envelope", () => {

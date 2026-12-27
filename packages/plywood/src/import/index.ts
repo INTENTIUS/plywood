@@ -1,18 +1,21 @@
 /**
- * The importers behind `plywood init --from` (plywood#21), one per source:
+ * The importers behind `plywood import` (plywood#21), one per source:
  *
  *   pulumi-actions  GitHub Actions workflows using pulumi/actions (./pulumi-actions.ts)
  *   deployments     Pulumi Deployments settings files the user exported (./deployments.ts)
  *   spacelift       .spacelift/config.yml (./spacelift.ts)
  *   env0            env0.workflow.yml and env0.yml (./env0.ts)
  *
- * `--from` takes a source's name (its files are found where the source keeps
- * them), `<source>=<file>[,<file>]`, or a file, whose source its path says.
+ * The command takes a source's name (its files are found where the source
+ * keeps them) with the files to read when they are elsewhere, or a file
+ * alone, whose source its path says. `init --from`, its older name, writes
+ * a source and its files as `<source>=<file>[,<file>]`, which is read too.
  * Each importer reads files in the repository only and returns plywood.yml
  * keys and the settings it could not carry, by name.
  */
 import { basename } from "node:path";
 import type { Detected } from "../init/detect";
+import { PRODUCT } from "../words";
 import { importDeployments } from "./deployments";
 import { importEnv0 } from "./env0";
 import { importPulumiActions } from "./pulumi-actions";
@@ -43,22 +46,22 @@ export function sourceOfFile(file: string): ImportSource | undefined {
   return undefined;
 }
 
-/** `--from`'s value, or why it is not one. */
+/** A source and its files (`<source>[=<file>[,<file>]]`), or a file, or why it is neither. */
 export function parseFrom(value: string): FromFlag | { error: string } {
   const eq = value.indexOf("=");
   const head = eq >= 0 ? value.slice(0, eq) : value;
   if ((IMPORT_SOURCES as readonly string[]).includes(head)) {
     const files = eq >= 0 ? value.slice(eq + 1).split(",").map((f) => f.trim().replace(/^\.\//, "")).filter(Boolean) : [];
-    if (eq >= 0 && files.length === 0) return { error: `--from ${head}= names no file` };
+    if (eq >= 0 && files.length === 0) return { error: `import ${head}= names no file` };
     return { source: head as ImportSource, files };
   }
   const file = value.replace(/^\.\//, "");
   const source = sourceOfFile(file);
-  if (!source) return { error: `--from ${value} is not one of ${IMPORT_SOURCES.join(", ")}, and its path names none; give <source>=${value}` };
+  if (!source) return { error: `${value} is not one of ${IMPORT_SOURCES.join(", ")}, and its path names none; run '${PRODUCT} import <source> ${value}'` };
   return { source, files: [file] };
 }
 
-/** Runs the importer `--from` names. */
+/** Runs the importer `from` names. */
 export function runImport(root: string, detected: Detected, from: FromFlag): ImportResult {
   try {
     return IMPORTERS[from.source](root, detected, from.files);

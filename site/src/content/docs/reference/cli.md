@@ -9,8 +9,8 @@ Every command takes `--json`, which prints one JSON object on stdout in place of
 
 | Command | Does |
 |---|---|
-| `plywood init [--preset <name>] [--gate <when>] [--engine pulumi\|plunge] [--forge <kind>] [--env <env>] [--from <source>[=<file>]] [--no-bucket-check] [--dry-run] [--yes]` | writes `plywood.yml`, the stacks and the workflows, from the repository; `--preset` is `release` (the default), `merge`, `before-merge` or `approve-all` |
-| `plywood init --from <source>` | reads `pulumi-actions`, `deployments`, `spacelift` or `env0` settings into `plywood.yml` |
+| `plywood init [--preset <name>] [--gate <when>] [--engine pulumi\|plunge] [--forge <kind>] [--env <env>] [--no-bucket-check] [--dry-run] [--yes]` | writes `plywood.yml`, the stacks and the workflows, from the repository; `--preset` is `release` (the default), `merge`, `before-merge` or `approve-all` |
+| `plywood import <source> [<file>...]` | runs `init` with `plywood.yml` read from `pulumi-actions`, `deployments`, `spacelift` or `env0` settings; a file alone names its source by its path, and the flags are `init`'s |
 | `plywood init --print-prompt` | prints the prompt that has a coding agent set plywood up |
 | `plywood upgrade [<version>] [--chant <version>] [--forge <kind>] [--env <env>] [--no-install] [--dry-run]` | moves `@intentius/plywood` and the chant packages to a release, installs them, and writes the workflow again |
 | `plywood ci [--forge <kind>] [--env <env>] [--output <file>] [--dry-run]` | writes the pull request workflow, and a file for each other job `plywood.yml` asks for |
@@ -18,7 +18,7 @@ Every command takes `--json`, which prints one JSON object on stdout in place of
 | `plywood config identities [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>]` | prints the preview and up identity each stack takes, per cloud, and the trust to set for each: an AWS trust policy, a Google Cloud attribute condition, Azure federated credentials and Pulumi Cloud's allowed subjects. Under `apply.runtime` it prints the identity of the machine that updates each stack. The repository is the `origin` remote's unless `--repo` names it, and the default branch is `main` unless `--default-branch` does |
 | `plywood forge check [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>] [--require-clouds]` | prints the identities next to the forge, cloud and Pulumi Cloud setup |
 
-These three commands also accept their earlier flags: `--file` for `--config`, and `--branch` for `--default-branch`. plywood then names the new flag on stderr.
+plywood also accepts the [earlier names](#earlier-names) of some commands and flags.
 
 ## Stages
 
@@ -46,8 +46,8 @@ Each one is a request on the workspace ledger and runs once a second person appr
 
 | Command | Does |
 |---|---|
-| `plywood export <stack> --out <file> [--version <n>]` | writes the stack's export, or the version `--version` names, to a file on your machine |
-| `plywood cancel <stack> [--lock <id>]` | releases a stuck stack lock; on a `file://` backend it reads the id. It reads the forge's runs first and exits `held` while one that may hold the lock is still running |
+| `plywood state export <stack> --out <file> [--version <n>]` | writes the stack's export, or the version `--version` names, to a file on your machine |
+| `plywood state unlock <stack> [--lock <id>]` | releases a stuck stack lock; on a `file://` backend it reads the id. It reads the forge's runs first and exits `held` while one that may hold the lock is still running |
 | `plywood move <urn>... --from <stack> --to <stack>` | moves resources between stacks; both stacks then preview no change |
 | `plywood promote --to <env> [--release <name>] [--from <env>] [--allow-skip] [--checkout-release] [--dry-run]` | carries a release into an environment of `promotion`: previews it against that environment's stacks, waits at the gates that ask, then updates them in waves. With `apply.when: merge` the merge updates the first environment, and a promote starts from the second. `--from` defaults to the environment before `--to`, and skipping one needs `--allow-skip`. The waves run on the commit the release was cut from. From a later commit the promote exits 1, and `--checkout-release` checks that commit out for the waves and then puts your checkout back |
 | `plywood rollback <stack> [--digest <d>]` or `plywood rollback <env> --release <name>` | previews a release's program, then updates behind its gate. With `--release` the positional is an environment, and `--env <env>` is its alias; without it the positional is a stack |
@@ -60,7 +60,7 @@ Each one is a request on the workspace ledger and runs once a second person appr
 | `plywood audit [approvals\|updates\|runs\|review-stacks] [--stack <s>] [--since <t>] [--where <f>=<v>]...` | prints the workspace ledger's rows |
 | `plywood audit record [--bucket <url>] [--since <t>]` | prints the `chant.audit/v1` lines of `audit.jsonl` in the reports bucket |
 | `plywood query "<sql>"` | runs SQL over the ledger's tables |
-| `plywood estate [--report-url <url>] [--prefix <p>] [--fail-overdue]` | writes the estate page, with overdue drift checks and delivery metrics, and appends new ledger events to `audit.jsonl` in the reports bucket |
+| `plywood estate [--bucket <url>] [--prefix <p>] [--fail-overdue]` | writes the estate page, with overdue drift checks and delivery metrics, and appends new ledger events to `audit.jsonl` in the reports bucket |
 | `plywood notify relay` | receives Approve clicks from Slack and Teams and records them |
 
 ## Control repo
@@ -68,7 +68,7 @@ Each one is a request on the workspace ledger and runs once a second person appr
 | Command | Does |
 |---|---|
 | `plywood control init [--forge <kind>]` | writes, in the control repo, the workflow that runs each repository's dependents |
-| `plywood control put <host/owner/name>\|defaults [--approver <glob>=<role>[:<n>]]... [--pin <tool>=<v>]... [--file <yml>]` | sets one entry's approvers and pins on the control repo's ledger |
+| `plywood control put <host/owner/name>\|defaults [--approver <glob>=<role>[:<n>]]... [--pin <tool>=<v>]... [--settings <yml>]` | sets one entry's approvers and pins on the control repo's ledger; `--settings` reads more keys from a file |
 | `plywood control import <yml>`, `control list`, `control retire <host/owner/name>` | loads, lists and retires entries |
 | `plywood control reconcile [--apply] [--project <key>]` | opens a pull request in each repository with its `plywood.yml` from its entry |
 | `plywood control dispatch [--sha <sha>]` | tells the control repo in `plywood.yml` that this commit applied |
@@ -114,6 +114,21 @@ The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood 
 | `/plywood up [wave]` | updates from the pull request, with `apply.when: pull-request` |
 | `/plywood lock`, `/plywood unlock` | takes or frees the pull request's locks |
 | `/plywood agent <ask>` | hands the ask to the agent, with `agent.comment: true`; on GitLab the [note-commands job](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) reads the note and starts it |
+
+## Earlier names
+
+A script that uses one of these runs as before, and plywood names the new one on stderr.
+
+| Earlier | Now |
+|---|---|
+| `plywood export` | `plywood state export` |
+| `plywood cancel` | `plywood state unlock` |
+| `plywood init --from <source>[=<file>]` | `plywood import <source> [<file>...]` |
+| `plywood estate --report-url` | `plywood estate --bucket` |
+| `plywood control put --file` | `plywood control put --settings` |
+| `--file` on `config check`, `config identities` and `forge check` | `--config` |
+| `--branch` on `config identities` and `forge check` | `--default-branch` |
+| `plywood approve review` | `plywood approve ephemeral` |
 
 ## JSON output
 

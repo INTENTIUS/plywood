@@ -132,7 +132,7 @@ describe("plywood mcp's records (plywood#195)", () => {
     await expect(call(bucket, "estate")).rejects.toThrow("'plywood estate' writes it");
     await approve(["--plan", waiting[0]!.digest, "--yes", "--approver", "alice"], false, EXIT, io(dir));
     expect(await wave(dir)).toBe(EXIT.done);
-    expect(await estate(["--report-url", bucket], false, EXIT, io(dir))).toBe(EXIT.done);
+    expect(await estate(["--bucket", bucket], false, EXIT, io(dir))).toBe(EXIT.done);
     expect((await call(bucket, "estate")).schema).toBe("chant.estate/v1");
     expect((await call(bucket, "dora")).schema).toBe("chant.dora/v1");
     const { entries } = (await call(bucket, "audit")) as { entries: Array<{ kind: string; who?: string }> };

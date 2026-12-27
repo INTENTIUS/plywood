@@ -9,7 +9,7 @@
  *       in the control repo: its own workflow, which runs a repository's
  *       dependents once that repository tells it a stack applied (the forge
  *       lexicon's generateControlPipeline, at the chant release plywood pins)
- *   control put <host/owner/name>|defaults [--file <yml>] [--approver <glob>=<role>[:<quorum>]]...
+ *   control put <host/owner/name>|defaults [--settings <yml>] [--approver <glob>=<role>[:<quorum>]]...
  *       [--pin pulumi=<v>|plunge=<v>|image=<ref>]... [--estate <name>]... [--by <who>] [--dry-run]
  *       in the control repo: one entry's settings, laid over its current
  *       ones, as a new version on the ledger (putControlEntry)
@@ -314,11 +314,11 @@ async function controlEntries(chant: CiControlModule, sub: string, args: string[
     return table.done;
   }
   // put
-  const file = takeFlag(rest, "--file");
+  const file = takeFlag(rest, "--settings");
   const approvers = takeAll(file.rest, "--approver");
   const pins = takeAll(approvers.rest, "--pin");
   const estates = takeAll(pins.rest, "--estate");
-  if (file.missing || approvers.missing || pins.missing || estates.missing) return usage("--file, --approver, --pin and --estate each take a value", table, io);
+  if (file.missing || approvers.missing || pins.missing || estates.missing) return usage("--settings, --approver, --pin and --estate each take a value", table, io);
   rest = positionals(estates.rest);
   if (rest.length !== 1 || estates.rest.length !== 1) return usage("control put takes one host/owner/name, or defaults, and its flags", table, io);
   const which = rest[0]!;

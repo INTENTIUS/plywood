@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
 import { IMPORT_SOURCES, IMPORTERS, importLines, parseFrom, sourceOfFile, type ImportSource } from "../src/import/index";
-import { parseInitArgs, runInit } from "../src/init";
+import { parseImportArgs, parseInitArgs, runInit } from "../src/init";
 import { findPulumiProjects, stacksOf, type Detected } from "../src/init/detect";
 import { plywoodYml } from "../src/init/render";
 
@@ -74,7 +74,20 @@ describe("importers", () => {
   });
 });
 
-describe("--from", () => {
+describe("plywood import", () => {
+  it("takes a source, a source and its files, or a file, with init's flags anywhere", () => {
+    const from = (args: string[]) => (parseImportArgs(args) as { from?: unknown }).from;
+    expect(from(["spacelift"])).toEqual({ source: "spacelift", files: [] });
+    expect(from(["--env", "dev", "deployments", "a/Pulumi.dev.deploy.yaml", "--yes", "a/Pulumi.prod.deploy.yaml"])).toEqual({ source: "deployments", files: ["a/Pulumi.dev.deploy.yaml", "a/Pulumi.prod.deploy.yaml"] });
+    expect(from([".github/workflows/pulumi.yml", "--dry-run"])).toEqual({ source: "pulumi-actions", files: [".github/workflows/pulumi.yml"] });
+    expect(parseImportArgs(["--env", "dev", "env0"])).toMatchObject({ env: "dev", from: { source: "env0" } });
+    expect(parseImportArgs([])).toEqual({ error: expect.stringContaining("import takes a source") });
+    expect(parseImportArgs(["ci.yml"])).toEqual({ error: expect.stringContaining("plywood import <source> ci.yml") });
+    expect(parseImportArgs(["ci.yml", "b.yml"])).toEqual({ error: expect.stringContaining("before its files") });
+  });
+});
+
+describe("a source and its files", () => {
   it("takes a source, a source with files, or a file", () => {
     expect(parseFrom("spacelift")).toEqual({ source: "spacelift", files: [] });
     expect(parseFrom("deployments=infra/Pulumi.prod.deploy.yaml,infra/Pulumi.dev.deploy.json")).toEqual({ source: "deployments", files: ["infra/Pulumi.prod.deploy.yaml", "infra/Pulumi.dev.deploy.json"] });

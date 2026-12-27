@@ -113,6 +113,15 @@ describe("control entries", () => {
     expect(out.join("\n")).toContain("git push origin chant/lifecycle");
   });
 
+  it("puts an entry's settings from the file --settings names", async () => {
+    const chant = fakeChant();
+    setChantControlForTests(chant);
+    const dir = mkdtempSync(join(tmpdir(), "plywood-control-"));
+    writeFileSync(join(dir, "shop.yml"), "gate: always\n");
+    expect(await control(["put", "github.com/acme/shop", "--settings", "shop.yml"], false, EXIT, io(dir, []))).toBe(EXIT.done);
+    expect(JSON.parse(chant.lines[0]!).settings).toEqual({ gate: "always" });
+  });
+
   it("imports the reviewed control file", async () => {
     setChantControlForTests(fakeChant());
     const out: string[] = [];

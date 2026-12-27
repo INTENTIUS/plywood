@@ -44,7 +44,7 @@
  * run and when a wave waits.
  *
  * The steps are separate functions so `--engine plunge` (src/init/engine.ts)
- * and `--from <workflow>` add a step rather than change one.
+ * and `plywood import <source>` add a step rather than change one.
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
@@ -103,7 +103,7 @@ import { reviewSuffixOf } from "./review-stacks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
 import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, mergeJobsOf, noteScheduleOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
 import { orderLines, orderWaves, stackOrder } from "./stack-order";
-import { importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
+import { IMPORT_SOURCES, importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
 import { OP_NAME, PRODUCT, PRODUCT_WORDS } from "./words";
 import { jsonLine } from "./envelope";
@@ -123,7 +123,7 @@ export interface InitOptions {
   bucketCheck: boolean;
   dryRun: boolean;
   yes: boolean;
-  /** `--from`: the pipeline to read settings from (plywood#21). */
+  /** `plywood import`: the pipeline to read settings from (plywood#21). */
   from?: FromFlag;
 }
 
@@ -147,7 +147,7 @@ export interface InitResult {
   buckets: BucketReport[];
   /** Each `plunge+` stack's adopt preview (src/init/adopt.ts). */
   adopt: AdoptPreview[];
-  /** What `--from` read, and each setting it could not carry. */
+  /** What `plywood import` read, and each setting it could not carry. */
   imported?: ImportResult;
 }
 
@@ -213,6 +213,25 @@ export function parseInitArgs(args: string[]): InitOptions | { error: string } |
   };
 }
 
+/** init's flags whose next argument is a value. */
+const INIT_VALUED: readonly string[] = ["--preset", "--gate", "--engine", "--forge", "--env"];
+
+/** Parses `import`'s arguments: a source and its files, or one file whose path names its source, and init's flags. */
+export function parseImportArgs(args: string[]): ReturnType<typeof parseInitArgs> {
+  const named: string[] = [];
+  const flags: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (!a.startsWith("-")) named.push(a);
+    else if (INIT_VALUED.includes(a) && args[i + 1] !== undefined) flags.push(a, args[++i]!);
+    else flags.push(a);
+  }
+  const [source, ...files] = named;
+  if (source === undefined) return { error: `import takes a source and its files: ${PRODUCT} import <${IMPORT_SOURCES.join("|")}> [<file>...]` };
+  if (files.length > 0 && !(IMPORT_SOURCES as readonly string[]).includes(source)) return { error: `import takes one of ${IMPORT_SOURCES.join(", ")} before its files, not '${source}'` };
+  return parseInitArgs([...flags, "--from", files.length > 0 ? `${source}=${files.join(",")}` : source]);
+}
+
 /** `text` at `root/rel`, planned with chant's `planFile` and written with `writePlannedFiles` unless dry run (chant#4966). */
 function put(root: string, rel: string, text: string, dryRun: boolean, note?: string): InitFile {
   const plan = planFile(join(root, rel), text);
@@ -227,7 +246,7 @@ function existingConfig(root: string): string | undefined {
 
 /**
  * How a new plywood.yml delivers: the preset's `apply`, with the `promotion`
- * a release moves through. `--from` keeps its own say: a pipeline that
+ * a release moves through. An import keeps its own say: a pipeline that
  * updated before merge, or from more than one branch, goes on that way.
  * Where the stacks' names give no order, neither key is written, so the
  * merge updates them, and a note says why; `--preset release` given by name is refused instead.
@@ -237,7 +256,7 @@ function deliveryKeys(detected: Detected, opts: InitOptions, preset: Preset, fro
   const { apply } = preset.keys;
   if (!isObject(apply) || apply.when !== "release") return { keys: { apply } };
   const branches = isObject(from.branches) ? Object.keys(from.branches) : [];
-  const found = branches.some((b) => b !== detected.defaultBranch) ? { why: `--from has stacks that update from ${branches.join(", ")}, and a release is cut from ${detected.defaultBranch}` } : detectedPromotion(detected.stacks);
+  const found = branches.some((b) => b !== detected.defaultBranch) ? { why: `the imported settings have stacks that update from ${branches.join(", ")}, and a release is cut from ${detected.defaultBranch}` } : detectedPromotion(detected.stacks);
   if ("why" in found) {
     const ask = "list the environments in order under promotion in plywood.yml";
     if (opts.preset === "release") return { error: `--preset release: ${found.why}; ${ask} and run '${PRODUCT} init', or pass --preset merge` };
@@ -364,9 +383,9 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const todo: string[] = [];
   const buckets: BucketReport[] = [];
   const adopt: AdoptPreview[] = [];
-  // --from: the other pipeline's settings, read from the repository's files (plywood#21).
+  // plywood import: the other pipeline's settings, read from the repository's files (plywood#21).
   const imported = opts.from ? runImport(root, detected, opts.from) : undefined;
-  if (imported && imported.files.length === 0) notes.push(`--from ${imported.source} found no file to read${imported.notes.length ? `: ${imported.notes.join("; ")}` : ""}`);
+  if (imported && imported.files.length === 0) notes.push(`import ${imported.source} found no file to read${imported.notes.length ? `: ${imported.notes.join("; ")}` : ""}`);
   const fail = (message: string, forge = { kind: "github" as ForgeKind, because: "" }): InitResult => ({
     ok: false, exitCode: table.failed, files, stacks: [], waves: [], forge, todo, notes: [...notes, message], buckets, adopt, ...(imported ? { imported } : {}),
   });
@@ -386,7 +405,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     }
     files.push({ file: kept, status: "kept" });
     const onPlunge = opts.engine === "plunge" && engineOf(config.doc)?.engine === "plunge";
-    const ignored = [opts.preset && "--preset", opts.gate && "--gate", opts.engine && !onPlunge && "--engine", imported && "--from"].filter(Boolean);
+    const ignored = [opts.preset && "--preset", opts.gate && "--gate", opts.engine && !onPlunge && "--engine", imported && "the imported settings"].filter(Boolean);
     if (ignored.length) notes.push(`${kept} is kept as it is, so ${ignored.join(", ")} changed nothing; set the keys there`);
     if (opts.engine === "plunge" && !onPlunge) notes.push(...keptPlungeLines(kept, detected, io.env));
     forge = forgeFor(config.doc, detected, opts);
@@ -857,7 +876,19 @@ export function initLines(r: InitResult): string[] {
 
 /** `plywood init`, from the CLI. */
 export async function init(args: string[], json: boolean, table: ExitTable, io: InitIo): Promise<number> {
-  const parsed = parseInitArgs(args);
+  return runCommand("init", parseInitArgs(args), json, table, io);
+}
+
+/**
+ * `plywood import <source> [<file>...]`: init with plywood.yml read from
+ * another pipeline's settings (plywood#21), and init's flags. `init --from
+ * <source>[=<file>]` is its older name.
+ */
+export async function importSettings(args: string[], json: boolean, table: ExitTable, io: InitIo): Promise<number> {
+  return runCommand("import", parseImportArgs(args), json, table, io);
+}
+
+async function runCommand(command: "init" | "import", parsed: ReturnType<typeof parseInitArgs>, json: boolean, table: ExitTable, io: InitIo): Promise<number> {
   if ("printPrompt" in parsed) {
     const prompt = template("agent-prompt.md").trimEnd();
     io.out(json ? jsonLine("init", table.done, { prompt }) : prompt);
@@ -865,12 +896,12 @@ export async function init(args: string[], json: boolean, table: ExitTable, io: 
   }
   if ("error" in parsed) {
     io.err(`${PRODUCT}: ${parsed.error}`);
-    if (json) io.out(jsonLine("init", table.failed, { error: parsed.error }));
+    if (json) io.out(jsonLine(command, table.failed, { error: parsed.error }));
     return table.failed;
   }
   const r = await runInit(parsed, table, json ? { ...io, ask: undefined } : io);
   const { ok: _ok, exitCode, ...fields } = r;
-  if (json) io.out(jsonLine("init", exitCode, fields));
+  if (json) io.out(jsonLine(command, exitCode, fields));
   else for (const line of initLines(r)) (r.ok ? io.out : io.err)(line);
   return r.exitCode;
 }

@@ -174,7 +174,7 @@ export const TEMPLATE_REQUEST_WORDS = {
 } as const;
 
 /** The stack operations a gated request runs (src/stack-ops.ts, src/actions.ts). */
-export type StackOpVerb = "export" | "cancel" | "move" | "action";
+export type StackOpVerb = "state export" | "state unlock" | "move" | "action";
 
 /**
  * The stack operations' words (plywood#16, and plywood#39's actions). They
@@ -184,8 +184,8 @@ export type StackOpVerb = "export" | "cancel" | "move" | "action";
  */
 export const STACK_OP_WORDS = {
   usage: {
-    export: `${PRODUCT} export <project/stack> --out <file> [--version <n>]`,
-    cancel: `${PRODUCT} cancel <project/stack> [--lock <id>]`,
+    "state export": `${PRODUCT} state export <project/stack> --out <file> [--version <n>]`,
+    "state unlock": `${PRODUCT} state unlock <project/stack> [--lock <id>]`,
     move: `${PRODUCT} move <urn>... --from <project/stack> --to <project/stack>, or ${PRODUCT} move <project/stack> --onto plunge`,
     rollback: `${PRODUCT} rollback <project/stack> [--digest <sha256:...>], or ${PRODUCT} rollback <env> --release <name>`,
     action: `${PRODUCT} action <project/stack> <name> [--anew], or ${PRODUCT} action --from-event`,
@@ -209,10 +209,10 @@ export const STACK_OP_WORDS = {
   moved: (from: string, to: string, r: { engine: string; moved: string[] }): string =>
     `Moved ${r.moved.length} resource${r.moved.length === 1 ? "" : "s"} from ${from} to ${to} on ${r.engine}. Both stacks preview no change.`,
   needsLock:
-    "cancel needs --lock <id>, the lock the stack holds: the id pulumi printed when it refused the update, or the file name under .pulumi/locks/ on a file:// backend",
+    "state unlock needs --lock <id>, the lock the stack holds: the id pulumi printed when it refused the update, or the file name under .pulumi/locks/ on a file:// backend",
   lockNotListed: (backend: string | undefined): string =>
-    `cancel needs --lock <id> here: chant reads a stack's lock from a file:// backend only, and this stack's backend is ${backend ?? "not one plywood can find"}. Use the id pulumi printed when it refused the update`,
-  noLock: (stack: string): string => `${stack} holds no lock now, so there is nothing to cancel`,
+    `state unlock needs --lock <id> here: chant reads a stack's lock from a file:// backend only, and this stack's backend is ${backend ?? "not one plywood can find"}. Use the id pulumi printed when it refused the update`,
+  noLock: (stack: string): string => `${stack} holds no lock now, so there is nothing to release`,
   manyLocks: (stack: string, ids: readonly string[]): string =>
     `${stack} holds ${ids.length} locks (${ids.join(", ")}); name the one to release with --lock <id>`,
   noAdoptOp: (file: string): string =>

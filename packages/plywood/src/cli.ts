@@ -29,7 +29,7 @@ import { configIdentities, forgeCheck } from "./identities";
 import { control } from "./control";
 import { checkoutReads } from "./sharing";
 import { applyTelemetry } from "./telemetry";
-import { init, type InitIo } from "./init";
+import { importSettings, init, type InitIo } from "./init";
 import { packages, release } from "./packages";
 import { rollout } from "./rollout";
 import { CHANT_PASSTHROUGH, check, ci, passthrough, preview, type StageIo } from "./stages";
@@ -37,7 +37,7 @@ import { tipById, tipLines, TIPS } from "./tips";
 import { approve, override, resume, up } from "./up";
 import { upgrade } from "./upgrade";
 import { viewCommand } from "./view";
-import { cancelStack, exportStack, moveStack, promoteRelease, rollbackStack } from "./stack-ops";
+import { moveStack, promoteRelease, rollbackStack, stackState } from "./stack-ops";
 import { stageCommand } from "./stage-commands";
 import { PRODUCT, PRODUCT_WORDS, TAGLINE, VERBS, type Verb } from "./words";
 import { jsonLine } from "./envelope";
@@ -69,10 +69,11 @@ export function helpText(): string {
     "",
     "Setup:",
     "  init [--preset <name>] [--gate <when>] [--engine pulumi|plunge] [--forge <kind>]",
-    "       [--env <env>] [--from <source>[=<file>]] [--no-bucket-check] [--dry-run] [--yes]",
+    "       [--env <env>] [--no-bucket-check] [--dry-run] [--yes]",
     "                                                      plywood.yml, the stacks and the workflow, from the repository",
     "                                                      --preset is release, merge, before-merge or approve-all",
-    "                                                      --from reads pulumi-actions, deployments, spacelift or env0 settings",
+    "  import <source> [<file>...]                         init, with plywood.yml read from another pipeline's settings:",
+    "                                                      pulumi-actions, deployments, spacelift or env0; it takes init's flags",
     "  init --print-prompt                                 the prompt that has a coding agent set plywood up",
   "  upgrade [<version>] [--chant <version>] [--forge <kind>] [--env <env>] [--no-install] [--dry-run]",
   "                                                      move plywood and chant to a release, install, and write the workflow again",
@@ -102,8 +103,8 @@ export function helpText(): string {
     "  override <stack> --rule <id>... --reason <text>     override a policy denial, spent once its update runs",
     "",
     "Stack operations (each waits for a second person's approval):",
-    "  export <stack> --out <file> [--version <v>]         the stack's export, or one version of it, to a file on your machine",
-    "  cancel <stack> [--lock <id>]                        release a stuck stack lock; on file:// it reads the id",
+    "  state export <stack> --out <file> [--version <v>]   the stack's export, or one version of it, to a file on your machine",
+    "  state unlock <stack> [--lock <id>]                  release a stuck stack lock; on file:// it reads the id",
     "  move <urn>... --from <stack> --to <stack>           move resources; both stacks preview no change",
     "  move <stack> --onto plunge                          adopt the stacks onto plunge (plywood.adopt.op.ts)",
     "  promote --to <env> [--release <name>] [--from <env>] [--allow-skip] [--checkout-release]",
@@ -141,13 +142,13 @@ export function helpText(): string {
     "  query \"<sql>\"                                      SQL over the ledger's tables (chant query)",
     "  audit-log unrecorded --audit-log aws[:<region>] --op pulumi-up --since <time>",
     "                                                      the cloud writes no recorded update made (chant's audit-log)",
-    "  estate [--report-url <url>] [--prefix <p>] [--fail-overdue]",
+    "  estate [--bucket <url>] [--prefix <p>] [--fail-overdue]",
     "                                                      the estate page, overdue drift checks and delivery metrics",
     "  notify relay                                        receive Approve clicks from Slack and Teams and record them",
     "",
     "Control repo:",
     "  control init [--forge <kind>]                       in the control repo: the workflow that runs each repository's dependents",
-    "  control put <host/owner/name>|defaults [--approver <glob>=<role>[:<n>]]... [--pin <tool>=<v>]... [--file <yml>]",
+    "  control put <host/owner/name>|defaults [--approver <glob>=<role>[:<n>]]... [--pin <tool>=<v>]... [--settings <yml>]",
     "                                                      one entry's approvers and pins, on the control repo's ledger",
     "  control import <yml> | list | retire <host/owner/name>",
     "  control reconcile [--apply] [--project <key>]       each repository's plywood.yml from its entry, as a pull request",
@@ -183,8 +184,10 @@ export function helpText(): string {
 }
 
 /**
- * The older spellings plywood reads, from chant's alias table: `--file` and
- * `--branch` on `config check`, `config identities` and `forge check`.
+ * The older spellings plywood reads, from chant's alias table: `export`,
+ * `cancel` and `init --from`, `estate --report-url`, `control put --file`,
+ * and `--file` and `--branch` on `config check`, `config identities` and
+ * `forge check`. Each prints one line that names the new one.
  * `approve review` is read in `approve`, which knows whether promotion has a
  * stage named `review` (src/up.ts).
  */
@@ -213,7 +216,7 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   }
   const stageIo: StageIo = { out: io.out, err: io.err, cwd: process.cwd(), env: process.env };
   // plywood.yml's telemetry as chant's OTEL_* variables, before the first call into chant (plywood#20).
-  if (verb !== "config" && verb !== "init" && verb !== "tips" && verb !== "upgrade" && verb !== "view") await applyTelemetry(stageIo.cwd, stageIo.env);
+  if (verb !== "config" && verb !== "init" && verb !== "import" && verb !== "tips" && verb !== "upgrade" && verb !== "view") await applyTelemetry(stageIo.cwd, stageIo.env);
   if (verb === "audit") return audit(args.slice(1), json, table, stageIo);
   if (verb === "config" && args[1] === "identities") return configIdentities(args.slice(2), json, table, stageIo);
   if (verb === "config") return config(args.slice(1), table, emit);
@@ -221,10 +224,10 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   if (verb === "estate") return estate(args.slice(1), json, table, stageIo);
   if (verb === "notify") return notify(args.slice(1), json, table, stageIo);
   if (verb === "control") return control(args.slice(1), json, table, stageIo);
-  if (verb === "init") {
+  if (verb === "init" || verb === "import") {
     const interactive = !json && !args.includes("--yes") && !args.includes("-y") && process.stdin.isTTY === true && process.stderr.isTTY === true;
     const initIo: InitIo = interactive ? { ...stageIo, ask: askOnTerminal } : stageIo;
-    return init(args.slice(1), json, table, initIo);
+    return (verb === "import" ? importSettings : init)(args.slice(1), json, table, initIo);
   }
   if (verb === "view") return viewCommand(args.slice(1), stageIo.cwd, io.err);
   if (verb === "upgrade") return upgrade(args.slice(1), json, table, stageIo);
@@ -237,8 +240,7 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   if (verb === "pause") return stageCommand("pause", args.slice(1), json, table, stageIo);
   if (verb === "approve") return approve(args.slice(1), json, table, stageIo);
   if (verb === "override") return override(args.slice(1), json, table, stageIo);
-  if (verb === "export") return exportStack(args.slice(1), json, table, stageIo);
-  if (verb === "cancel") return cancelStack(args.slice(1), json, table, stageIo);
+  if (verb === "state") return stackState(args.slice(1), json, table, stageIo);
   if (verb === "move") return moveStack(args.slice(1), json, table, stageIo);
   if (verb === "rollback") return rollbackStack(args.slice(1), json, table, stageIo);
   if (verb === "promote") return promoteRelease(args.slice(1), json, table, stageIo);

@@ -9,7 +9,7 @@ import { EXIT } from "../src/exit-codes";
 import { ADOPT_OP_FILE } from "../src/init/adopt";
 import {
   APPROVE_COMMAND,
-  cancelStack,
+  unlockStack,
   exportStack,
   moveStack,
   requestRules,
@@ -117,7 +117,7 @@ describe("the request's inputs", () => {
   });
 });
 
-describe("plywood export", () => {
+describe("plywood state export", () => {
   it("waits for a second person, printing the approve line, with chant's waiting code", async () => {
     const dir = repo(YML);
     const { ops, calls } = fakeOps({ status: "waiting", digest: "sha256:e1", command: "plywood approve dev --op pulumi-stack-ops --plan sha256:e1 --sign" });
@@ -134,7 +134,7 @@ describe("plywood export", () => {
     setChantStackOpsForTests(fakeOps({ status: "done", digest: "sha256:e1", result: { file: "/home/ana/dev.json", sha256: "ff", bytes: 10, resources: 3 } }).ops);
     const done = io(dir);
     expect(await exportStack(["shop/dev", "--out", "/home/ana/dev.json", "--by", "ana"], true, T, done)).toBe(T.done);
-    expect(JSON.parse(done.stdout[0]!)).toMatchObject({ command: "export", ok: true, status: "done", result: { resources: 3 } });
+    expect(JSON.parse(done.stdout[0]!)).toMatchObject({ command: "state export", ok: true, status: "done", result: { resources: 3 } });
 
     setChantStackOpsForTests(fakeOps(new Error("a stack export goes to the requester's machine only, and CI is set")).ops);
     const ci = io(dir, { CI: "true" });
@@ -162,13 +162,13 @@ describe("plywood export", () => {
   });
 });
 
-describe("plywood cancel", () => {
+describe("plywood state unlock", () => {
   it("asks for the named lock, with the project for a file backend's lock path", async () => {
     const dir = repo(YML);
     const { ops, calls } = fakeOps({ status: "done", digest: "sha256:c", result: { lockChecked: true } });
     setChantStackOpsForTests(ops);
     const out = io(dir);
-    expect(await cancelStack(["web/prod", "--lock", "abc123"], false, T, out)).toBe(T.done);
+    expect(await unlockStack(["web/prod", "--lock", "abc123"], false, T, out)).toBe(T.done);
     expect(calls[0]!.opts).toMatchObject({ stack: "prod", lockId: "abc123", project: "web" });
     expect(out.env.PULUMI_BACKEND_URL).toBe("file:///srv/state");
     expect(out.stdout.join("\n")).toContain("Released lock abc123 on web/prod");
@@ -177,7 +177,7 @@ describe("plywood cancel", () => {
   it("needs --lock", async () => {
     setChantStackOpsForTests(fakeOps({ status: "spent", digest: "x" }).ops);
     const out = io(repo(YML));
-    expect(await cancelStack(["shop/dev"], false, T, out)).toBe(T.failed);
+    expect(await unlockStack(["shop/dev"], false, T, out)).toBe(T.failed);
     expect(out.stderr.join("\n")).toContain("--lock <id>");
   });
 
@@ -193,36 +193,36 @@ describe("plywood cancel", () => {
   it("sends that forge with the request", async () => {
     const { ops, calls } = fakeOps({ status: "waiting", digest: "sha256:c", command: "" });
     setChantStackOpsForTests(ops);
-    expect(await cancelStack(["shop/dev", "--lock", "l1"], false, T, io(repo(`${YML}forge: { kind: github }\n`)))).toBe(T.waiting);
+    expect(await unlockStack(["shop/dev", "--lock", "l1"], false, T, io(repo(`${YML}forge: { kind: github }\n`)))).toBe(T.waiting);
     expect(calls[0]!.opts).toMatchObject({ forge: { kind: "github" } });
   });
 
   it("is chant's held while a run that may hold the lock is alive, and failed for any other refusal", async () => {
     setChantStackOpsForTests(fakeOps(new PulumiStackOpRefused("live-run", "run 12 started before the lock and is still running")).ops);
     const live = io(repo(YML));
-    expect(await cancelStack(["shop/dev", "--lock", "l1"], true, T, live)).toBe(T.held);
+    expect(await unlockStack(["shop/dev", "--lock", "l1"], true, T, live)).toBe(T.held);
     expect(JSON.parse(live.stdout[0]!)).toMatchObject({ ok: false, exitCode: T.held, refusal: "live-run" });
     setChantStackOpsForTests(fakeOps(new PulumiStackOpRefused("held", "run 12 came back before the release; the approval stands")).ops);
-    expect(await cancelStack(["shop/dev", "--lock", "l1"], false, T, io(repo(YML)))).toBe(T.held);
+    expect(await unlockStack(["shop/dev", "--lock", "l1"], false, T, io(repo(YML)))).toBe(T.held);
     setChantStackOpsForTests(fakeOps(new PulumiStackOpRefused("lock-gone", "the stack no longer holds l1")).ops);
-    expect(await cancelStack(["shop/dev", "--lock", "l1"], false, T, io(repo(YML)))).toBe(T.failed);
+    expect(await unlockStack(["shop/dev", "--lock", "l1"], false, T, io(repo(YML)))).toBe(T.failed);
   });
 
   it("keeps the approver's refusal as a wait for another approval", async () => {
     setChantStackOpsForTests(fakeOps({ status: "refused", digest: "sha256:c", by: "ana", reason: "ana made the request", command: "" }).ops);
     const out = io(repo(YML));
-    expect(await cancelStack(["shop/dev", "--lock", "l1", "--by", "ana"], false, T, out)).toBe(T.waiting);
+    expect(await unlockStack(["shop/dev", "--lock", "l1", "--by", "ana"], false, T, out)).toBe(T.waiting);
     expect(out.stderr.join("\n")).toContain("ana made the request");
   });
 });
 
-describe("plywood cancel with chant's lock to cancel (plywood#26, chant#4615, chant#4911)", () => {
+describe("plywood state unlock with chant's lock to cancel (plywood#26, chant#4615, chant#4911)", () => {
   it("takes the one lock chant reads when --lock is left out", async () => {
     const asked: unknown[][] = [];
     const { ops, calls } = fakeOps({ status: "done", digest: "sha256:c", result: { lockChecked: true } }, async (...a) => (asked.push(a), { lockId: "lock-7", read: true }));
     setChantStackOpsForTests(ops);
     const out = io(repo(YML));
-    expect(await cancelStack(["web/prod"], false, T, out)).toBe(T.done);
+    expect(await unlockStack(["web/prod"], false, T, out)).toBe(T.done);
     expect(asked[0]).toEqual([undefined, expect.objectContaining({ stack: "prod", project: "web" })]);
     expect(calls[0]!.opts).toMatchObject({ stack: "prod", lockId: "lock-7" });
     expect(out.stderr.join("\n")).toContain("web/prod holds lock lock-7");
@@ -238,7 +238,7 @@ describe("plywood cancel with chant's lock to cancel (plywood#26, chant#4615, ch
       const { ops, calls } = fakeOps({ status: "spent", digest: "x" }, async () => answer as never);
       setChantStackOpsForTests(ops);
       const out = io(repo(YML));
-      expect(await cancelStack(["web/prod"], false, T, out)).toBe(T.failed);
+      expect(await unlockStack(["web/prod"], false, T, out)).toBe(T.failed);
       expect(out.stderr.join("\n")).toContain(words);
       expect(calls).toEqual([]);
     }

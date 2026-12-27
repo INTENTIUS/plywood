@@ -138,10 +138,10 @@ A script that uses one of these runs as before, and plywood names the new one on
 | `command` | the command that ran, such as `config check` |
 | `ok` | `true` when the exit code is 0 |
 | `exitCode` | the exit code |
-| `status` | the exit code's name, such as `waiting`, when it is above 0 |
+| `status` | `ok`, or the exit code's name when it is above 0, such as `waiting` |
 | `results` | the command's own fields, or `null` when it could not run |
 | `error` | why the command failed, when it says so |
 
-The command's own fields are also at the top level, beside `command`. `plywood ci` and the stack operations report a `status` of their own there. So do `control put`, `control retire` and `control dispatch`. `control import` lists its entries under `results`. `plywood forge check`, `audit`, `query` and the commands that run chant's print chant's own JSON.
+The command's own fields are also at the top level, beside `command`. `plywood ci` and the stack operations report a `status` of their own there. So do `control put`, `control retire` and `control dispatch`. `control import` lists its entries under `results`. For these commands the envelope's own `status` or `results` is under `run`, as in `"run": { "status": "ok" }`. `plywood forge check`, `audit`, `query` and the commands that run chant's print chant's own JSON.
 
 Exit codes are on [Exit codes](/plywood/reference/exit-codes/).

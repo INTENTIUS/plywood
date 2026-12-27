@@ -89,14 +89,14 @@ describe("plywood CLI", () => {
   });
 
   it("holds a command's fields under results and, as before, beside the envelope", () => {
-    expect(jsonObject("config check", 0, { file: "plywood.yml" })).toEqual({ schema: 1, command: "config check", ok: true, exitCode: 0, results: { file: "plywood.yml" }, file: "plywood.yml" });
-    expect(jsonObject("cancel", 5, { error: "a run is live", refusal: "live-run" })).toEqual({ schema: 1, command: "cancel", ok: false, exitCode: 5, status: "held", results: { refusal: "live-run" }, error: "a run is live", refusal: "live-run" });
+    expect(jsonObject("config check", 0, { file: "plywood.yml" })).toEqual({ schema: 1, command: "config check", ok: true, exitCode: 0, status: "ok", results: { file: "plywood.yml" }, file: "plywood.yml" });
+    expect(jsonObject("state unlock", 5, { error: "a run is live", refusal: "live-run" })).toEqual({ schema: 1, command: "state unlock", ok: false, exitCode: 5, status: "held", results: { refusal: "live-run" }, error: "a run is live", refusal: "live-run" });
   });
 
-  it("keeps the status and the results a command printed for itself", () => {
-    expect(jsonObject("ci", 0, { status: "written" })).toMatchObject({ status: "written", results: { status: "written" } });
-    expect(jsonObject("move", 4, { status: "failed" })).toMatchObject({ exitCode: 4, status: "failed" });
-    expect(jsonObject("control import", 0, { results: [{ entry: "a" }] })).toMatchObject({ results: [{ entry: "a" }] });
+  it("keeps the status and the results a command printed for itself, and puts the envelope's under run", () => {
+    expect(jsonObject("ci", 0, { status: "written" })).toEqual({ schema: 1, command: "ci", ok: true, exitCode: 0, status: "written", run: { status: "ok" }, results: { status: "written" } });
+    expect(jsonObject("move", 4, { status: "failed" })).toMatchObject({ exitCode: 4, status: "failed", run: { status: "moved" } });
+    expect(jsonObject("control import", 0, { results: [{ entry: "a" }] })).toMatchObject({ status: "ok", results: [{ entry: "a" }], run: { results: { results: [{ entry: "a" }] } } });
     expect(() => jsonObject("ci", 0, { schema: "x" })).toThrow(/holds schema/);
   });
 

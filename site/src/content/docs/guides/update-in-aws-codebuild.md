@@ -85,3 +85,5 @@ The image needs Pulumi at the version your stacks use, and Node with git and bas
 Name a Pulumi Cloud token under `secrets`. The build reads each secret with the service role, and the forge's jobs see the names alone.
 
 The build pushes the ledger branch, `chant/lifecycle`, with the git token.
+
+With `apply.when: pull-request` a commit still open for review runs there, and a job on the forge pushes the ledger. Store a git token that reads in place of `gitToken`, and name it `CHANT_GIT_READ_TOKEN` under `secrets`. The commit's program can read every secret the service role can, so keep tokens that write out of the role's reach.

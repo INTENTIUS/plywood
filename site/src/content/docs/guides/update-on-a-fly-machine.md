@@ -89,3 +89,5 @@ The name follows from the repository's address and the wave's place in `waves`. 
 GitLab holds both as protected CI/CD variables, scoped to the environment. There `CHANT_GIT_TOKEN` is a project access token with the `write_repository` scope.
 
 The machine clones the repository and pushes the ledger branch, `chant/lifecycle`, with the git token. The update can read it during the run.
+
+With `apply.when: pull-request` the machine clones with `CHANT_GIT_READ_TOKEN`, and a job on the forge pushes the ledger. [An update before the merge](/plywood/guides/choose-where-updates-run/#an-update-before-the-merge) covers both. chant names that machine as it starts it, so `config identities` prints `<machine>` in its subject. Keep an app for these updates alone, and have the trust accept `<organization>:<app>:*`.

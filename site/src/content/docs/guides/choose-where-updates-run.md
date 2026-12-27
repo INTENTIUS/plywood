@@ -27,9 +27,7 @@ apply:
 |---|---|
 | `merge`, with or without `promotion` | the forge's runner, or a runtime |
 | `release`, the default with `promotion` | the forge's runner, or a runtime |
-| `pull-request` | the forge's runner, in the pull request's job |
-
-`plywood config check` refuses `apply.runtime` with `apply.when: pull-request`.
+| `pull-request` | the forge's runner, or a runtime |
 
 A runtime holds for every environment. Under `promotion`, `plywood promote` starts a machine for each part of the environment's update. `npx plywood config identities --env prod` prints the machines of an environment named `prod`.
 
@@ -47,6 +45,28 @@ Each wave has a job that decides and a job that starts the machine.
 Under `promotion` these jobs are in the promote workflow, and a last job finishes the promote.
 
 Approvals and locks work as they do on the forge's runner.
+
+## An update before the merge
+
+With `apply.when: pull-request`, a `/plywood up` comment starts [five jobs](/plywood/guides/update-before-merge/).
+
+1. `apply-check` asks the forge the conditions under `apply.requires`.
+2. `apply-plan` previews the pull request with the preview role.
+3. `apply-gate` settles the gate on that preview.
+4. `apply` runs the target branch's code. It starts one machine for every stack, and the machine updates when its own preview matches the decision.
+5. `apply-record` writes the run to the ledger and posts the result.
+
+| Setting | With an update before the merge |
+|---|---|
+| `apply.runtime.profile` | one name. `plywood config check` refuses a map |
+| up role | one for all the stacks |
+| the project | at the root of its repository |
+| the machine's git token | one that reads, `CHANT_GIT_READ_TOKEN` |
+| `forge_environments` | the jobs run outside them, so keep the start secret as a secret of the repository, and protected on GitLab |
+
+The machine runs a commit that is still open for review, so it gets a git token that reads. GitHub supplies it. For a private repository on GitLab or Forgejo, list `CHANT_GIT_READ_TOKEN` under `apply.runtime.secrets`. `plywood config check` refuses the name of a token that writes there.
+
+A new attempt starts from the whole preview.
 
 ## Protection rules
 

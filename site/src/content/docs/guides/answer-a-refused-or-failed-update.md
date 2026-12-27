@@ -27,7 +27,7 @@ agent:
 
 A reached limit or a failed model run leaves the diff in the comment with a note that the summary was skipped. The summary approves nothing.
 
-With `apply.when: pull-request` the update runs the pull request's code, so its job holds no model key. It hands a refused plan to two more jobs. `apply-model` checks nothing out and holds the key in one step. `apply-summary` writes the comment from the target branch's commit.
+With `apply.when: pull-request` the preview and the update run the pull request's code, so their jobs hold no model key. `apply-gate` or `apply-record` hands a refused plan to two more jobs. `apply-model` checks nothing out and holds the key in one step. `apply-summary` writes the comment from the target branch's commit.
 
 `apply-model` runs in the job image and skips the pipeline's setup steps, so the image has to hold the model command. The default command starts Claude Code with `npx`. Both `node:22` and plywood's images carry it. For a `command` of your own, set `image` to an image that holds it.
 

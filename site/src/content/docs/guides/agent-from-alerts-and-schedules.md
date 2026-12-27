@@ -69,7 +69,7 @@ agent:
   max_runs: 4
 ```
 
-`plywood ci` puts the relay key on each wave job's command step, and on the update before merge when `apply.when` is `pull-request`. Set the secret named in `relay_key_secret`, or `CHANT_RELAY_KEY`, in the repository.
+`plywood ci` puts the relay key on each wave job's command step, and on `apply-gate` and `apply-record` when `apply.when` is `pull-request`. Set the secret named in `relay_key_secret`, or `CHANT_RELAY_KEY`, in the repository.
 
 ## Run a task on a schedule
 

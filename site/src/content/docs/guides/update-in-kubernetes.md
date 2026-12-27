@@ -113,3 +113,5 @@ Anyone who can create a Job in the namespace can use its service accounts. Keep 
 ## The git token
 
 On GitHub and Forgejo the job sends its own token to the pod as `CHANT_GIT_TOKEN`. On GitLab, `CHANT_GIT_TOKEN` is a protected CI/CD variable that holds a project access token with the `write_repository` scope. The pod clones the repository and pushes the ledger branch, `chant/lifecycle`, with it.
+
+With `apply.when: pull-request` the pod clones with `CHANT_GIT_READ_TOKEN`, which reads. A job on the forge pushes the ledger. [An update before the merge](/plywood/guides/choose-where-updates-run/#an-update-before-the-merge) covers both.

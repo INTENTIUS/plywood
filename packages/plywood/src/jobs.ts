@@ -142,11 +142,14 @@ export function waveRuntime(forge: ForgeKind, r: JobRuntime, profile: string | u
  * of a pipeline on the default branch, and some of those run the merge
  * request's program, so each job drops the ones that are not its own as its
  * setup starts. The other forges hand a secret to the step that names it.
+ * {@link MACHINE_GIT_TOKEN}, which a runtime of the merge's updates or a
+ * promote pushes with, is read by none of them.
  */
-function beforeMergeSecrets(forge: ForgeKind, doc: RawConfig): Array<{ job: "apply" | "apply-record"; secrets: readonly string[] }> {
+function beforeMergeSecrets(forge: ForgeKind, doc: RawConfig): Array<{ job?: "apply" | "apply-record"; secrets: readonly string[] }> {
   if (forge !== "gitlab" || applyWhenOf(doc) !== "pull-request") return [];
   const merge = applyMergeOf(doc)?.tokenEnv;
   return [
+    { secrets: [MACHINE_GIT_TOKEN] },
     { job: "apply" as const, secrets: startSecrets(applyRuntimeOf(doc)) },
     { job: "apply-record" as const, secrets: merge === undefined ? [] : [merge] },
   ].filter((s) => s.secrets.length > 0);
@@ -154,7 +157,7 @@ function beforeMergeSecrets(forge: ForgeKind, doc: RawConfig): Array<{ job: "app
 
 /** The lines that drop them in the pull request pipeline, whose job names start with `prefix`. */
 export const dropOtherJobsSecrets = (forge: ForgeKind, doc: RawConfig, prefix: string): string[] =>
-  beforeMergeSecrets(forge, doc).map(({ job, secrets }) => `[ "$CI_JOB_NAME" = "${prefix}${job}" ] || unset ${secrets.join(" ")}`);
+  beforeMergeSecrets(forge, doc).map(({ job, secrets }) => `${job === undefined ? "" : `[ "$CI_JOB_NAME" = "${prefix}${job}" ] || `}unset ${secrets.join(" ")}`);
 
 /** The line that drops them in a file with none of those jobs. A name in `spec` is one its own jobs read. */
 export function dropBeforeMergeSecrets(forge: ForgeKind, doc: RawConfig, spec: unknown): string[] {

@@ -157,7 +157,7 @@ describe.each(FORGES)("an update before the merge on %s", (forge) => {
           // A pipeline of the default branch is given the protected variables too.
           const onDefault = !["plan", "check", "plywood-review"].includes(name);
           const unset = dropped(script, runs);
-          for (const v of [...FORGE_TOKEN_VARS, "REVIEW_KEY", "AGENT_KEY", "SUMMARY_KEY", ...(onDefault ? ["MERGE_TOKEN", ...(runtime === "a Fly machine" ? ["FLY_API_TOKEN"] : runtime === RUNNER ? [] : ["START_KEY"])] : [])]) expect(unset, `${name} ${v}`).toContain(v);
+          for (const v of [...FORGE_TOKEN_VARS, "REVIEW_KEY", "AGENT_KEY", "SUMMARY_KEY", ...(onDefault ? ["CHANT_GIT_TOKEN", "MERGE_TOKEN",...(runtime === "a Fly machine" ? ["FLY_API_TOKEN"] : runtime === RUNNER ? [] : ["START_KEY"])] : [])]) expect(unset, `${name} ${v}`).toContain(v);
           if (onDefault) expect(script.slice(0, runs).join("\n"), name).toContain("git remote set-url origin");
           expect(JSON.stringify(job.variables ?? {}), name).not.toMatch(OWN_SECRETS);
           continue;
@@ -274,9 +274,13 @@ describe("apply.runtime with an update before the merge", () => {
   it("drops the secrets first in an image of the repository's own", async () => {
     const { jobs } = await render("gitlab", yml("gitlab", RUNTIMES["a Fly machine"], "image: registry.example.com/ci/plywood:1"));
     const script = jobs.get("apply-plan")!.script!;
-    const at = script.indexOf('[ "$CI_JOB_NAME" = "shop-apply" ] || unset FLY_API_TOKEN');
-    expect(at).toBeGreaterThan(0);
-    expect(script.slice(script.findIndex((l) => l.startsWith("git checkout")) + 1, at)).toEqual([]);
+    const checkout = script.findIndex((l) => l.startsWith("git checkout"));
+    expect(checkout).toBeGreaterThan(0);
+    expect(script.slice(checkout + 1, checkout + 4)).toEqual([
+      "unset CHANT_GIT_TOKEN",
+      '[ "$CI_JOB_NAME" = "shop-apply" ] || unset FLY_API_TOKEN',
+      '[ "$CI_JOB_NAME" = "shop-apply-record" ] || unset MERGE_TOKEN',
+    ]);
   }, 60_000);
 });
 

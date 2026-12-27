@@ -4,11 +4,14 @@
  * (chant#5336). chant builds the lines from the gate ledger and appends the
  * ones the record lacks (`auditLinesFromLedger`, `writeAuditRecord` in
  * `@intentius/chant/report-store`); plywood names the project and the
- * product and passes the bucket. `plywood estate` writes the record beside
- * the estate page, and `plywood audit record` reads it.
+ * product and passes the bucket. `plywood audit record` writes the record,
+ * `plywood estate` writes it beside the estate page, both through
+ * `storeAuditRecord`, and `plywood query audit` reads it.
  *
  * The modules load on first use, as plywood's other chant imports do.
  */
+import { basename, resolve } from "node:path";
+import type { WriteAuditOptions } from "@intentius/chant/report-store";
 import type { AuditLine, AuditRecordModule, GateAuditModule } from "@intentius/chant/product/api";
 import type { GateAuditApply } from "@intentius/chant/product/api";
 import { PRODUCT } from "./words";
@@ -77,6 +80,25 @@ export async function auditLinesOf(cwd: string, ops: readonly string[], project:
   }
   const { entries } = g.deriveGateAudit({ ledgers, applies });
   return s.auditLinesFromLedger(entries, { product: PRODUCT, project });
+}
+
+/** The reports bucket as chant's report store reads and writes it. */
+export interface RecordPorts {
+  get: WriteAuditOptions["get"];
+  put: WriteAuditOptions["put"];
+}
+
+/**
+ * Builds the audit record of the repository at `root` from its ledger
+ * (`load`, the estate read) and appends the lines the bucket's `audit.jsonl`
+ * lacks. `plywood audit record` and `plywood estate` both write it here, so
+ * the two store one record. `check` counts the lines the record lacks and
+ * stores nothing.
+ */
+export async function storeAuditRecord(root: string, load: unknown, ports: RecordPorts, options: { check?: boolean } = {}): Promise<{ key: string; added: number }> {
+  const at = resolve(root);
+  const lines = await auditLinesOf(at, gateOpsOf(load), basename(at));
+  return (await chantReportStore()).writeAuditRecord(lines, { get: ports.get, put: options.check ? async () => undefined as never : ports.put });
 }
 
 /** `audit.jsonl`'s text as chant reads it, every line as `chant.audit/v1` whichever format wrote it. */

@@ -18,9 +18,9 @@
  *
  * The subpath is imported on first use.
  */
-import { basename, dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import type { CiEstateModule, DriftSchedule } from "@intentius/chant/product/api";
-import { auditLinesOf, chantReportStore, gateOpsOf } from "./audit-record";
+import { storeAuditRecord } from "./audit-record";
 import { chantProduct } from "./chant-product";
 import { toChantSettings } from "./chant-config";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
@@ -106,9 +106,8 @@ export async function estate(args: string[], json: boolean, table: ExitTable, io
     const target = chant.parseReportUrl(url, flags["--bucket"] ? "--bucket" : "reports.bucket");
     if (target && typeof target === "object" && "error" in target) return usage(String((target as { error: unknown }).error), table, io);
     written = await chant.writeEstate(built, { put: chant.reportPut(target), words, env: io.env, ...(flags["--prefix"] ? { prefix: flags["--prefix"] } : {}) });
-    // The audit record: every approval, override and update on the gate ledger, as chant.audit/v1 lines.
-    const lines = await auditLinesOf(resolve(root), gateOpsOf(load), basename(resolve(root)));
-    audit = await (await chantReportStore()).writeAuditRecord(lines, { put: chant.reportPut(target), get: chant.reportGet(target) });
+    // The audit record, as `plywood audit record` writes it.
+    audit = await storeAuditRecord(root, load, { put: chant.reportPut(target), get: chant.reportGet(target) });
   }
 
   const code = failOverdue && built.overdue.length > 0 ? table.failed : table.done;

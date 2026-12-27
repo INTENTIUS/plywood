@@ -145,6 +145,15 @@ describe("plywood CLI", () => {
       expect(await main(["query", "--json", "--sql", SQL], capture())).toBe(0);
       expect(calls).toEqual([["query", SQL, "--member", "shop"], ["query", SQL, "--member", "shop"], ["query", SQL, "--json"]]);
       expect(await main(["query", "--sql"], capture())).toBe(EXIT.failed);
+      // A table is chant's ledger read, and --config names the repository.
+      calls.length = 0;
+      const rows = capture();
+      expect(await main(["query", "gates", "--where", "op=pulumi-up", "--where", "gate=wave-1", "--since", "7d", "--at", "abc123", "--json"], rows)).toBe(0);
+      expect(await main(["query", "applies", "--config", "/repo/plywood.yml"], rows)).toBe(0);
+      expect(rows.stderr).toEqual([]);
+      expect(calls).toEqual([["ledger", "gates", "--where", "op=pulumi-up", "--where", "gate=wave-1", "--since", "7d", "--at", "abc123", "--json"], ["ledger", "applies", "/repo"]]);
+      for (const line of [["query"], ["query", "gates", "runs"], ["query", "gates", "--sql", SQL], ["query", "--sql", SQL, "--since", "7d"], ["query", "gates", "--bucket", "s3://b"]]) expect(await main(line, capture()), line.join(" ")).toBe(EXIT.failed);
+      expect(calls).toHaveLength(2);
     } finally {
       setChantProductForTests("reset");
     }

@@ -20,13 +20,18 @@ npx plywood audit approvals --where gate=wave-2
 
 Any other chant ledger table name passes as written.
 
-The ledger keeps rows per project, so `--stack shop/prod-east` reads the rows of the `shop` project. `--json` prints the rows exactly as `chant ledger` prints them, and `plywood query "<sql>"` runs SQL over the same tables.
+The ledger keeps rows per project, so `--stack shop/prod-east` reads the rows of the `shop` project. `--json` prints the rows exactly as `chant ledger` prints them, and [`plywood query --sql "<sql>"`](/plywood/guides/query-with-sql/) runs SQL over the same tables.
 
 ## The audit record in the reports bucket
 
-`plywood estate` appends each approval request, approval, override, revocation and update on the ledger to `audit.jsonl` at the top of the reports bucket (`reports.bucket`), one `chant.audit/v1` line each, and writes `estate.json` and `dora.json` under `chant.estate/v1` and `chant.dora/v1`. A line already in the record stays as it is.
+`plywood audit record` stores the ledger's approvals and updates in the reports bucket (`reports.bucket`), as `audit.jsonl` at the top of it. Each event is one `chant.audit/v1` line, and its `kind` says which event it was, such as `approved` or `override-recorded`. A run appends the lines the file lacks and keeps the ones it has.
 
 ```sh
-npx plywood estate
-npx plywood audit record --since 2026-11-01 --json
+npx plywood audit record
+npx plywood audit record --check
+npx plywood query audit --since 2026-11-01 --where kind=approved
 ```
+
+`--check` writes nothing and exits 1 when the stored record lacks a line of the ledger. `plywood query audit` prints the stored record with the filters of `plywood query`, and `--json` prints each line in full.
+
+`plywood estate` stores the same record. It also writes `estate.json` and `dora.json`, under `chant.estate/v1` and `chant.dora/v1`.

@@ -58,9 +58,10 @@ Each one is a request on the workspace ledger and runs once a second person appr
 | Command | Does |
 |---|---|
 | `plywood audit [approvals\|updates\|runs\|review-stacks] [--stack <s>] [--since <t>] [--where <f>=<v>]...` | prints the workspace ledger's rows |
-| `plywood audit record [--bucket <url>] [--since <t>]` | prints the `chant.audit/v1` lines of `audit.jsonl` in the reports bucket |
-| `plywood query --sql "<sql>"` | runs SQL over the ledger's tables |
-| `plywood estate [--bucket <url>] [--prefix <p>] [--fail-overdue]` | writes the estate page, with overdue drift checks and delivery metrics, and appends new ledger events to `audit.jsonl` in the reports bucket |
+| `plywood audit record [--check] [--bucket <url>] [--config <path>]` | builds the audit record from the ledger and appends the lines `audit.jsonl` in the reports bucket lacks; `--check` writes nothing and exits 1 when it lacks one |
+| `plywood query <table> [--where <f>=<v>]... [--since <t>] [--at <rev>] [--config <path>]` | prints [one table](/plywood/guides/query-with-sql/): a ledger table, or `audit`, the stored audit record, with `--bucket <url>` for another bucket |
+| `plywood query --sql "<sql>" [--config <path>]` | runs SQL over the ledger's tables |
+| `plywood estate [--bucket <url>] [--prefix <p>] [--fail-overdue]` | writes the estate page, with overdue drift checks and delivery metrics, and the audit record as `plywood audit record` does |
 | `plywood notify relay` | receives Approve clicks from Slack and Teams and records them |
 
 ## Control repo
@@ -130,6 +131,7 @@ A script that uses one of these runs as before, and plywood names the new one on
 | `--branch` on `config identities` and `forge check` | `--default-branch` |
 | `plywood approve review` | `plywood approve ephemeral` |
 | `plywood query "<sql>"` | `plywood query --sql "<sql>"` |
+| `plywood audit record` with `--since`, `--file` or `--json`, and no `--check` | `plywood query audit` |
 
 ## JSON output
 

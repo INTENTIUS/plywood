@@ -6,7 +6,7 @@
  */
 import type { GateLedgerPort } from "../src/audit-record";
 import type { GateResolutionRecord, PendingGateRecord } from "@intentius/chant/lifecycle/gate-ledger";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,6 +17,8 @@ import { audit } from "../src/audit";
 import { setChantAuditRecordForTests } from "../src/audit-record";
 import { toChantSettings } from "../src/chant-config";
 import { setChantProductForTests, type ProductPipelineOptions } from "../src/chant-product";
+import { main } from "../src/cli";
+import { query } from "../src/query";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { estate, setChantEstateForTests } from "../src/estate";
 import { EXIT } from "../src/exit-codes";
@@ -163,11 +165,11 @@ describe("the neutral files and audit.jsonl in the reports bucket", () => {
     expect(calls.built).toMatchObject({ schemas: "neutral" });
   });
 
-  it("writes chant.audit/v1 lines to <bucket>/audit.jsonl, adds only new ones, and plywood audit record reads them", async () => {
+  /** A repository whose bucket is a directory, over the real report store; the estate tables and the gate ledger are stood in. */
+  async function withBucket() {
     stubGateAudit();
     const bucket = mkdtempSync(join(tmpdir(), "plywood-bucket-"));
     const root = dir({ "plywood.yml": `stacks:\n  shop/dev: {}\nreports:\n  bucket: file://${bucket}\n` });
-    // The real report store over a file bucket; the estate tables and the gate ledger are stood in.
     const urls = await import("@intentius/chant/pr-report-url");
     setChantEstateForTests({
       readEstateLedger: async () => ({ data: { gates: [{ op: "pulumi-up" }] } }),
@@ -177,6 +179,95 @@ describe("the neutral files and audit.jsonl in the reports bucket", () => {
       reportPut: urls.reportPut,
       reportGet: urls.reportGet,
     } as never);
+    /** One command line through the CLI, from the repository or `cwd`. */
+    const run = async (argv: string[], cwd = root) => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const was = process.cwd();
+      process.chdir(cwd);
+      try {
+        return { code: await main(argv, { out: (s) => out.push(s), err: (s) => err.push(s) }), out, err };
+      } finally {
+        process.chdir(was);
+      }
+    };
+    const file = join(bucket, "audit.jsonl");
+    return { bucket, root, run, stored: () => (existsSync(file) ? readFileSync(file, "utf8") : undefined) };
+  }
+
+  it("writes the record with audit record, says so and where the read is, and estate stores the same one", async () => {
+    const { bucket, run, stored } = await withBucket();
+    const lacking = await run(["audit", "record", "--check"]);
+    expect([lacking.code, lacking.err]).toEqual([EXIT.failed, [`plywood audit record: audit.jsonl under file://${bucket} lacks 2 lines of the ledger; 'plywood audit record' adds them`]]);
+    expect(JSON.parse((await run(["audit", "record", "--check", "--json"])).out[0]!)).toMatchObject({ command: "audit record", ok: false, results: { key: "audit.jsonl", missing: 2 } });
+    expect(stored()).toBeUndefined();
+    const wrote = await run(["audit", "record"]);
+    expect(wrote).toEqual({ code: 0, err: [], out: [`plywood audit record: wrote 2 new lines to audit.jsonl under file://${bucket}; read the stored record with 'plywood query audit'`] });
+    const record = stored()!;
+    // One writer: the estate finds nothing to add, and a record the estate wrote is the same bytes.
+    expect(JSON.parse((await run(["estate", "--json"])).out[0]!).audit).toEqual({ key: "audit.jsonl", added: 0 });
+    const other = mkdtempSync(join(tmpdir(), "plywood-bucket-"));
+    expect((await run(["estate", "--bucket", `file://${other}`])).code).toBe(0);
+    expect(readFileSync(join(other, "audit.jsonl"), "utf8")).toBe(record);
+    expect((await run(["audit", "record", "--check"])).code).toBe(0);
+    expect((await run(["audit", "record"])).out[0]).toContain("wrote 0 new lines");
+    expect(stored()).toBe(record);
+    // --bucket alone writes too.
+    const named = mkdtempSync(join(tmpdir(), "plywood-bucket-"));
+    expect((await run(["audit", "record", "--bucket", `file://${named}`])).code).toBe(0);
+    expect(readFileSync(join(named, "audit.jsonl"), "utf8")).toBe(record);
+  });
+
+  it("reads the stored record on each older audit record line, with one notice, and writes nothing", async () => {
+    const { bucket, root, run, stored } = await withBucket();
+    const config = join(root, "plywood.yml");
+    const NOTICE = "plywood: 'audit record' is now 'query audit': audit record builds and stores the record";
+    const LINES: Array<[string[], string[]?]> = [
+      [["--json"]],
+      [["--since", "2026-10-01"]],
+      [["--since=2026-10-01", "--json"]],
+      [["--file", config], ["plywood: --file is now --config"]],
+      [["--bucket", `file://${bucket}`, "--json"]],
+    ];
+    for (const [flags] of LINES) {
+      const none = await run(["audit", "record", ...flags]);
+      expect(none.code, flags.join(" ")).toBe(EXIT.failed);
+      expect([...none.err, ...none.out].join("\n")).toContain("'plywood audit record' writes it");
+      expect(stored(), flags.join(" ")).toBeUndefined();
+    }
+    await run(["audit", "record"]);
+    const record = stored();
+    for (const [flags, more = []] of LINES) {
+      const r = await run(["audit", "record", ...flags]);
+      expect([r.code, r.err], flags.join(" ")).toEqual([0, [NOTICE, ...more]]);
+      if (flags.includes("--json")) expect(JSON.parse(r.out[0]!).rows.map((l: { kind: string }) => l.kind)).toEqual(["approval-requested", "approved"]);
+      else expect(r.out.join("\n")).toMatch(/approval-requested[^]*approved[^]*\(2 of 2 rows\)/);
+    }
+    // --json ahead of the command is the same line.
+    expect((await run(["--json", "audit", "record"])).err).toEqual([NOTICE]);
+    expect(stored()).toBe(record);
+  });
+
+  it("filters the record as query audit, and refuses --at and a bad filter", async () => {
+    const { run } = await withBucket();
+    await run(["audit", "record"]);
+    const kinds = async (...flags: string[]) => {
+      const r = await run(["query", "audit", ...flags, "--json"]);
+      expect([r.code, r.err], flags.join(" ")).toEqual([0, []]);
+      return JSON.parse(r.out[0]!).results.rows.map((l: { kind: string }) => l.kind);
+    };
+    expect(await kinds()).toEqual(["approval-requested", "approved"]);
+    expect(await kinds("--since", "2026-11-01T09:30:00Z")).toEqual(["approved"]);
+    expect(await kinds("--where", "who=alex", "--where", "what=wave-1")).toEqual(["approved"]);
+    for (const [flags, says] of [[["--at", "HEAD"], "--at reads a commit of chant/lifecycle"], [["--where", "colour=red"], "colour"], [["--since", "soon"], "--since"], [["--dir", "x"], "query reads one table"], [["--loud"], "query does not take --loud"], [["--member", "shop"], "--where project="]] as const) {
+      const r = await run(["query", "audit", ...flags]);
+      expect(r.code, flags.join(" ")).toBe(EXIT.failed);
+      expect(r.err.join("\n")).toContain(says);
+    }
+  });
+
+  it("writes chant.audit/v1 lines to <bucket>/audit.jsonl from the estate, and adds only new ones", async () => {
+    const { bucket, root } = await withBucket();
     const t = io(root);
     const code = await estate([], true, EXIT, t.stageIo);
     expect(t.err.join("\n")).toBe("");
@@ -193,13 +284,6 @@ describe("the neutral files and audit.jsonl in the reports bucket", () => {
     const again = io(root);
     await estate([], true, EXIT, again.stageIo);
     expect(JSON.parse(again.out[0]!).audit.added).toBe(0);
-    // plywood audit record.
-    const r = io(root);
-    expect(await audit(["record"], true, EXIT, r.stageIo)).toBe(0);
-    expect(r.out.map((l) => JSON.parse(l).kind)).toEqual(["approval-requested", "approved"]);
-    const since = io(root);
-    expect(await audit(["record", "--since", "2026-11-01T09:30:00Z"], true, EXIT, since.stageIo)).toBe(0);
-    expect(since.out.map((l) => JSON.parse(l).kind)).toEqual(["approved"]);
   });
 
   it("reads a record whose lines another product wrote", async () => {
@@ -207,16 +291,20 @@ describe("the neutral files and audit.jsonl in the reports bucket", () => {
     const own = reportStore.auditLinesFromLedger(gateAudit.deriveGateAudit({ ledgers: [{ op: "pulumi-up", lines: [{ record: pending as never }] }] }).entries, { product: "terragucci", project: "acme/infra" });
     writeFileSync(join(bucket, "audit.jsonl"), own.map((l) => JSON.stringify(l)).join("\n") + "\nnot json\n");
     const r = io(dir());
-    expect(await audit(["record", "--bucket", `file://${bucket}`], true, EXIT, r.stageIo)).toBe(0);
-    expect(JSON.parse(r.out[0]!)).toMatchObject({ schema: "chant.audit/v1", product: "terragucci", kind: "approval-requested" });
-    expect(r.err.join("\n")).toBe("");
+    expect(await query(["audit", "--bucket", `file://${bucket}`], true, EXIT, r.stageIo)).toBe(0);
+    expect(JSON.parse(r.out[0]!)).toMatchObject({ command: "query", table: "audit", total: 1, malformed: 1, rows: [{ kind: "approval-requested", project: "acme/infra" }] });
+    const text = io(dir());
+    await query(["audit", "--bucket", `file://${bucket}`], false, EXIT, text.stageIo);
+    expect(text.err).toEqual(["plywood query: 1 line of the audit record could not be read (line 2)"]);
   });
 
   it("says so when the bucket has no record or none is named", async () => {
     const bucket = mkdtempSync(join(tmpdir(), "plywood-bucket-"));
-    expect(await audit(["record", "--bucket", `file://${bucket}`], false, EXIT, io(dir()).stageIo)).toBe(EXIT.failed);
-    const none = io(dir({ "plywood.yml": "stacks:\n  shop/dev: {}\n" }));
-    expect(await audit(["record"], false, EXIT, none.stageIo)).toBe(EXIT.failed);
-    expect(none.err.join("\n")).toContain("reports.bucket");
+    expect(await query(["audit", "--bucket", `file://${bucket}`], false, EXIT, io(dir()).stageIo)).toBe(EXIT.failed);
+    for (const run of [(i: StageIo) => audit(["record"], false, EXIT, i), (i: StageIo) => query(["audit"], false, EXIT, i)]) {
+      const none = io(dir({ "plywood.yml": "stacks:\n  shop/dev: {}\n" }));
+      expect(await run(none.stageIo)).toBe(EXIT.failed);
+      expect(none.err.join("\n")).toContain("reports.bucket");
+    }
   });
 });

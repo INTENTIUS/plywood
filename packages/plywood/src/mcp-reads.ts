@@ -77,7 +77,7 @@ export function recordTools(w: Where): PlywoodMcpTool[] {
         const { url, named } = repository(w);
         if (!url) throw new Error("the audit record is in the reports bucket: set reports.bucket in plywood.yml, or start the server with --report-url <url>");
         const read = await readAuditRecord(url, named);
-        if (read === undefined) throw new Error(`${url} holds no audit record; '${PRODUCT} estate' writes it`);
+        if (read === undefined) throw new Error(`${url} holds no audit record; '${PRODUCT} audit record' writes it`);
         if ("error" in read) throw new Error(read.error);
         const limit = typeof a.limit === "number" ? Math.min(Math.max(Math.trunc(a.limit), 1), 1000) : AUDIT_LINES;
         const lines = read.lines

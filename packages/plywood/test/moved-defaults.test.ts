@@ -42,6 +42,12 @@ describe("the defaults that moved", () => {
     });
   });
 
+  it("say that audit record writes to a repository with a reports bucket, in either spelling", () => {
+    const RECORD = "plywood: audit record builds the audit record and stores it in the reports bucket; it printed the stored one; read the stored record with query audit. A line with --since, --file or --json still reads";
+    for (const key of ["bucket", "url"]) expect(check(`forge: gitlab\nreports: { ${key}: s3://acme/plywood }\n`).notices, key).toContain(RECORD);
+    expect(check("forge: gitlab\n").notices).not.toContain(RECORD);
+  });
+
   it("name only what the repository uses", () => {
     // GitLab took no locks at the preview, and a release's waves read promote.approval.
     expect(check("forge: gitlab\npromotion: [dev, prod]\n").notices).toEqual([BARE]);

@@ -35,7 +35,8 @@ import { applyTelemetry } from "./telemetry";
 import { importSettings, init, type InitIo } from "./init";
 import { packages, release } from "./packages";
 import { rollout } from "./rollout";
-import { CHANT_PASSTHROUGH, check, ci, passthrough, preview, takeFlag, usage, type StageIo } from "./stages";
+import { query } from "./query";
+import { CHANT_PASSTHROUGH, check, ci, passthrough, preview, type StageIo } from "./stages";
 import { tipById, tipLines, TIPS } from "./tips";
 import { approve, override, resume, up } from "./up";
 import { upgrade } from "./upgrade";
@@ -142,7 +143,12 @@ export function helpText(): string {
     "Ledger:",
     "  audit [approvals|updates|runs|review-stacks] [--stack <s>] [--since <t>] [--where <f>=<v>]...",
     "                                                      the workspace ledger's rows, as chant ledger reads them",
-    "  query --sql \"<sql>\"                                SQL over the ledger's tables (chant query)",
+    "  audit record [--check] [--bucket <url>] [--config <path>]",
+    "                                                      build the audit record and store it in the reports bucket;",
+    "                                                      --check says whether the stored one is complete and writes nothing",
+    "  query <table> [--where <f>=<v>]... [--since <t>] [--at <rev>] [--config <path>]",
+    "                                                      one table's rows: a ledger table, or audit, the stored audit record",
+    "  query --sql \"<sql>\" [--config <path>]               SQL over the ledger's tables (chant query)",
     "  audit-log unrecorded --audit-log aws[:<region>] --op pulumi-up --since <time>",
     "                                                      the cloud writes no recorded update made (chant's audit-log)",
     "  estate [--bucket <url>] [--prefix <p>] [--fail-overdue]",
@@ -213,7 +219,10 @@ function configAbove(args: readonly string[], cwd: string): string | undefined {
 export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const table = EXIT;
   const json = argv.includes("--json");
-  const { argv: args, notices } = rewriteProductArgv(argv.filter((a) => a !== "--json"), OLDER_NAMES);
+  // The aliases see --json, since `audit record --json` is an older line that reads; last, so the command comes first.
+  const older = rewriteProductArgv([...argv.filter((a) => a !== "--json"), ...(json ? ["--json"] : [])], OLDER_NAMES);
+  const notices = older.notices;
+  const args = older.argv.filter((a) => a !== "--json");
   for (const n of notices) io.err(`${PRODUCT}: ${n}`);
   const verb = args[0];
   const emit: Emit = (command, code, fields, text, toErr = false) => {
@@ -234,13 +243,6 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const stageIo: StageIo = { out: io.out, err: io.err, cwd: process.cwd(), env: process.env };
   // plywood.yml's telemetry as chant's OTEL_* variables, before the first call into chant (plywood#20).
   if (verb !== "config" && verb !== "init" && verb !== "import" && verb !== "tips" && verb !== "upgrade" && verb !== "view") await applyTelemetry(stageIo.cwd, stageIo.env);
-  if (verb === "query") {
-    const flag = takeFlag(args.slice(1), "--sql");
-    if (flag.missing) return usage('--sql takes a statement, such as plywood query --sql "SELECT * FROM gates"', table, stageIo);
-    // The statement on its own is the earlier spelling. chant's query takes it there.
-    if (flag.value !== undefined) args.splice(1, args.length, flag.value, ...flag.rest);
-    else if (args.slice(1).some((a) => !a.startsWith("-"))) io.err(`${PRODUCT}: 'query "<sql>"' is now 'query --sql "<sql>"'`);
-  }
   const above = configAbove(args, stageIo.cwd);
   if (above !== undefined) io.err(`${PRODUCT}: using ${relative(stageIo.cwd, above)}`);
   if (verb === "audit") return audit(args.slice(1), json, table, stageIo);
@@ -284,7 +286,7 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   if (verb === "templates") return templates(args.slice(1), json, table, stageIo);
   if (verb === "request") return request(args.slice(1), json, table, stageIo);
   if (verb === "rollout") return rollout(args.slice(1), json, table, stageIo);
-  if (verb === "query") return passthrough([...args, ...(json ? ["--json"] : [])], table, stageIo);
+  if (verb === "query") return query(args.slice(1), json, table, stageIo);
   if ((CHANT_PASSTHROUGH as readonly string[]).includes(verb)) return passthrough(argv, table, stageIo);
   if (verb === "tips") return tips(args[1], table, emit);
   const known = VERBS.find((v) => v.verb === verb);

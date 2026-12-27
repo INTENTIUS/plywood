@@ -71,7 +71,7 @@ export const SIDEBAR = [
 			page('Use your CrossGuard policy packs', 'guides/use-policy-packs'),
 			page('Override a denial', 'guides/override-a-denial'),
 			page('Read the audit trail', 'guides/read-the-audit-trail'),
-			page('Query with SQL', 'guides/query-with-sql'),
+			page('Query the ledger', 'guides/query-with-sql'),
 		]),
 		group('Watch and keep', [
 			page('Turn on drift checks', 'guides/turn-on-drift-checks'),

@@ -21,7 +21,7 @@ export type WorkflowOptions = ProductPipelineOptions & { productPlan: NonNullabl
 
 /** What the repository says about its pull request jobs, in chant's options. */
 export interface RepositoryPipeline {
-  options: Pick<ProductPipelineOptions, "identity" | "prEnvIdentity" | "environmentSets" | "requireReview" | "requireRunnerStart" | "lockGrain" | "branch" | "engineSetup">;
+  options: Pick<ProductPipelineOptions, "identity" | "prEnvIdentity" | "prEnvPlanIdentity" | "environmentSets" | "requireReview" | "requireRunnerStart" | "lockGrain" | "branch" | "engineSetup">;
   /** The workspace member at the repository's root, such as the project of a root `Pulumi.yaml`. */
   member?: string;
   /** `ci.reportUrl`, which the preview copies its report to. */
@@ -49,7 +49,7 @@ export async function repositoryPipeline(root: string, forge: ForgeKind, env: st
   const ci = declaration.ci;
   if (ci?.forgeCi && ci.forgeCi.ci !== forge) throw new Error(`${text.file} names ci.system ${ci.forgeCi.ci} for the ${ci.forgeCi.forge} forge, and the workflow is ${forge}'s; change ci.system or plywood.yml's forge`);
   const member = memberAtCwd({ declaration, rootOnDisk: root }, root) ?? undefined;
-  const [identity, environmentSets, prEnvIdentity] = await Promise.all([
+  const [identity, environmentSets, prEnv] = await Promise.all([
     declaredCloudIdentity(root, env, member),
     declaredEnvironmentSets(root),
     uses.reviewStacks ? declaredPrEnvCloudIdentity(root, member) : undefined,
@@ -67,7 +67,9 @@ export async function repositoryPipeline(root: string, forge: ForgeKind, env: st
     options: {
       ...engineSetup,
       ...(identity ? { identity } : {}),
-      ...(prEnvIdentity ? { prEnvIdentity } : {}),
+      // The preview identity plans a review stack, and the up identity updates and removes it.
+      ...(prEnv?.apply ? { prEnvIdentity: prEnv.apply } : {}),
+      ...(prEnv?.plan ? { prEnvPlanIdentity: prEnv.plan } : {}),
       ...(environmentSets ? { environmentSets } : {}),
       ...(groups.has("review-rules") ? { requireReview: true } : {}),
       ...(groups.has("isolated-runners") ? { requireRunnerStart: true } : {}),

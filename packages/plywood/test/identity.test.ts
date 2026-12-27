@@ -146,6 +146,9 @@ describe("the trust config identities prints", () => {
     const got = subjects(await trustOf(yml, "--forge", "github"));
     expect(got["pr-up"]).toEqual(["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/main"]);
     expect(got.up).toEqual(["repo:acme/infra:ref:refs/heads/main"]);
+    // The job that plans the review stack takes their preview role, and none does under identity: apply.
+    expect(got["pr-preview"]).toEqual(["repo:acme/infra:pull_request"]);
+    expect(subjects(await trustOf(yml.replace("{ template: shop/dev }", "{ template: shop/dev, identity: apply }"), "--forge", "github"))).not.toHaveProperty("pr-preview");
   });
 
   it("prints a condition for Google Cloud, a credential for Azure and an allow list for Pulumi Cloud", async () => {

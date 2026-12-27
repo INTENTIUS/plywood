@@ -12,7 +12,9 @@
  *                       the job that starts it logs in to no cloud, or with
  *                       `role` to the AWS role that starts a build
  *   review_stacks       the jobs that make, remove and sweep a review stack
- *                       take the up identity of the rules that name `pr-*`
+ *                       take the up identity of the rules that name `pr-*`,
+ *                       and the job that plans it their preview identity
+ *                       (`identity: plan-then-apply`)
  */
 import { resolvePrEnvCloudIdentity, resolveTargetCloudIdentity, type CloudIdentityDeclaration, type CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { ForgeCheckContract, ForgeCheckJob, ForgeCheckRepository, JobEvent } from "@intentius/chant/forge-check";
@@ -21,6 +23,7 @@ import { applyWhenOf } from "./config/apply";
 import { driftSettingsOf } from "./config/drift";
 import type { JobSettings } from "./config/jobs";
 import { promotionOf } from "./config/promotion";
+import { reviewIdentityOf } from "./config/review-stacks";
 import { hasActions, stacksOf } from "./config/stacks";
 import type { RawConfig } from "./config/types";
 import { environmentFor, startTrade } from "./jobs";
@@ -127,6 +130,7 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
 
   if (i.doc.review_stacks !== undefined) {
     const spec = resolvePrEnvCloudIdentity(i.cloud);
+    if (reviewIdentityOf(i.doc) === "plan-then-apply") add("review stack plan", "plan", resolvePrEnvCloudIdentity(i.cloud, undefined, "plan"), { on: "pull-request" });
     add("review stack up", "apply", spec, { on: "pull-request" });
     add("review stack down", "apply", spec, { on: "pull-request" });
     add("review stack sweep", "apply", spec, { on: "branch" });

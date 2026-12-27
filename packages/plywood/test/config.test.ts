@@ -117,7 +117,10 @@ describe("plywood.yml", () => {
 
   it("turns review_stacks into ci.prEnvironment", () => {
     const s = toChantSettings(parseConfig("review_stacks:\n  template: shop/dev\n  name: pr-{number}\n"));
-    expect(s.ci.prEnvironment).toEqual({ template: "shop/dev" });
+    expect(s.ci.prEnvironment).toEqual({ template: "shop/dev", ttl: "24h", identity: "plan-then-apply" });
+    // Written out, the defaults before stay in force.
+    expect(toChantSettings(parseConfig("ephemeral: { template: shop/dev, ttl: 72h, identity: apply }")).ci.prEnvironment).toEqual({ template: "shop/dev", ttl: "72h", identity: "apply" });
+    expect(errors("ephemeral: { template: shop/dev, identity: up }")[0].key).toBe("review_stacks.identity");
     expect(s.pipeline.reviewStackName).toBe("pr-{number}");
     expect(errors("review_stacks: { template: shop/dev, name: review }")[0].key).toBe("review_stacks.name");
   });

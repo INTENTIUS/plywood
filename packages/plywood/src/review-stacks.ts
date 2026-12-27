@@ -4,9 +4,9 @@
  * and removed when the pull request closes or its TTL passes. plywood holds
  * the words and the config (src/config/review-stacks.ts); chant runs them:
  *
- *   chant core            `ci.prEnvironment`: the `components pr-env up`,
- *                         `down` and `sweep` jobs, the gate `pr-env` on a
- *                         non-empty plan, the records on the workspace ledger
+ *   chant core            `ci.prEnvironment`: the `components pr-env` jobs
+ *                         `plan`, `check`, `up`, `post`, `down` and `sweep`,
+ *                         the gate `pr-env` on a non-empty plan, the records on the workspace ledger
  *                         (`_pr-envs/records.jsonl`, chant#4551's
  *                         `appendPrEnvRecord`) and the TTL sweep
  *   chant pulumi lexicon  the three review stack argv, `stack init`,
@@ -21,8 +21,12 @@
  * `plywood ci` and `plywood init` add the review stack jobs (`--pr-env` on
  * chant's build) when plywood.yml sets `review_stacks`.
  *
- * A pull request's review stack update waits for an approval of its digest
- * under gate `pr-env`, which a person gives with
+ * The plan job runs the pull request's code with the preview identity, and
+ * the up job starts, with the up identity, once a person approved that head
+ * commit with that plan (`ephemeral.identity: plan-then-apply`, the
+ * default). `apply` has one job hold the up identity throughout. The digest
+ * covers the commit and the plan, and a person approves it under gate
+ * `pr-env` with
  * `plywood approve ephemeral --pr <n> --plan <digest>`.
  */
 

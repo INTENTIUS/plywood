@@ -49,7 +49,7 @@ describe("review_stacks", () => {
 
   it("becomes chant's ci.prEnvironment with the TTL", () => {
     const s = toChantSettings(parseConfig("review_stacks: { template: shop/dev, ttl: 7d }"));
-    expect(s.ci.prEnvironment).toEqual({ template: "shop/dev", ttl: "7d" });
+    expect(s.ci.prEnvironment).toEqual({ template: "shop/dev", ttl: "7d", identity: "plan-then-apply" });
     expect(s.pipeline.reviewStackName).toBe("pr-{number}");
   });
 });

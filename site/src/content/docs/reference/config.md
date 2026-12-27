@@ -63,7 +63,8 @@ drift: { schedule: "0 6 * * *" }
 | `pulumi_cloud.audience` | `urn:pulumi:org:<org>` | the OIDC token's audience |
 | `ephemeral.template` | off | the stack a review stack's config starts from, as `project/stack` |
 | `ephemeral.name` | `pr-{number}` | the review stack's name, `pr-{number}` or `pr-{number}-<suffix>`; only stacks named so are destroyed |
-| `ephemeral.ttl` | chant's | how long a review stack lives after its last update, such as `72h` |
+| `ephemeral.ttl` | `24h` | how long a review stack lives after its last update, such as `72h` |
+| `ephemeral.identity` | `plan-then-apply` | when a job takes the up identity: `plan-then-apply`, once a person approved the head commit with its preview, or `apply`, one job that holds it from the start ([A stack per pull request](/plywood/guides/review-stacks/#credentials)) |
 | `notify.slack`, `notify.teams` | off | the variable holding the incoming webhook's URL |
 | `notify.webhook`, `notify.webhook_key` | off | the variables holding a generic webhook's URL and its signing key |
 | `notify.events` | every event | the events to send: `waiting`, `refused`, `failed`, `drift` |

@@ -68,7 +68,7 @@ export interface ChantCiSettings {
   workflow?: CiWorkflow;
   locks?: CiLocks;
   lockGrain?: CiLockGrain;
-  prEnvironment?: Pick<CiPrEnvironment, "template"> & Partial<Pick<CiPrEnvironment, "ttl">>;
+  prEnvironment?: Pick<CiPrEnvironment, "template" | "ttl" | "identity">;
   /** chant's gate policy over the change set, read at base (chant#4294). */
   policy?: GatePolicySettings;
   /** chant's plan and apply identities per cloud, Pulumi Cloud's included (chant#4296, #4549). */

@@ -37,6 +37,7 @@ import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf, mergeApprovalOf, withMerg
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
 import { locksOf, previewLocksRefused } from "./config/locks";
+import { reviewIdentityOf } from "./config/review-stacks";
 import { hasActions } from "./config/stacks";
 import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
@@ -616,8 +617,8 @@ export function workflowPlan(
     ...(requires ? { applyRequires: requires } : {}),
     ...(shape.applyBeforeMerge && pipeline.applyMerge ? { applyMerge: pipeline.applyMerge } : {}),
     ...(facts ? { agentFacts: { triggers: ["apply-failed" as const], ...facts } } : {}),
-    // Review stacks (plywood#15): chant's pr-env jobs.
-    ...(reviewStacks ? { prEnvironment: true } : {}),
+    // Review stacks (plywood#15): chant's pr-env jobs, and when one of them takes the up identity.
+    ...(reviewStacks ? { prEnvironment: true, prEnvironmentIdentity: reviewIdentityOf(doc) } : {}),
     // chant#4619: the note job reads the control repo's records.
     ...(opts.control !== undefined ? { control: { target: opts.control } } : {}),
     // plywood#29: runners, env, pass and parallelism on the pull request jobs, with chant#4625 (src/jobs.ts).

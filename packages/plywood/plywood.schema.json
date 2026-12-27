@@ -696,7 +696,17 @@
         "ttl": {
           "type": "string",
           "pattern": "^\\d+[mhd]$",
-          "description": "How long a review stack lives after its last update, such as 72h. chant's default when absent."
+          "default": "24h",
+          "description": "How long a review stack lives after its last update, such as 72h."
+        },
+        "identity": {
+          "type": "string",
+          "enum": [
+            "plan-then-apply",
+            "apply"
+          ],
+          "default": "plan-then-apply",
+          "description": "When a job takes the up identity: plan-then-apply, once a person approved the head commit with its preview, or apply, one job that holds it from the start."
         }
       }
     },
@@ -721,7 +731,17 @@
         "ttl": {
           "type": "string",
           "pattern": "^\\d+[mhd]$",
-          "description": "How long a review stack lives after its last update, such as 72h. chant's default when absent."
+          "default": "24h",
+          "description": "How long a review stack lives after its last update, such as 72h."
+        },
+        "identity": {
+          "type": "string",
+          "enum": [
+            "plan-then-apply",
+            "apply"
+          ],
+          "default": "plan-then-apply",
+          "description": "When a job takes the up identity: plan-then-apply, once a person approved the head commit with its preview, or apply, one job that holds it from the start."
         }
       }
     },

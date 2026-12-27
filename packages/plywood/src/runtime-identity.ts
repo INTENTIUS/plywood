@@ -16,10 +16,11 @@
  * issuer. A part nothing names is a placeholder in angle brackets.
  */
 import type { ForgeCheckJob, ForgeCheckRepository } from "@intentius/chant/forge-check";
-import { applyRuntimeOf, flyOrganization, type ApplyRuntime } from "./config/apply";
+import type { OpWavesSpec } from "@intentius/chant/op";
+import { applyRuntimeOf, applyWhenOf, flyOrganization, type ApplyRuntime } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
 import { promotionOf } from "./config/promotion";
-import { PIPELINE_NAME } from "./pipeline";
+import { chantPipeline } from "./pipeline";
 import { readWavesSpec } from "./stages";
 
 /** One job that starts a machine, and the identity that machine holds. */
@@ -27,6 +28,12 @@ export interface RuntimeUpdate {
   /** The forge job that starts it, as the waves spec names it. */
   job: string;
   stacks: string[];
+  /** The forge environment that job runs in. */
+  environment?: string;
+  /** The runtime's profile; absent for the lexicon's default. */
+  profile?: string;
+  /** The cloud identities the profile names for the machine, on Fly. Absent when it names none or could not be read. */
+  clouds?: Pick<ForgeCheckJob, "aws" | "gcp" | "azure">;
   /** The machine's name; absent with no waves spec to read it from. */
   machine?: string;
   /** The token the cloud trusts. An AWS runtime has none. */
@@ -38,33 +45,36 @@ export interface RuntimeUpdate {
 
 export interface RuntimeIdentity extends ApplyRuntime {
   updates: RuntimeUpdate[];
-  /** The cloud identities the profile names for the machine, on Fly. Absent when it names none or could not be read. */
-  clouds?: Pick<ForgeCheckJob, "aws" | "gcp" | "azure">;
-  /** Why chant.config.ts gave no profile. */
+  /** Why chant.config.ts gave no profile for one of them. */
   problem?: string;
 }
 
 const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
 const block = (v: unknown): Record<string, unknown> => (isObject(v) ? v : {});
 
-/** The runtime's profile in chant.config.ts, or why there is none. */
-async function profileOf(root: string, r: ApplyRuntime): Promise<{ profile: Record<string, unknown>; problem?: string }> {
+/** A runtime profile by its name (the lexicon's default when absent), or why there is none. */
+type ProfileOf = (name: string | undefined) => { profile: Record<string, unknown>; problem?: string };
+
+/** The runtime's profiles in chant.config.ts. */
+async function profilesOf(root: string, r: ApplyRuntime): Promise<ProfileOf> {
+  let lexicon: Record<string, unknown>;
   try {
     const { loadChantConfig } = await import("@intentius/chant");
     const { config } = await loadChantConfig(root);
-    const lexicon = block((config as Record<string, unknown>)[r.on]);
-    const name = r.profile ?? text(lexicon.defaultProfile);
+    lexicon = block((config as Record<string, unknown>)[r.on]);
+  } catch (e) {
+    return () => ({ profile: {}, problem: `chant.config.ts could not be read: ${(e as Error).message}` });
+  }
+  return (wanted) => {
+    const name = wanted ?? text(lexicon.defaultProfile);
     if (name === undefined) return { profile: {}, problem: `chant.config.ts sets no ${r.on}.defaultProfile and plywood.yml no apply.runtime.profile` };
     const profile = block(lexicon.profiles)[name];
-    if (!isObject(profile)) return { profile: {}, problem: `chant.config.ts has no profile ${name} under ${r.on}.profiles` };
-    return { profile };
-  } catch (e) {
-    return { profile: {}, problem: `chant.config.ts could not be read: ${(e as Error).message}` };
-  }
+    return isObject(profile) ? { profile } : { profile: {}, problem: `chant.config.ts has no profile ${name} under ${r.on}.profiles` };
+  };
 }
 
 /** What the machine trades its Fly token for, with the audiences chant's Fly lexicon asks for. */
-function flyClouds(profile: Record<string, unknown>): RuntimeIdentity["clouds"] {
+function flyClouds(profile: Record<string, unknown>): RuntimeUpdate["clouds"] {
   const identity = block(profile.identity);
   const role = text(block(identity.aws).roleArn);
   const provider = text(block(identity.gcp).provider);
@@ -84,40 +94,63 @@ const repositoryUrl = (r: Pick<ForgeCheckRepository, "host" | "path">): string =
 export type RuntimeIdentityOf = (repository: Pick<ForgeCheckRepository, "host" | "path">) => RuntimeIdentity;
 
 /**
- * Reads the runtime's profile and the waves spec beside plywood.yml, in
- * `root`. Undefined without `apply.runtime`, and for an `environment` of
- * `promotion` after the first, which a promote updates on the forge's
- * runner. Under promotion the machines are named for the first stage's spec.
+ * Reads the runtime's profiles and the waves beside plywood.yml, in `root`.
+ * Undefined without `apply.runtime`, and for an `environment` that
+ * `promotion` leaves out. Under promotion the machines are named for the
+ * environment's stage of `.chant/pipeline.ts`, whose waves a merge runs in
+ * the first one under `apply.when: merge` and a promote runs in the others.
  */
 export async function loadRuntimeIdentity(doc: RawConfig, root: string, env: NodeJS.ProcessEnv, environment: string): Promise<RuntimeIdentityOf | undefined> {
   const r = applyRuntimeOf(doc);
-  const first = promotionOf(doc)?.[0];
-  if (!r || (first !== undefined && first !== environment)) return undefined;
-  const { profile, problem } = await profileOf(root, r);
+  const promotion = promotionOf(doc);
+  if (!r || (promotion && !promotion.includes(environment))) return undefined;
+  const profileOf = await profilesOf(root, r);
   const { opWaveMachines } = await import("@intentius/chant/cli/handlers/wave-host");
-  const spec = readWavesSpec(root, first !== undefined ? `${PIPELINE_NAME}-${first}` : undefined);
-  return (repository) => runtimeIdentity({ r, profile, problem, spec, opWaveMachines, env }, repository);
+  const spec = promotion ? await stageSpec(root, environment) : readWavesSpec(root);
+  const promoted = promotion !== undefined && (applyWhenOf(doc) === "release" || environment !== promotion[0]);
+  return (repository) => runtimeIdentity({ r, profileOf, spec, opWaveMachines, env, prefix: promoted ? `promote-${environment}-` : "" }, repository);
+}
+
+/** The waves of a stage of the repository's pipeline; undefined before `plywood ci` wrote it. */
+async function stageSpec(root: string, stage: string): Promise<OpWavesSpec | undefined> {
+  const { readMemberPipeline, stageWavesSpec } = await chantPipeline();
+  const read = readMemberPipeline(root);
+  return read.status === "folded" && read.spec.stages.some((s) => s.name === stage) ? stageWavesSpec(read.spec, stage) : undefined;
 }
 
 interface RuntimeSources {
   r: ApplyRuntime;
-  profile: Record<string, unknown>;
-  problem?: string;
-  spec: ReturnType<typeof readWavesSpec>;
+  profileOf: ProfileOf;
+  spec: OpWavesSpec | undefined;
   opWaveMachines: typeof import("@intentius/chant/cli/handlers/wave-host").opWaveMachines;
   env: NodeJS.ProcessEnv;
+  /** What the promote workflow puts before a wave job's name. */
+  prefix: string;
 }
 
-function runtimeIdentity({ r, profile, problem, spec, opWaveMachines, env }: RuntimeSources, repository: Pick<ForgeCheckRepository, "host" | "path">): RuntimeIdentity {
-  const machines = spec ? opWaveMachines(spec, text(profile.repo) ?? repositoryUrl(repository)) : [];
-  const started = machines.map((m) => {
+function runtimeIdentity({ r, profileOf, spec, opWaveMachines, env, prefix }: RuntimeSources, repository: Pick<ForgeCheckRepository, "host" | "path">): RuntimeIdentity {
+  // A machine is named for the repository its profile clones, so each is read under its own.
+  const own = repositoryUrl(repository);
+  const machines = spec ? opWaveMachines(spec, own).map((m, i) => {
+    const repo = text(profileOf(m.profile).profile.repo);
+    return repo === undefined ? m : opWaveMachines(spec, repo)[i]!;
+  }) : [];
+  const started = machines.map((m): StartedMachine => {
     const wave = spec!.waves[m.wave - 1];
-    const runs = m.group !== undefined ? wave?.jobs?.find((g) => g.name === m.group)?.runs : wave?.runs?.map((x) => x.target);
-    return { job: m.job, stacks: [...(runs ?? [])] as string[], machine: m.machine as string | undefined };
+    const group = m.group !== undefined ? wave?.jobs?.find((g) => g.name === m.group) : undefined;
+    const runs = group ? group.runs : wave?.runs?.map((x) => x.target);
+    const environment = (group?.environment ?? wave?.environment)?.name;
+    return { job: `${prefix}${m.job}`, stacks: [...(runs ?? [])], machine: m.machine, ...(m.profile !== undefined ? { profile: m.profile } : {}), ...(environment !== undefined ? { environment } : {}) };
   });
   // A spec from before the key was set starts no machine, so the job and the machine have no name yet.
-  if (started.length === 0) started.push({ job: "up", stacks: [], machine: undefined });
+  if (started.length === 0) {
+    const profiles = typeof r.profile === "object" ? [...new Set(Object.values(r.profile))] : [r.profile];
+    for (const profile of profiles) started.push({ job: `${prefix}up`, stacks: [], ...(profile !== undefined ? { profile } : {}) });
+  }
+  const problems = new Set<string>();
   const updates = started.map(({ machine, ...u }): RuntimeUpdate => {
+    const { profile, problem } = profileOf(u.profile);
+    if (problem) problems.add(problem);
     const placeholders: string[] = [];
     const part = (value: string | undefined, name: string): string => {
       if (value !== undefined) return value;
@@ -133,17 +166,22 @@ function runtimeIdentity({ r, profile, problem, spec, opWaveMachines, env }: Run
       return { ...named, token: { issuer: r.issuer ?? `https://${part(undefined, "cluster-issuer")}`, subject: `system:serviceaccount:${namespace}:${account}` } };
     }
     const org = part(flyOrganization(r.issuer) ?? text(env.FLY_ORG) ?? text(env.FLY_ORG_SLUG), "org");
-    return { ...named, token: { issuer: `https://oidc.fly.io/${org}`, subject: `${org}:${part(text(profile.app), "app")}:${part(machine, "machine")}` } };
+    const clouds = flyClouds(profile);
+    return { ...named, token: { issuer: `https://oidc.fly.io/${org}`, subject: `${org}:${part(text(profile.app), "app")}:${part(machine, "machine")}` }, ...(clouds ? { clouds } : {}) };
   });
-  const clouds = r.on === "fly" ? flyClouds(profile) : undefined;
-  return { ...r, updates, ...(clouds ? { clouds } : {}), ...(problem ? { problem } : {}) };
+  return { ...r, updates, ...(problems.size ? { problem: [...problems].join("; ") } : {}) };
 }
+
+type StartedMachine = Pick<RuntimeUpdate, "job" | "stacks" | "machine" | "profile" | "environment">;
 
 /** The text lines for `config identities`. */
 export function runtimeLines(r: RuntimeIdentity): string[] {
-  const lines = [`  Updates run on ${r.on}, ${r.profile !== undefined ? `profile ${r.profile}` : "its default profile"}, with the machine's own identity; no job on the forge holds an up identity for them`];
+  const profile = (p: string | undefined): string => (p !== undefined ? `profile ${p}` : "its default profile");
+  const several = typeof r.profile === "object";
+  const lines = [`  Updates run on ${r.on}, ${typeof r.profile === "object" ? "a profile each" : profile(r.profile)}, with the machine's own identity; no job on the forge holds an up identity for them`];
   for (const u of r.updates) {
     lines.push(`    ${u.stacks.join(", ") || "every stack"}`, `      started by  ${u.job}`);
+    if (several) lines.push(`      runs under  ${profile(u.profile)}`);
     if (u.machine !== undefined && r.on === "fly") lines.push(`      machine  ${u.machine}`);
     if (u.token) lines.push(`      trust  issuer ${u.token.issuer}, subject ${u.token.subject}`);
     if (u.project !== undefined) lines.push(`      trust  the service role of the CodeBuild project ${u.project}`);

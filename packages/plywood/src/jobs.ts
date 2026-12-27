@@ -20,7 +20,7 @@ import type { OpWavesSpec } from "@intentius/chant/op";
 import type { OpWave, OpWaveJobGroup } from "@intentius/chant/product/api";
 import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ForgeKind, ProductPipelineOptions } from "./chant-product";
-import { applyRuntimeOf, type ApplyRuntime } from "./config/apply";
+import { applyRuntimeOf, runtimeProfileFor, sharedProfileProblem, type ApplyRuntime } from "./config/apply";
 import type { ForgeEnvironment, JobSettings } from "./config/jobs";
 import { globMatches } from "./config/images";
 import type { RawConfig } from "./config/types";
@@ -105,23 +105,27 @@ export function jobRuntimeOf(doc: RawConfig, cloud: CloudIdentityDeclaration | u
  * the job. A Kubernetes runtime starts with the access the runner itself
  * has, and so does an AWS runtime without `role`.
  */
-export function waveRuntime(forge: ForgeKind, r: JobRuntime): NonNullable<OpWave["runtime"]> {
+export function waveRuntime(forge: ForgeKind, r: JobRuntime, profile: string | undefined): NonNullable<OpWave["runtime"]> {
   const secrets = r.secrets ?? (r.on === "fly" ? [FLY_TOKEN] : []);
   const variables: Record<string, string> = {};
   if (forge !== "gitlab") {
     for (const name of secrets) variables[name] = secretReference(forge, name);
     if (r.on !== "aws") variables[MACHINE_GIT_TOKEN] ??= "${{ github.token }}";
   }
-  return { name: r.on, ...(r.profile !== undefined ? { profile: r.profile } : {}), ...(r.start ? { cloud: r.start } : {}), ...(Object.keys(variables).length ? { variables } : {}) };
+  return { name: r.on, ...(profile !== undefined ? { profile } : {}), ...(r.start ? { cloud: r.start } : {}), ...(Object.keys(variables).length ? { variables } : {}) };
 }
 
 const NO_JOB_SETTINGS: JobSettings = { variables: {}, secrets: {}, environments: [] };
+
+/** A runtime profile's part of its job group's name. */
+const profileGroup = (profile: string | undefined): string => profile?.toLowerCase().replace(GROUP_NAME, "-") ?? "default";
 
 /** A job group's name for an environment, an identity group (chant's name for it) or both: lowercase letters, digits, `-` and `_`. */
 export function groupName(environment: ForgeEnvironment | undefined, taken: Set<string>, identity?: string, byEnvironment = true): string {
   let base = environment ? environment.name.toLowerCase().replace(GROUP_NAME, "-").replace(/^-+|-+$/g, "") || "env" : "default";
   if (identity !== undefined) base = byEnvironment ? `${base}-${identity}` : identity;
-  if (!/^[a-z0-9]/.test(base)) base = `env-${base}`;
+  // `decide` and `share-<i>` are the wave's own jobs in chant's spec.
+  if (!/^[a-z0-9]/.test(base) || base === "decide" || /^share-\d+$/.test(base)) base = `env-${base}`;
   let name = base;
   for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
   taken.add(name);
@@ -146,28 +150,36 @@ export function groupName(environment: ForgeEnvironment | undefined, taken: Set<
  * With `runtime` (`apply.runtime`) the wave applies on a machine that takes
  * its identity from the runtime's profile, so the wave's `cloud` is the
  * preview identities, for the job that decides it, and no job on the forge
- * holds an up identity. Its stacks then split by environment alone. A
- * runtime an earlier run wrote goes with the key.
+ * holds an up identity. Its stacks then split by environment and, where
+ * `profile` maps stack globs, by profile: a job group, and a machine, per
+ * profile. Stacks with different up identities under one profile are
+ * refused. A runtime an earlier run wrote goes with the key.
  */
 export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity, runtime?: JobRuntime): OpWavesSpec {
   const variables = jobVariables(forge, s);
+  const shared = runtime && identity ? sharedProfileProblem(identity.cloud, { [identity.env]: (spec.waves ?? []).flatMap((w) => (w.runs ?? []).map((r) => r.target)) }, runtime) : undefined;
+  if (shared) throw new Error(`apply.runtime.profile ${shared}`);
+  const profiles = typeof runtime?.profile === "object";
   const waves = (spec.waves ?? []).map((wave) => {
     const out: OpWave = { ...wave };
     if (Object.keys(variables).length) out.variables = { ...wave.variables, ...variables };
-    // The logins an earlier run wrote go with the identities plywood.yml has now, and so do the jobs it split the wave into for them.
-    const loggedIn = wave.cloud !== undefined || (wave.jobs ?? []).some((g) => g.cloud !== undefined);
+    // The logins and profiles an earlier run wrote go with the ones plywood.yml has now, and so do the jobs it split the wave into for them.
+    const loggedIn = wave.cloud !== undefined || (wave.jobs ?? []).some((g) => g.cloud !== undefined || g.profile !== undefined);
     delete out.cloud;
     delete out.runtime;
-    if (runtime) out.runtime = waveRuntime(forge, runtime);
-    if (s.environments.length === 0 && !identity && !loggedIn) return out;
     const runs = (wave.runs ?? []).map((r) => r.target);
+    const wanted = runtime ? [...new Set((runs.length ? runs : [""]).map((target) => runtimeProfileFor(runtime, target)))] : [];
+    // Where the stacks take several profiles, each job group names its own.
+    if (runtime) out.runtime = waveRuntime(forge, runtime, wanted.length === 1 ? wanted[0] : undefined);
+    if (s.environments.length === 0 && !identity && !loggedIn && !profiles) return out;
     const identities = identity && !runtime ? cloudIdentityGroups(identity.cloud, identity.env, undefined, runs) : [];
-    const groups = new Map<string, { environment?: ForgeEnvironment; identity?: CloudIdentityGroup; runs: string[] }>();
+    const groups = new Map<string, { environment?: ForgeEnvironment; identity?: CloudIdentityGroup; profile?: string; runs: string[] }>();
     for (const target of runs) {
       const environment = environmentFor(target, s);
       const own = identities.find((g) => g.targets.includes(target));
-      const key = JSON.stringify([environment ?? null, own?.name ?? null]);
-      const at = groups.get(key) ?? { ...(environment ? { environment } : {}), ...(own ? { identity: own } : {}), runs: [] };
+      const profile = profiles ? runtimeProfileFor(runtime!, target) : undefined;
+      const key = JSON.stringify([environment ?? null, own?.name ?? null, profile ?? null]);
+      const at = groups.get(key) ?? { ...(environment ? { environment } : {}), ...(own ? { identity: own } : {}), ...(profile !== undefined ? { profile } : {}), runs: [] };
       at.runs.push(target);
       groups.set(key, at);
     }
@@ -186,14 +198,15 @@ export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTI
     }
     const environments = new Set([...groups.values()].map((g) => JSON.stringify(g.environment ?? null))).size;
     if (wave.shares !== undefined && wave.shares > 1) {
-      const holds = environments > 1 ? `in ${environments} environments` : `that update as ${identities.length} identities`;
-      throw new Error(`wave ${wave.name} holds stacks ${holds} and is split into ${wave.shares} shares; a wave splits by one or the other, so give its stacks one ${environments > 1 ? "environment" : "up identity"} or move them to waves of their own`);
+      const [holds, one] = environments > 1 ? [`in ${environments} environments`, "environment"] : runtime ? [`that update under ${wanted.length} profiles`, "profile"] : [`that update as ${identities.length} identities`, "up identity"];
+      throw new Error(`wave ${wave.name} holds stacks ${holds} and is split into ${wave.shares} shares; a wave splits by one or the other, so give its stacks one ${one} or move them to waves of their own`);
     }
     if (preview) out.cloud = preview;
     const taken = new Set<string>();
     out.jobs = [...groups.values()].map((g): OpWaveJobGroup => ({
-      name: groupName(g.environment, taken, identities.length > 1 ? g.identity?.name : undefined, environments > 1),
+      name: groupName(g.environment, taken, wanted.length > 1 ? profileGroup(g.profile) : identities.length > 1 ? g.identity?.name : undefined, environments > 1),
       runs: g.runs,
+      ...(wanted.length > 1 && g.profile !== undefined ? { profile: g.profile } : {}),
       ...(g.environment ? { environment: { ...g.environment } } : {}),
       // A group no rule covers says so, or chant gives its job the deciding job's preview identities.
       ...(identity && !runtime ? { cloud: g.identity?.identity?.apply ?? ("none" as const) } : {}),

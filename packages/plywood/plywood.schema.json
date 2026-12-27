@@ -190,7 +190,7 @@
           "required": [
             "on"
           ],
-          "description": "Runs the updates of a merge on a machine started for each one, with the machine's own identity. The forge's runner when absent. Only with when: merge; under promotion that is the first environment.",
+          "description": "Runs each update of a merge or a promote on a machine started for it, with the machine's own identity. The forge's runner when absent. With when: merge or release.",
           "properties": {
             "on": {
               "type": "string",
@@ -202,9 +202,21 @@
               "description": "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons."
             },
             "profile": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
-              "description": "The runtime's profile in chant.config.ts: the machine's identity, image and region. The lexicon's default profile when absent."
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                },
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                  }
+                }
+              ],
+              "description": "The runtime's profile in chant.config.ts: the machine's identity, image and region. A map of stack glob to profile gives stacks with different up identities a machine each; the first glob that matches wins. The lexicon's default profile when absent."
             },
             "secrets": {
               "type": "array",

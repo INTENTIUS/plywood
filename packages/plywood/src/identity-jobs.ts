@@ -9,7 +9,8 @@
  *                       GitLab, which GitHub names in the token's subject.
  *                       A promote and an update before the merge run in none.
  *   apply.runtime       a machine updates each wave with its own token, and
- *                       the job that starts it logs in to no cloud
+ *                       the job that starts it logs in to no cloud, or with
+ *                       `role` to the AWS role that starts a build
  *   review_stacks       the jobs that make, remove and sweep a review stack
  *                       take the up identity of the rules that name `pr-*`
  */
@@ -35,7 +36,7 @@ export interface IdentityJobsInput {
   jobs?: Pick<JobSettings, "environments">;
   /** The up jobs' runner. */
   runner?: ForgeCheckJob["runner"];
-  /** Who updates on a merge under `apply.runtime`. */
+  /** Who updates `env` under `apply.runtime`. */
   runtime?: RuntimeIdentity;
 }
 
@@ -64,7 +65,7 @@ const driftUpOnBranch = (i: IdentityJobsInput): boolean => {
 function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, jobToken }: JobTokens): ForgeCheckJob[] {
   return r.updates.flatMap((u): ForgeCheckJob[] => {
     const stacks = u.stacks.length ? u.stacks : Object.keys(stacksOf(i.doc));
-    const forgeEnvironment = i.forge !== "forgejo" && i.jobs && stacks[0] !== undefined ? environmentFor(stacks[0], i.jobs)?.name : undefined;
+    const forgeEnvironment = i.forge === "forgejo" ? undefined : (u.environment ?? (i.jobs && stacks[0] !== undefined ? environmentFor(stacks[0], i.jobs)?.name : undefined));
     const job = {
       name: `${u.stacks.join(", ") || i.env} up on ${r.on}`,
       identity: "apply" as const,
@@ -77,7 +78,7 @@ function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, 
       return [r.role !== undefined ? { ...job, name: `${u.stacks.join(", ") || i.env} up starts on ${r.on}`, token, ...jobIdentities(startTrade(r.role, i.cloud)) } : { ...job, token }];
     }
     const token = { ...u.token, pattern: false, claims: {}, placeholders: u.placeholders };
-    if (r.clouds) return [{ ...job, token, ...r.clouds }];
+    if (u.clouds) return [{ ...job, token, ...u.clouds }];
     // With no identity in the profile, the stacks' up identities are the ones the machine is meant to take. A machine trades for no Pulumi Cloud token, and a cluster's Google identity is a binding on the account.
     const seen = new Map<string, ForgeCheckJob>();
     for (const stack of stacks) {
@@ -141,7 +142,7 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
  * machine, unless a drift job updates with the branch's token.
  */
 export function withStackJobs(contract: ForgeCheckContract, i: IdentityJobsInput, own: readonly ForgeCheckJob[]): ForgeCheckContract {
-  // Under promotion a runtime is the first stage's, which no promote updates, so there too the machines are every update.
+  // A runtime holds for a merge and a promote alike, so under promotion too the machines are every update.
   if (!i.cloud || (i.runtime ? hasActions(i.doc) || driftUpOnBranch(i) : !wavesAlone(i.doc) || !stacksInEnvironments(i))) return contract;
   return { ...contract, jobs: contract.jobs.filter((j) => j.identity === "plan" || own.includes(j)) };
 }

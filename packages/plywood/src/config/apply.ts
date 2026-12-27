@@ -25,22 +25,21 @@
  * gate asks in place of `plywood approve` (chant's `point`, #3836). Both go
  * into the waves spec, read at base.
  *
- * `runtime` applies the waves a merge runs on a chant op runtime (chant's
+ * `runtime` applies the waves on a chant op runtime (chant's
  * `waves[].runtime`): `on` is the lexicon whose runtime starts the machine
  * and `profile` its profile in chant.config.ts. The job on the forge starts
  * the machine and holds no up identity (src/jobs.ts `withJobSettings`):
  * `secrets` names what it is given to start one, and `role` the AWS role it
  * takes for that. `issuer` is the machine's token issuer, for `config
- * identities` and `forge check` (src/runtime-identity.ts). Off
- * when absent. chant takes a runtime on the waves of a merge alone, so an
- * update before the merge refuses the key here, and so does delivery by
- * release, where `plywood promote` updates every environment. Under
- * `promotion` with `when: merge` the first environment's waves run on it,
- * and the job on the forge cuts the release once the machine updated.
+ * identities` and `forge check` (src/runtime-identity.ts). Off when absent.
+ * It holds for a merge's waves and for each environment `plywood promote`
+ * updates. `profile` may map a stack glob to a profile, so stacks with
+ * different up identities each update on a machine that holds their own. An
+ * update before the merge refuses the key: it runs in the pull request's job.
  */
-import { IDENTITY_CLOUDS, identityRules } from "./identity";
+import { cloudIdentityGroups, type CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
 import { globMatches } from "./images";
-import { error, isObject, oneOf, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
+import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantCiWorkflow } from "../chant-config";
 
 export const APPLY_WHEN = ["merge", "pull-request", "release"] as const;
@@ -76,8 +75,8 @@ const RUNTIME_KEYS = ["on", "profile", "secrets", "issuer", "role"] as const;
 export interface ApplyRuntime {
   /** The lexicon whose runtime applies the waves. */
   on: (typeof APPLY_RUNTIMES)[number];
-  /** The runtime's profile; the lexicon's default when absent. */
-  profile?: string;
+  /** The runtime's profile, or stack glob to profile; the lexicon's default when absent and for a stack no glob matches. */
+  profile?: string | Record<string, string>;
   /** The secrets the jobs that start a machine alone are given, each under its own name. */
   secrets?: string[];
   /** The issuer of the machine's token on `fly` and `k8s`. */
@@ -86,14 +85,14 @@ export interface ApplyRuntime {
   role?: string;
 }
 
-/** The runtime the waves of a merge apply on, or undefined for the forge's runner. */
+/** The runtime the waves of a merge or a promote apply on, or undefined for the forge's runner. */
 export function applyRuntimeOf(doc: RawConfig): ApplyRuntime | undefined {
   const r = isObject(doc.apply) && isObject(doc.apply.runtime) ? doc.apply.runtime : undefined;
   const on = APPLY_RUNTIMES.find((name) => name === r?.on);
-  if (!r || !on || applyWhenOf(doc) !== "merge") return undefined;
+  if (!r || !on || applyWhenOf(doc) === "pull-request") return undefined;
   return {
     on,
-    ...(typeof r.profile === "string" ? { profile: r.profile } : {}),
+    ...(typeof r.profile === "string" ? { profile: r.profile } : isObject(r.profile) ? { profile: Object.fromEntries(Object.entries(r.profile).map(([glob, v]) => [glob, String(v)])) } : {}),
     ...(Array.isArray(r.secrets) ? { secrets: r.secrets.map(String) } : {}),
     ...(typeof r.issuer === "string" ? { issuer: r.issuer } : {}),
     ...(typeof r.role === "string" ? { role: r.role } : {}),
@@ -127,16 +126,46 @@ function runtimeProblems(doc: RawConfig, runtime: unknown): ConfigProblem[] {
   const out: ConfigProblem[] = [...onlyKeys(runtime, RUNTIME_KEYS, "apply.runtime")];
   if (runtime.on === undefined) out.push(error("apply.runtime.on", `names the runtime the updates run on; give one of ${APPLY_RUNTIMES.join(", ")}`));
   else out.push(...oneOf(runtime.on, APPLY_RUNTIMES, "apply.runtime.on"));
-  if (runtime.profile !== undefined && !(typeof runtime.profile === "string" && PROFILE_NAME.test(runtime.profile))) out.push(error("apply.runtime.profile", 'is the name of a profile in chant.config.ts: letters, digits, ".", "-" and "_"'));
+  const named = (v: unknown): boolean => typeof v === "string" && PROFILE_NAME.test(v);
+  if (isObject(runtime.profile)) {
+    if (Object.keys(runtime.profile).length === 0) out.push(error("apply.runtime.profile", "maps each stack glob to a profile, and names none"));
+    for (const [glob, v] of Object.entries(runtime.profile)) if (!named(v)) out.push(error(`apply.runtime.profile.${glob}`, PROFILE_PROBLEM));
+  } else if (runtime.profile !== undefined && !named(runtime.profile)) out.push(error("apply.runtime.profile", `${PROFILE_PROBLEM}, or a mapping of stack glob to one`));
   out.push(...startProblems(runtime));
-  if (applyWhenOf(doc) === "pull-request") out.push(error("apply.runtime", "is for the updates a merge runs, and an update before merge runs in the pull request's own job, on the forge's runner; set apply.when: merge, or drop it"));
-  else if (applyWhenOf(doc) === "release") out.push(error("apply.runtime", "is for the updates a merge runs, and plywood promote updates every environment of promotion on the forge's runner; set apply.when: merge to run the first environment's updates on it, or drop it"));
-  // The machine takes one identity, its profile's. A rule for review stacks alone (`pr-*`) is no merge's, and neither is one for another stage of promotion.
-  const first = Array.isArray(doc.promotion) ? String(doc.promotion[0]) : undefined;
-  const merges = (glob: string): boolean => (first === undefined ? !glob.startsWith("pr-") : globMatches(glob, first));
-  const several = IDENTITY_CLOUDS.filter((c) => new Set(identityRules(doc, c).filter((r) => !r.environments?.length || r.environments.some(merges)).map((r) => r.up)).size > 1);
-  if (several.length) out.push(warning("apply.runtime", `updates every stack with the identity of one profile, and identity gives the stacks several up identities (${several.join(", ")}); each of them stays on the other jobs that update`));
+  if (applyWhenOf(doc) === "pull-request") out.push(error("apply.runtime", "is for the updates of a merge or a release, and an update before merge runs in the pull request's own job, on the forge's runner; set apply.when: merge, or drop it"));
   return out;
+}
+
+const PROFILE_PROBLEM = 'is the name of a profile in chant.config.ts: letters, digits, ".", "-" and "_"';
+
+/** The profile a stack's machine runs under: the first glob that matches it where `profile` is a mapping. */
+export function runtimeProfileFor(r: Pick<ApplyRuntime, "profile">, stack: string): string | undefined {
+  if (typeof r.profile !== "object") return r.profile;
+  return Object.entries(r.profile).find(([glob]) => globMatches(glob, stack))?.[1];
+}
+
+/**
+ * Why each environment's stacks cannot update under these profiles, or
+ * undefined. A machine updates with its profile's one identity, so two
+ * stacks `identity` gives different up identities, or one of them none, take
+ * a profile each, in one environment or two.
+ */
+export function sharedProfileProblem(cloud: CloudIdentityDeclaration | undefined, stacks: Readonly<Record<string, readonly string[]>>, r: Pick<ApplyRuntime, "profile">): string | undefined {
+  if (!cloud) return undefined;
+  const byProfile = new Map<string | undefined, Map<string, string[]>>();
+  for (const { targets, identity } of Object.entries(stacks).flatMap(([env, keys]) => cloudIdentityGroups(cloud, env, undefined, keys))) {
+    for (const stack of targets) {
+      const profile = runtimeProfileFor(r, stack);
+      const ups = byProfile.get(profile) ?? new Map<string, string[]>();
+      byProfile.set(profile, ups);
+      const up = JSON.stringify(identity?.apply ?? null);
+      ups.set(up, [...(ups.get(up) ?? []), stack]);
+    }
+  }
+  for (const [profile, ups] of byProfile) {
+    if (ups.size > 1) return `${profile === undefined ? "the default profile" : `profile ${profile}`} would update ${[...ups.values()].map((s) => s.join(", ")).join(" and ")} with one identity, and identity gives them ${ups.size} different ones; map each stack glob to a profile of its own`;
+  }
+  return undefined;
 }
 
 /** `apply.merge: auto` as chant's `applyMerge`, or undefined. */
@@ -198,10 +227,16 @@ export const apply: ConfigGroup = {
           type: "object",
           additionalProperties: false,
           required: ["on"],
-          description: "Runs the updates of a merge on a machine started for each one, with the machine's own identity. The forge's runner when absent. Only with when: merge; under promotion that is the first environment.",
+          description: "Runs each update of a merge or a promote on a machine started for it, with the machine's own identity. The forge's runner when absent. With when: merge or release.",
           properties: {
             on: { type: "string", enum: [...APPLY_RUNTIMES], description: "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons." },
-            profile: { type: "string", pattern: PROFILE_NAME.source, description: "The runtime's profile in chant.config.ts: the machine's identity, image and region. The lexicon's default profile when absent." },
+            profile: {
+              anyOf: [
+                { type: "string", pattern: PROFILE_NAME.source },
+                { type: "object", minProperties: 1, additionalProperties: { type: "string", pattern: PROFILE_NAME.source } },
+              ],
+              description: "The runtime's profile in chant.config.ts: the machine's identity, image and region. A map of stack glob to profile gives stacks with different up identities a machine each; the first glob that matches wins. The lexicon's default profile when absent.",
+            },
             secrets: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: VARIABLE.source }, description: "The secrets the jobs that start a machine alone are given, each under its own name. FLY_API_TOKEN when absent and on is fly." },
             issuer: { type: "string", pattern: ISSUER.source, description: "With fly or k8s, the issuer of the machine's token: https://oidc.fly.io/<organization>, or the cluster's. config identities and forge check read it." },
             role: { type: "string", pattern: ROLE_ARN.source, description: "With aws, the role the jobs that start a build take. Give it what starting the CodeBuild build needs." },

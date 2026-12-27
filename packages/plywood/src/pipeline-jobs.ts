@@ -28,7 +28,7 @@ import type { PipelineGenerateOptions } from "@intentius/chant/pipeline/generate
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
 import { agentOf } from "./config/agents";
-import { applyWhenOf } from "./config/apply";
+import { applyRuntimeOf, applyWhenOf, sharedProfileProblem } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
@@ -76,11 +76,12 @@ export async function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings
   const cloud = i.settings.ci.identity?.cloud;
   const merges = applyWhenOf(i.doc) === "merge" ? staged.byEnv.keys().next().value : undefined;
   const runtime = jobRuntimeOf(i.doc, cloud);
+  const shared = runtime && sharedProfileProblem(cloud, Object.fromEntries(Object.entries(waves).map(([env, w]) => [env, targetsOf(w)])), runtime);
+  if (shared) return { waves, problems: [...problems, `apply.runtime.profile ${shared}`] };
   for (const [env, w] of Object.entries(waves)) {
-    // plywood#14: the merge's waves log in one identity to a job, so where the stage's stacks take several, each wave names its own.
-    const identity = cloud && env === merges && !oneIdentity(cloud, env, targetsOf(w)) ? { cloud, env } : undefined;
-    // apply.runtime is the merge's alone: chant refuses a runtime on a wave a promote runs.
-    if (jobs || identity || runtime) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge, identity, env === merges ? runtime : undefined).waves;
+    // plywood#14: a merge's waves log in one identity to a job, and so do a promote's on a runtime, so where the stage's stacks take several, each wave names its own.
+    const identity = cloud && (env === merges || runtime) && !oneIdentity(cloud, env, targetsOf(w)) ? { cloud, env } : undefined;
+    if (jobs || identity || runtime) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge, identity, runtime).waves;
   }
   return { waves, problems };
 }
@@ -97,9 +98,9 @@ function oneIdentity(cloud: CloudIdentityDeclaration, env: string, targets: read
  * per stage and not per stack: each stage gets rules of its own. A stage
  * whose stacks all take one identity, a stack glob's included, gets that
  * one. A first stage updated on merge whose stacks take several gets none
- * here, since its waves name theirs ({@link pipelineWaves}). A promote runs a
- * stage in one job, so a stage with several keeps every rule that covers it
- * and is named in `several`.
+ * here, since its waves name theirs ({@link pipelineWaves}). A promote on the
+ * forge's runner runs a stage in one job, so a stage with several keeps every
+ * rule that covers it and is named in `several`.
  */
 export function stageIdentities(cloud: CloudIdentityDeclaration, waves: Record<string, SpecWave[]>, merged?: string): { cloud: CloudIdentityDeclaration; several: string[] } {
   const several = Object.keys(waves).filter((env) => env !== merged && !oneIdentity(cloud, env, targetsOf(waves[env]!)));
@@ -197,7 +198,8 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
   const spec = asPipelineSpec(structuredClone(declaration));
   const fromRelease = spec.promote?.first === true;
   const { cloud: identity, several } = declared ? stageIdentities(declared, waves, fromRelease ? undefined : spec.stages[0]!.name) : { cloud: undefined, several: [] };
-  for (const env of several) io.err(`${PRODUCT} ci: the stacks of ${env} take several up identities, and its promote is one job that holds them all; give ${env} one pair with identity.stacks and environments`);
+  // On a runtime each of the promote's machines holds its own profile's identity.
+  for (const env of applyRuntimeOf(i.doc) ? [] : several) io.err(`${PRODUCT} ci: the stacks of ${env} take several up identities, and its promote is one job that holds them all; give ${env} one pair with identity.stacks and environments`);
   const result = await generatePipeline(asPipelineSpec(structuredClone(declaration)), i.forge, {
     ...pipelineGenerateOptions(i),
     // GitLab's cut is in the merge's own pipeline, so it names the job there that it counts; chant refuses this elsewhere.

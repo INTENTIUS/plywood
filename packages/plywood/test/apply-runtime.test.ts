@@ -33,6 +33,8 @@ type Forge = (typeof FORGES)[number];
 const ROLE = "arn:aws:iam::111111111111:role";
 const YML = `stacks: { shop/dev: {}, shop/prod: {} }\nidentity:\n  preview: { aws: "${ROLE}/preview" }\n  up: { aws: "${ROLE}/up" }\n`;
 const FLY = "apply: { runtime: { on: fly, profile: prod } }\n";
+/** dev updates with an identity of its own. */
+const TWO = `${YML}  stacks:\n    shop/dev:\n      preview: { aws: "${ROLE}/dev-preview" }\n      up: { aws: "${ROLE}/dev-up" }\n`;
 /** A merge updates dev on the runtime and cuts the release a promote carries into prod. */
 const PROMOTED = `${YML}promotion: [dev, prod]\napply: { when: merge, runtime: { on: fly, profile: prod } }\n`;
 const problems = (yml: string, severity = "error") => checkConfig(parseConfig(yml)).filter((p) => p.severity === severity && p.key.startsWith("apply.runtime"));
@@ -78,12 +80,14 @@ describe("the key", () => {
     expect(applyRuntimeOf(parseConfig(`${YML}apply: { runtime: { on: k8s } }\n`).doc)).toEqual({ on: "k8s" });
   });
 
-  it("refuses an update before the merge, delivery by release, and a runtime or profile chant cannot take", () => {
-    expect(problems(`${YML}apply: { when: pull-request, runtime: { on: fly } }\n`)[0]!.message).toContain("set apply.when: merge");
+  it("is taken by delivery by release, the default with promotion, and refuses an update before the merge and a runtime or profile chant cannot take", () => {
+    const early = `${YML}apply: { when: pull-request, runtime: { on: fly } }\n`;
+    expect(problems(early)[0]!.message).toContain("set apply.when: merge");
+    expect(applyRuntimeOf(parseConfig(early).doc)).toBeUndefined();
     for (const when of ["", "when: release, "]) {
       const yml = `${YML}promotion: [dev, prod]\napply: { ${when}runtime: { on: fly } }\n`;
-      expect(problems(yml)[0]!.message, when).toContain("plywood promote updates every environment");
-      expect(applyRuntimeOf(parseConfig(yml).doc), when).toBeUndefined();
+      expect(problems(yml), when).toEqual([]);
+      expect(applyRuntimeOf(parseConfig(yml).doc), when).toEqual({ on: "fly" });
     }
     expect(problems(PROMOTED)).toEqual([]);
     expect(applyRuntimeOf(parseConfig(PROMOTED).doc)).toEqual({ on: "fly", profile: "prod" });
@@ -114,11 +118,18 @@ describe("the key", () => {
     expect(problems(of("on: fly, secrets: [FLY_START]", "pass: { TOKEN: FLY_START }\n"))[0]!.message).toContain("name it in one place");
   });
 
-  it("warns where the stacks have several up identities, since the machine takes one", () => {
-    const two = `${YML}  stacks:\n    shop/dev:\n      preview: { aws: "${ROLE}/dev-preview" }\n      up: { aws: "${ROLE}/dev-up" }\n`;
-    expect(problems(two + FLY, "warning")).toHaveLength(1);
-    expect(problems(`${two}      environments: ["pr-*"]\n${FLY}`, "warning")).toEqual([]);
-    expect(problems(YML + FLY, "warning")).toEqual([]);
+  it("asks for a profile per up identity, since a machine holds one", () => {
+    const PROFILES = "runtime: { on: fly, profile: { shop/dev: dev, '*': prod } }";
+    // Within one merge, and across the environments of a promotion.
+    for (const more of ["", "promotion: [dev, prod]\n"]) {
+      const shared = problems(`${TWO}${more}${FLY}`);
+      expect(shared.map((p) => p.key), more).toEqual(["apply.runtime.profile"]);
+      expect(shared[0]!.message).toMatch(/profile prod would update shop\/(dev|prod) and shop\/(dev|prod) with one identity/);
+      expect(problems(`${TWO}${more}apply: { ${PROFILES} }\n`), more).toEqual([]);
+    }
+    expect(problems(`${TWO}      environments: ["pr-*"]\n${FLY}`)).toEqual([]);
+    expect(problems(`${YML}apply: { runtime: { on: fly, profile: {} } }\n`)[0]!.message).toContain("names none");
+    expect(problems(`${YML}apply: { runtime: { on: fly, profile: { shop/dev: "a b" } } }\n`)[0]!.key).toBe("apply.runtime.profile.shop/dev");
   });
 });
 
@@ -141,7 +152,7 @@ describe("the merge's jobs", () => {
     expect(notes.join("\n")).toContain('install @intentius/chant-lexicon-fly in the project, and in chant.config.ts add "fly" to lexicons');
   }, 60_000);
 
-  it.each(FORGES)("on %s under promotion, start the machine for the first environment alone and cut the release on the forge's job", async (forge) => {
+  it.each(FORGES)("on %s under promotion, start a machine for each environment and cut the release on the forge's job", async (forge) => {
     const { dir } = await repo(forge, PROMOTED, FLY_CONFIG);
     const file = (name: string) => readFileSync(join(dir, WORKFLOW[forge].replace("pulumi-up", name)), "utf8");
     const jobs = new Map(jobBlocks(file("plywood-dev"), forge));
@@ -149,11 +160,11 @@ describe("the merge's jobs", () => {
     expect([...jobs.values()].join("\n")).not.toContain(`${ROLE}/up`);
     const spec = JSON.parse(readFileSync(join(dir, ".chant/op-waves/plywood-dev.spec.json"), "utf8")) as OpWavesSpec;
     expect(spec.waves.at(-1)!.hooks!.after!.apply!.find((h) => h.name === "release-cut")).toMatchObject({ runsOn: "forge" });
-    // prod's update runs in its promote job, on the forge's runner, with the up identity.
+    // prod's promote starts a machine too, and no job of either workflow holds the up identity.
     const promote = file("plywood-promote");
-    expect(promote).toContain(`${ROLE}/up`);
-    expect(promote).not.toContain("--on fly");
-    expect(readFileSync(join(dir, ".chant/pipeline.ts"), "utf8").match(/"?runtime"?:/g)).toHaveLength(1);
+    expect(promote).not.toContain(`${ROLE}/up`);
+    expect(promote).toContain("--on fly --profile prod --share 1 --promotion");
+    expect(readFileSync(join(dir, ".chant/pipeline.ts"), "utf8").match(/"?runtime"?:/g)).toHaveLength(2);
 
     const t = io(dir, { FLY_ORG: "acme" });
     const identities = async (env: string) => {
@@ -166,8 +177,69 @@ describe("the merge's jobs", () => {
     expect(dev.runtime!.updates[0]!.machine).toContain("plywood-dev");
     expect(dev.trust.aws.map((a) => a.role)).toEqual([`${ROLE}/preview`, `${ROLE}/machine`]);
     const prod = await identities("prod");
-    expect(prod.runtime).toBeUndefined();
-    expect(prod.trust.aws.map((a) => a.role)).toContain(`${ROLE}/up`);
+    expect(prod.runtime!.updates.map((u) => u.job)).toEqual(["promote-prod-wave-1-dev-share-1"]);
+    expect(prod.runtime!.updates[0]!.machine).toContain("plywood-prod");
+    expect(prod.trust.aws.map((a) => a.role)).toEqual([`${ROLE}/preview`, `${ROLE}/machine`]);
+  }, 60_000);
+
+  it.each(FORGES)("on %s delivered by release, decide with the preview identity and start each environment's machine with none", async (forge) => {
+    const release = `${YML}promotion: [dev, prod]\n${FLY}`;
+    const { dir } = await repo(forge, release, FLY_CONFIG);
+    const jobs = new Map(jobBlocks(readFileSync(join(dir, WORKFLOW[forge].replace("pulumi-up", "plywood-promote")), "utf8"), forge));
+    expect([...jobs.keys()]).toEqual(["dev", "prod"].flatMap((env) => [`promote-${env}`, `promote-${env}-wave-1-dev-decide`, `promote-${env}-wave-1-dev-share-1`, `promote-${env}-finish`]));
+    for (const env of ["dev", "prod"]) {
+      for (const deciding of [`promote-${env}`, `promote-${env}-wave-1-dev-decide`]) {
+        expect(jobs.get(deciding)).toContain(`${ROLE}/preview`);
+        expect(jobs.get(deciding)).toContain("--decide");
+        expect(jobs.get(deciding)).not.toContain("FLY_API_TOKEN");
+      }
+      for (const credentialless of [`promote-${env}-wave-1-dev-share-1`, `promote-${env}-finish`]) expect(jobs.get(credentialless)).not.toMatch(/:role\/|^\s+(id_tokens|id-token|CHANT_CLOUD_TRADE):/m);
+      expect(jobs.get(`promote-${env}-wave-1-dev-share-1`)).toMatch(/--on fly --profile prod --share 1 --promotion \S+\/promotion\.json/);
+      expect(jobs.get(`promote-${env}-finish`)).not.toContain("FLY_API_TOKEN");
+    }
+    expect([...jobs.values()].join("\n")).not.toContain(`${ROLE}/up`);
+
+    const t = io(dir, { FLY_ORG: "acme" });
+    expect(await configIdentities(["--forge", forge, "--repo", "acme/infra", "--env", "dev"], true, EXIT, t.stageIo), t.err.join("\n")).toBe(0);
+    const p = JSON.parse(t.out[0]!) as { runtime: { updates: Array<{ job: string; machine: string }> }; trust: { aws: Array<{ role: string }> } };
+    expect(p.runtime.updates).toMatchObject([{ job: "promote-dev-wave-1-dev-share-1", machine: expect.stringContaining("plywood-dev") }]);
+    expect(p.trust.aws.map((a) => a.role)).toEqual([`${ROLE}/preview`, `${ROLE}/machine`]);
+  }, 60_000);
+
+  it("give stacks with different up identities a job group and a profile each", async () => {
+    const PROFILES = "runtime: { on: fly, profile: { shop/dev: dev, '*': Prod.eu } }";
+    const config = chantConfig(`fly: { profiles: { dev: { app: "dev-ops", identity: { aws: { roleArn: "${ROLE}/dev-machine" } } }, "Prod.eu": { app: "acme-ops", identity: { aws: { roleArn: "${ROLE}/machine" } } } } }`);
+    const one = await repo("github", `${TWO}waves: [[shop/dev, shop/prod]]\napply: { ${PROFILES} }\n`, config);
+    const wave = readWavesSpec(one.dir)!.waves[0]!;
+    expect(wave.runtime!.profile).toBeUndefined();
+    expect(wave.jobs).toEqual([{ name: "dev", runs: ["shop/dev"], profile: "dev" }, { name: "prod-eu", runs: ["shop/prod"], profile: "Prod.eu" }]);
+    expect(blocks("github", one.dir).get("wave-1-wave-1-prod-eu")).toContain("--on fly --profile Prod.eu --group prod-eu");
+    const t = io(one.dir, { FLY_ORG: "acme" });
+    expect(await configIdentities(["--forge", "github", "--repo", "acme/infra"], true, EXIT, t.stageIo)).toBe(0);
+    const p = JSON.parse(t.out[0]!) as { runtime: { updates: Array<{ stacks: string[]; token: { subject: string } }> }; trust: { aws: Array<{ role: string; policy: string }> } };
+    expect(p.runtime.updates.map((u) => [u.stacks, u.token.subject.split(":")[1]])).toEqual([[["shop/dev"], "dev-ops"], [["shop/prod"], "acme-ops"]]);
+    // Each role trusts its own profile's machine and no other.
+    expect(p.trust.aws.find((a) => a.role === `${ROLE}/dev-machine`)!.policy).not.toContain("acme-ops");
+    expect(p.trust.aws.map((a) => a.role)).not.toContain(`${ROLE}/up`);
+
+    // A wave whose stacks take one profile has one job, under that profile, and each environment of a promotion takes its own.
+    const staged = await repo("github", `${TWO}promotion: [dev, prod]\napply: { ${PROFILES} }\n`, config);
+    const promote = new Map(jobBlocks(readFileSync(join(staged.dir, ".github/workflows/plywood-promote.yml"), "utf8"), "github"));
+    expect(promote.get("promote-dev-wave-1-dev-share-1")).toContain("--on fly --profile dev --share 1");
+    expect(promote.get("promote-prod-wave-1-dev-share-1")).toContain("--on fly --profile Prod.eu --share 1");
+    expect(promote.get("promote-dev-wave-1-dev-decide")).toContain(`${ROLE}/dev-preview`);
+
+    // Without the key the job groups of the profiles go.
+    writeFileSync(join(one.dir, "plywood.yml"), `forge: github\n${YML}waves: [[shop/dev, shop/prod]]\n`);
+    await one.init();
+    expect(readWavesSpec(one.dir)!.waves[0]!).not.toHaveProperty("jobs");
+  }, 60_000);
+
+  it("ask at each deciding and applying job of a stage whose environment has a protection rule", async () => {
+    const { dir } = await repo("github", `${YML}promotion: [dev, prod]\nenvironments: { dev: { gate: never }, prod: { forge_environment: production } }\n${FLY}`, FLY_CONFIG);
+    const jobs = new Map(jobBlocks(readFileSync(join(dir, ".github/workflows/plywood-promote.yml"), "utf8"), "github"));
+    const held = [...jobs].filter(([, block]) => /environment:\s+(name: )?production/.test(block)).map(([name]) => name);
+    expect(held).toEqual(["promote-prod", "promote-prod-wave-1-dev-decide", "promote-prod-wave-1-dev-share-1"]);
   }, 60_000);
 
   it("keep each stack's forge environment, a job group each, and no group holds an identity", async () => {

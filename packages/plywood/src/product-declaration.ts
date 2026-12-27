@@ -50,7 +50,7 @@ const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: 
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
-    "stage.check", "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.apply on a runtime", "stage.release plans", "stage.release targets",
+    "stage.check", "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.apply on a runtime", "stage.promote on a runtime","stage.release plans", "stage.release targets",
     "stage.approval coverage", "stage.merge approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
   ...supported(
@@ -94,7 +94,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   "config.unit versions": { refused: "`pulumi` pins the CLI by stack; a unit that names its own binary's release is Terragrunt's" },
 
   ...configSupport("plywood"),
-  ...supported("config.apply runtime", "config.apply.runtime.role"),
+  ...supported("config.apply.runtime.secrets", "config.apply.runtime.issuer"),
   ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
   // Each wave job logs the link. The note job has the template too, for a report that names its trace; chant's `components pr-plan` names none.
   ...supported("config.telemetry.trace_url"),
@@ -208,7 +208,7 @@ async function render(forge: ForgeKind, scenario: ProductScenario): Promise<Rend
     return block === undefined ? undefined : identityOf(block);
   };
   // On a runtime the wave's first job decides it, with the preview identity, and the job after it starts the machine that updates.
-  const applies = scenario.host === undefined ? /^wave-1/ : /^wave-1-.*-share-1$/;
+  const applies = scenario.host === undefined ? /^wave-1/ : /^(promote-[^-]+-)?wave-1-.*-share-1$/;
   const credentials = { plan: held(/(^|-)plan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(applies), drift: held(/drift/), ephemeral: held(/(^|-)env-up$/) };
   return {
     jobs: [...jobs.keys()],

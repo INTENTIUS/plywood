@@ -23,9 +23,10 @@
  */
 import type { JsonSchema } from "./types";
 import { error, isObject, warning, type ConfigGroup, type ConfigProblem } from "./types";
-import { applyRuntimeOf } from "./apply";
+import { applyRuntimeOf, sharedProfileProblem } from "./apply";
+import { chantIdentityOf } from "./identity";
 import { globMatches } from "./images";
-import { isForgeEnvironmentEntry, isStageEntry } from "./promotion";
+import { isForgeEnvironmentEntry, isStageEntry, listedPromotionStacks, planEnvironment, promotionOf, promotionTargets, stageTargetsOf } from "./promotion";
 import { STAGE_ENTRY_SCHEMA } from "./stage";
 
 /** A variable name, as every forge reads one. */
@@ -115,6 +116,18 @@ export function jobSettingsOf(doc: Record<string, unknown>): JobSettings {
   };
 }
 
+/** `apply.runtime.profile` against the up identities of the stacks plywood.yml lists; the ones `plywood init` finds are checked as their jobs are written. */
+function runtimeProfileProblem(doc: Record<string, unknown>): string | undefined {
+  const runtime = applyRuntimeOf(doc);
+  const cloud = runtime && chantIdentityOf(doc)?.cloud;
+  if (!cloud) return undefined;
+  const listed = listedPromotionStacks(doc);
+  const promotion = promotionOf(doc);
+  if (!promotion) return sharedProfileProblem(cloud, { [planEnvironment(doc)]: listed.map((s) => s.key) }, runtime);
+  const { components } = promotionTargets(promotion, listed, stageTargetsOf(doc));
+  return sharedProfileProblem(cloud, Object.fromEntries(promotion.map((env) => [env, components.flatMap((c) => c.byEnvironment[env] ?? [])])), runtime);
+}
+
 export const jobs: ConfigGroup = {
   name: "jobs",
   keys: ["env", "pass", "parallelism", "forge_environments", "environments"],
@@ -175,6 +188,8 @@ export const jobs: ConfigGroup = {
     for (const name of start) out.push(...(RESERVED_VARIABLES.includes(name) ? [error("apply.runtime.secrets", `${name} is a name the jobs set or drop themselves; use another secret`)] : []));
     const passed = start.filter((name) => Object.values(passedSecrets(doc.pass)).includes(name));
     if (passed.length) out.push(error("apply.runtime.secrets", `${passed.join(", ")} ${passed.length === 1 ? "is" : "are"} under pass too, which gives every preview job the token that starts the machine; name it in one place, here`));
+    const shared = runtimeProfileProblem(doc);
+    if (shared) out.push(error("apply.runtime.profile", shared));
     if (doc.parallelism !== undefined && !(typeof doc.parallelism === "number" && Number.isInteger(doc.parallelism) && doc.parallelism >= 1)) {
       out.push(error("parallelism", "must be a whole number of 1 or more"));
     }

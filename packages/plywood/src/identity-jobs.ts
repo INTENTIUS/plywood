@@ -82,10 +82,11 @@ function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, 
     }
     const token = { ...u.token, pattern: false, claims: {}, placeholders: u.placeholders };
     if (u.clouds) return [{ ...job, token, ...u.clouds }];
+    if (!i.cloud) return [];
     // With no identity in the profile, the stacks' up identities are the ones the machine is meant to take. A machine trades for no Pulumi Cloud token, and a cluster's Google identity is a binding on the account.
     const seen = new Map<string, ForgeCheckJob>();
     for (const stack of stacks) {
-      const spec = resolveTargetCloudIdentity(i.cloud!, i.env, stack, stack)?.apply;
+      const spec = resolveTargetCloudIdentity(i.cloud, i.env, stack, stack)?.apply;
       if (!spec) continue;
       const { aws, gcp, azure } = jobIdentities(spec);
       const clouds = { ...(aws ? { aws } : {}), ...(gcp && r.on === "fly" ? { gcp } : {}), ...(azure ? { azure } : {}) };
@@ -95,11 +96,11 @@ function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, 
   });
 }
 
-/** plywood's own jobs that take an identity, named as the contract names its pipelines' jobs. */
+/** plywood's own jobs that take an identity, named as the contract names its pipelines' jobs. With `apply.runtime` and no `identity`, the runtime's alone. */
 export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeCheckJob[] {
-  if (!i.cloud) return [];
   const { jobIdentities, jobToken } = tokens;
   const out: ForgeCheckJob[] = i.runtime ? runtimeJobs(i, i.runtime, tokens) : [];
+  if (!i.cloud) return out;
   const add = (name: string, identity: "plan" | "apply", spec: CloudTradeSpec | undefined, event: JobEvent): void => {
     if (!spec) return;
     const forgeEnvironment = event.on === "branch" ? event.forgeEnvironment : undefined;

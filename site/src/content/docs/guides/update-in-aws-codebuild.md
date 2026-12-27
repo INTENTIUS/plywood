@@ -54,7 +54,7 @@ Set `apply.runtime.on: aws`, and the job that updates a wave starts a CodeBuild 
    ```
 
 7. Run `npx plywood init` and `npx plywood ci`, and commit the files they write.
-8. Set the preview role in [`identity`](/plywood/reference/config/), then run `npx plywood config identities`. It prints the role that starts a build and the subjects to trust for it.
+8. Run `npx plywood config identities`. It prints the role that starts a build and the trust policy to set on it. With the preview role in [`identity`](/plywood/reference/config/), it prints that role's too.
 
 ## The two roles
 

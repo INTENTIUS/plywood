@@ -328,6 +328,34 @@ describe("the machine's identity", () => {
     expect(trust[1]!.policy).toContain("repo:acme/infra:ref:refs/heads/main");
   }, 60_000);
 
+  it("on AWS prints the trust of apply.runtime.role with no identity in plywood.yml, and forge check compares it", async () => {
+    const { dir } = await repo("github", `stacks: { shop/dev: {}, shop/prod: {} }\napply: { runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }\n`, chantConfig('aws: { profiles: { prod: { project: "acme-up" } } }'));
+    const p = await printed(dir);
+    expect(p.trust.aws).toEqual([expect.objectContaining({ role: `${ROLE}/start`, policy: expect.stringContaining("repo:acme/infra:ref:refs/heads/main") })]);
+    const text = io(dir);
+    expect(await configIdentities(args, false, EXIT, text.stageIo)).toBe(0);
+    expect(text.out.join("\n")).toMatch(/the jobs that start a build take [\s\S]*role\/start[\s\S]*trust policy/);
+    const real = await chantForgeCheck();
+    const roles: string[] = [];
+    setChantForgeCheckForTests({
+      ...real,
+      forgeCheck: async (input) => {
+        const contract = typeof input.contract === "function" ? input.contract({ path: "acme/infra", defaultBranch: "main" } as never) : input.contract;
+        roles.push(...contract.jobs.flatMap((j) => j.aws?.roles ?? []));
+        return { rows: [], counts: { ok: 0, mismatch: 0, "not-checked": 0 }, ok: true } as never;
+      },
+      describeForgeCheck: () => "",
+    });
+    const checked = io(dir);
+    await forgeCheck(["check", ...args], false, EXIT, checked.stageIo).finally(() => setChantForgeCheckForTests("reset"));
+    expect(roles.length).toBeGreaterThan(0);
+    expect(new Set(roles)).toEqual(new Set([`${ROLE}/start`]));
+    expect(checked.err.join("\n")).not.toContain("sets no identity");
+    // With no role either there is nothing to trust.
+    const none = await repo("github", "stacks: { shop/dev: {} }\napply: { runtime: { on: aws, profile: prod } }\n", chantConfig('aws: { profiles: { prod: { project: "acme-up" } } }'));
+    expect((await printed(none.dir)).trust).toBeNull();
+  }, 60_000);
+
   it("takes its issuer from apply.runtime.issuer, a cluster's or a Fly organization's", async () => {
     const k8s = await repo("github", `${YML}apply: { runtime: { on: k8s, issuer: "https://oidc.eks.eu-west-1.amazonaws.com/id/ABC" } }\n`, chantConfig('k8s: { defaultProfile: "prod", profiles: { prod: { context: "prod", run: { namespace: "chant-runs", serviceAccount: "prod-up", image: "node:22" } } } }'));
     const p = await printed(k8s.dir);

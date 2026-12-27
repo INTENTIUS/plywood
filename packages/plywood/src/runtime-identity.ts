@@ -16,6 +16,7 @@
  * issuer. A part nothing names is a placeholder in angle brackets.
  */
 import type { ForgeCheckJob, ForgeCheckRepository } from "@intentius/chant/forge-check";
+import type { OpWaveMachine } from "@intentius/chant/cli/handlers/wave-host";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { applyRuntimeOf, applyWhenOf, flyOrganization, type ApplyRuntime } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
@@ -105,8 +106,11 @@ export async function loadRuntimeIdentity(doc: RawConfig, root: string, env: Nod
   const promotion = promotionOf(doc);
   if (!r || (promotion && !promotion.includes(environment))) return undefined;
   const profileOf = await profilesOf(root, r);
-  const { opWaveMachines } = await import("@intentius/chant/cli/handlers/wave-host");
+  const chant = await import("@intentius/chant/cli/handlers/wave-host");
   const spec = promotion ? await stageSpec(root, environment) : readWavesSpec(root);
+  // A profile that keeps machines has any of them take a wave, so the cloud trusts each. A config chant cannot load keeps none here, and the profile's problem says why.
+  const kept = spec ? await chant.opWaveKeptMachines(spec, { cwd: root }).catch(() => undefined) : undefined;
+  const opWaveMachines: RuntimeSources["opWaveMachines"] = (waves, repo) => chant.opWaveMachines(waves, repo, kept ? { kept } : {});
   const promoted = promotion !== undefined && (applyWhenOf(doc) === "release" || environment !== promotion[0]);
   return (repository) => runtimeIdentity({ r, profileOf, spec, opWaveMachines, env, prefix: promoted ? `promote-${environment}-` : "" }, repository);
 }
@@ -122,7 +126,8 @@ interface RuntimeSources {
   r: ApplyRuntime;
   profileOf: ProfileOf;
   spec: OpWavesSpec | undefined;
-  opWaveMachines: typeof import("@intentius/chant/cli/handlers/wave-host").opWaveMachines;
+  /** The machines of the waves for a repository, one entry for each a profile keeps. */
+  opWaveMachines: (spec: OpWavesSpec, repo: string) => OpWaveMachine[];
   env: NodeJS.ProcessEnv;
   /** What the promote workflow puts before a wave job's name. */
   prefix: string;

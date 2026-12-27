@@ -110,14 +110,17 @@ function printedTarget(config: PlywoodConfig, root: string, flags: { forge?: For
 /**
  * The trust each cloud must hold for the jobs that log in, from the contract
  * `forge check` compares the live clouds with, for `target`
- * ({@link printedTarget}). Undefined without identities or a target.
+ * ({@link printedTarget}). Undefined without a target, and where neither
+ * `identity` nor `apply.runtime` names an identity to trust.
  */
 export async function identityTrust(config: PlywoodConfig, root: string, env: string, target: PrintedTarget | undefined, runtime?: RuntimeIdentity): Promise<PrintedTrust | undefined> {
-  if (!target || !toChantSettings(config).ci.identity) return undefined;
+  const identity = toChantSettings(config).ci.identity;
+  if (!target || (!identity && !runtime)) return undefined;
   const { forge, repository } = target;
   const contract = identityContract(await chantForgeCheck(), await import("@intentius/chant/forge-check"), { config, root, env, forge, repository, ...(runtime ? { runtime } : {}) });
   const { contractTrust } = await import("@intentius/chant/product/trust-policy");
   const trust = contractTrust(contract);
+  if (!identity && [trust.aws, trust.gcp, trust.azure, trust.pulumi].every((t) => t.length === 0)) return undefined;
   return { forge, repository, ...trust, placeholders: [...(repository.host.includes("<") ? ["host"] : []), ...trust.placeholders] };
 }
 
@@ -394,7 +397,7 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
     : read;
   if (json) io.out(JSON.stringify(result));
   else io.out(fc.describeForgeCheck(result));
-  if (!cloud) io.err(`${PRODUCT} forge check: ${path} sets no identity, so no trust was checked`);
-  else if (!covered) io.err(`${PRODUCT} forge check: no identity rule covers environment ${env}, so no trust was checked`);
+  if (!cloud && !runtimeOf) io.err(`${PRODUCT} forge check: ${path} sets no identity, so no trust was checked`);
+  else if (cloud && !covered) io.err(`${PRODUCT} forge check: no identity rule covers environment ${env}, so no trust was checked`);
   return fc.forgeCheckExit(result);
 }

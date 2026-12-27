@@ -29,6 +29,7 @@ import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
 import { agentOf } from "./config/agents";
 import { applyRuntimeOf, applyWhenOf, sharedProfileProblem } from "./config/apply";
+import { ciRiskOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
@@ -183,6 +184,8 @@ export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "sett
     ...(engine.image ? { image: engine.image } : {}),
     ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}),
     ...(facts ? { agentFacts: { triggers: ["verify-failed"], ...facts } } : {}),
+    // The review answers risk.questions, so a promote and a recheck held on risk read it from the pull request, with the job's own token (CHANT_FORGE_TOKEN on GitLab).
+    ...(ciRiskOf(i.doc)?.questions ? { promoteReviewRead: {} } : {}),
     // The note poll's schedule starts no recheck and no control dispatch.
     ...(i.forge === "gitlab" ? { noteSchedule: { ...NOTE_SCHEDULE } } : {}),
   };

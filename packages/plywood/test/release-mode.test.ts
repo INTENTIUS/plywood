@@ -338,6 +338,25 @@ it("gives GitLab's note poll the preview list, and the team token to no other jo
   expect(text.split("PLYWOOD_TEAM_TOKEN")).toHaveLength(2);
 }, 60_000);
 
+it.each(["github", "forgejo", "gitlab"] as const)("on %s, risk.questions gives a promote held on risk the read of the review, on GitHub as pull-requests: read, and nothing more", async (forge) => {
+  const text = (questions: string) => `${RELEASE}recheck: { schedule: "0 * * * *" }\nrisk: { approve_above: 0.5${questions} }\n`;
+  const asks = await repo(forge, text(", questions: [{ id: data, text: Does it lose data?, weight: 1 }]"));
+  const plain = await repo(forge, text(""));
+  type Job = { permissions?: Record<string, string>; variables?: Record<string, string> };
+  const jobsOf = (yaml: string) => Object.entries(((d) => d.jobs ?? d)(parseYAML(yaml) as Record<string, any>) as Record<string, Job>).filter(([name]) => /^(promote|recheck)-/.test(name));
+  expect(jobsOf(asks.read("promote")).length).toBeGreaterThan(1);
+  if (forge !== "github") {
+    // Forgejo's job token reads pull requests with no permission named. GitLab's reads no notes, and the jobs there read with CHANT_FORGE_TOKEN, a CI/CD variable.
+    expect(asks.read("promote")).toBe(plain.read("promote"));
+    return;
+  }
+  for (const [name, job] of jobsOf(plain.read("promote"))) expect(job.permissions?.["pull-requests"], name).toBeUndefined();
+  for (const [name, job] of jobsOf(asks.read("promote"))) {
+    expect(job.permissions?.["pull-requests"], name).toBe("read");
+    expect(job.permissions?.actions, name).toBeUndefined();
+  }
+}, 60_000);
+
 it.each([["release", RELEASE], ["merge", MERGE]])("runs the note poll and no other job in the poll's own schedule on GitLab, with apply.when: %s", async (_when, yml) => {
   const r = await repo("gitlab", `${yml}recheck: { schedule: "*/15 * * * *" }\ncontrol: github.com/acme/control\nreview_stacks: { template: shop/dev, ttl: 72h }\n`);
   expect(await r.ci()).toBe(EXIT.done);

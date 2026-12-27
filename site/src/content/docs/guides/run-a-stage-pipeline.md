@@ -78,7 +78,7 @@ risk:
 | `environments.<name>.imports` | none | the `config_sets` the stage's set takes first, in order |
 | `config_sets.<set>` | none | a shared set of `config`, `secrets` and `imports` that environments import |
 | `risk.approve_above` | none | the score above which a change needs an approval of its own digest; the preview note shows the score and its reasons |
-| `risk.questions[]` | none | questions the review agent answers from 0 to 1, each with `id`, `text`, `weight` and its own `approve_above` |
+| `risk.questions[]` | none | questions the review agent answers from 0 to 1, each with `id`, `text`, `weight` and its own `approve_above`. A promote held on risk reads the answers with the job's token, which takes `pull-requests: read` on GitHub, or with `CHANT_FORGE_TOKEN` on GitLab |
 | `replan_dependents` | none | for every stage, and for the waves on merge without `promotion` |
 | `release.cut` | `true` | the merge cuts a release: once the merge commit's checks passed, or with `apply.when: merge` once the first stage updated |
 | `release.label` | `auto` | the release's label, or `auto` for the next version |

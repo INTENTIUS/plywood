@@ -46,6 +46,7 @@
  */
 import type { ChantWaveSummary } from "../chant-config";
 import { eventResponsesOf } from "./drift";
+import { passedSecrets } from "./jobs";
 import { error, isObject, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 
 export const DEFAULT_KEY_ENV = "ANTHROPIC_API_KEY";
@@ -352,6 +353,11 @@ export const agents: ConfigGroup = {
         if (on && a.max_runs === undefined && a.max_cost_usd === undefined) out.push(warning("agent.max_runs", "is not set, so nothing limits how often an agent runs"));
         if (a.drift === true && !(isObject(doc.respond) && doc.respond.drift === "pull-request")) out.push(warning("agent.drift", "is true and respond.drift is not pull-request, so no drift run starts the agent"));
       }
+    }
+    // The review's model job alone needs its key; a passed secret reaches every plan, drift and wave step.
+    const key = reviewOf(doc)?.keyEnv;
+    if (key && Object.entries(passedSecrets(doc.pass)).some(([variable, secret]) => variable === key || secret === key)) {
+      out.push(warning("pass.secrets", `lists ${key}, the review agent's model key, which gives it to every plan, drift and wave step; take it out of the list and name it in review.key_env`));
     }
     const respond = isObject(doc.respond) ? doc.respond.drift : undefined;
     if (respond === "pull-request" && !(isObject(a) && a.drift === true)) out.push(warning("respond.drift", "is pull-request and agent.drift is not true, so a drift run keeps the issue only"));

@@ -150,13 +150,23 @@ describe("the review agent", () => {
     expect(keys).toEqual(expect.arrayContaining(["review.key_secret", "agent.max_runs"]));
   });
 
-  it("writes a pull request Op with reviewAgent in handoff mode, and a spec chant generates two jobs from", async () => {
+  it("warns when the review agent's key is a passed secret", () => {
+    const found = (yml: string) => checkConfig(parseConfig(yml)).filter((p) => p.key === "pass.secrets");
+    for (const yml of [
+      "review: { agent: true }\npass: { secrets: [ANTHROPIC_API_KEY] }\n",
+      "review: { key_secret: MODEL_KEY }\npass: [MODEL_KEY]\n",
+      "review: { agent: true }\npass: { OTHER_NAME: ANTHROPIC_API_KEY }\n",
+    ]) expect(found(yml), yml).toEqual([expect.objectContaining({ severity: "warning", message: expect.stringContaining("every plan, drift and wave step") })]);
+    for (const yml of ["pass: [ANTHROPIC_API_KEY]\n", "review: { agent: false }\npass: [ANTHROPIC_API_KEY]\n", "review: { agent: true }\npass: [DATADOG_API_KEY]\n"]) expect(found(yml), yml).toEqual([]);
+  });
+
+  it("writes a pull request Op with reviewAgent in handoff mode, and a spec that names the model's key", async () => {
     const doc = parseConfig("review: { command: ./bin/fake-model, key_env: FAKE_KEY }\n").doc;
     const op = reviewOpFile(doc);
     expect(op).toContain('mode: "handoff"');
     expect(op).toContain('command: "./bin/fake-model"');
     expect(op).toContain("--no-status");
-    expect(reviewOpSpec(doc).ops).toEqual([{ name: REVIEW_OP, trigger: { kind: "pull_request" }, reviewAgent: true }]);
+    expect(reviewOpSpec(doc).ops).toEqual([{ name: REVIEW_OP, trigger: { kind: "pull_request" }, reviewAgent: { keyEnv: "FAKE_KEY", command: "./bin/fake-model" } }]);
 
     const chant = fakeChant();
     const dir = repo("review: true\n");

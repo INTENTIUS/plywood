@@ -29,17 +29,18 @@ const YML = [
 ].join("\n");
 const DIRS = { github: ".github/workflows", forgejo: ".forgejo/workflows", gitlab: "." } as const;
 type Forge = keyof typeof DIRS;
-type Job = { steps?: Array<{ run?: string; env?: Record<string, string> }>; script?: string[]; id_tokens?: unknown };
+type Job = { steps?: Array<{ uses?: string; run?: string; env?: Record<string, string> }>; script?: string[]; id_tokens?: unknown; env?: Record<string, string>; variables?: Record<string, string>; permissions?: Record<string, string> };
 
 /** The review workflow's text and its review job. */
-async function review(forge: Forge): Promise<{ text: string; job: Job }> {
+async function review(forge: Forge): Promise<{ text: string; job: Job; model: Job; said: string }> {
   const dir = mkdtempSync(join(tmpdir(), "plywood-review-job-"));
   mkdirSync(join(dir, ".git"));
   writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: nodejs\n");
   writeFileSync(join(dir, "Pulumi.dev.yaml"), "config: {}\n");
   writeFileSync(join(dir, "package.json"), '{"name":"shop","private":true}\n');
   writeFileSync(join(dir, "plywood.yml"), `forge: ${forge}\n${YML}`);
-  const io: StageIo = { cwd: dir, env: {}, out: () => {}, err: () => {} };
+  const said: string[] = [];
+  const io: StageIo = { cwd: dir, env: {}, out: () => {}, err: (s) => said.push(s) };
   const was = process.cwd();
   process.chdir(dir);
   try {
@@ -51,7 +52,8 @@ async function review(forge: Forge): Promise<{ text: string; job: Job }> {
   const file = readdirSync(join(dir, DIRS[forge])).find((f) => (forge === "gitlab" ? f === "shop-plywood-review.gitlab-ci.yml" : f.includes("plywood-review")))!;
   const text = readFileSync(join(dir, DIRS[forge], file), "utf8");
   const doc = parseYAML(text) as { jobs?: Record<string, Job> } & Record<string, Job>;
-  return { text, job: forge === "gitlab" ? doc["shop-plywood-review"]! : doc.jobs!["plywood-review"]! };
+  const [jobs, name] = forge === "gitlab" ? ([doc, "shop-plywood-review"] as const) : ([doc.jobs!, "plywood-review"] as const);
+  return { text, job: jobs[name]!, model: jobs[`${name}-model`]!, said: said.join("\n") };
 }
 
 /** What `chant run plywood-review` sees when a runner runs `script` with the token variables set. */
@@ -85,5 +87,30 @@ describe("the review job", () => {
     const seen = seenBy(lines ? lines.join("\n") : job.steps!.find((s) => s.run?.includes("chant run plywood-review"))!.run!);
     expect(seen).toContain("ran run plywood-review");
     expect(seen).not.toMatch(/request-secret|forge-secret|ACTIONS_ID_TOKEN_REQUEST/);
+  }, 60_000);
+
+  it.each(["github", "forgejo", "gitlab"] as const)("on %s, no step that runs the change's code holds the model's key", async (forge) => {
+    const { job, said } = await review(forge);
+    expect(said).toContain("plywood-review-model job reads the model's key");
+    if (forge === "gitlab") {
+      // Every job has the project's CI/CD variables, so the shell drops the key before the change's code runs.
+      const unset = job.script!.indexOf("unset ANTHROPIC_API_KEY");
+      expect(unset).toBeGreaterThanOrEqual(0);
+      expect(unset).toBeLessThan(job.script!.findIndex((l) => l.startsWith("chant run ")));
+      expect(JSON.stringify(job.variables)).not.toContain("ANTHROPIC_API_KEY");
+    } else expect(JSON.stringify(job)).not.toContain("ANTHROPIC_API_KEY");
+  }, 60_000);
+
+  it.each(["github", "forgejo", "gitlab"] as const)("on %s, the model's job checks nothing out and gives the key to one step", async (forge) => {
+    const { model } = await review(forge);
+    expect(JSON.stringify(model)).not.toMatch(/actions\/checkout|git fetch|git clone|git checkout/);
+    if (forge === "gitlab") {
+      expect(model.variables).toEqual({ GIT_STRATEGY: "none" });
+      expect(model.script!.filter((l) => l.startsWith("ANTHROPIC_API_KEY="))).toHaveLength(1);
+    } else {
+      expect(model.steps!.some((s) => s.uses !== undefined)).toBe(false);
+      expect(model.env?.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(model.steps!.filter((s) => s.env?.ANTHROPIC_API_KEY !== undefined)).toHaveLength(1);
+    }
   }, 60_000);
 });

@@ -19,10 +19,12 @@
  *       writes ops/plywood-review.op.ts, a pull request Op that previews
  *       the change (writing .chant/pr/change-set.json) and runs chant's
  *       reviewAgent step in handoff mode, and .chant/ops/plywood-review.spec.json
- *       with `reviewAgent: true`, then has chant's Op pipeline generator
- *       write the two jobs: the review, with no forge write token, and the
- *       note job that posts its one note. On GitLab the note job runs from a
- *       default-branch schedule (chant#4544).
+ *       with `reviewAgent: { keyEnv }`, then has chant's Op pipeline generator
+ *       write the three jobs: the review, which runs the change's code with no
+ *       forge write token and no model key; the model job, which checks
+ *       nothing out and holds the key in one step; and the note job that posts
+ *       the one note. On GitLab the note job runs from a default-branch
+ *       schedule (chant#4544).
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -255,12 +257,14 @@ export function reviewOpSpec(doc: RawConfig, forge: ForgeKind = "github"): { ops
   const settings = toChantSettings({ doc });
   const p = settings.pipeline;
   const engine = chantPipelineOptions({ ...(p.image ? { image: p.image } : {}), ...(p.engineSetup ? { engineSetup: p.engineSetup } : {}) });
+  const r = reviewOf(doc) ?? { keyEnv: "ANTHROPIC_API_KEY" };
   return {
     ops: [
       {
         name: REVIEW_OP,
         trigger: { kind: "pull_request" },
-        reviewAgent: true,
+        // Naming the key puts the model in a job of its own: the review job runs the change's code without it.
+        reviewAgent: { keyEnv: r.keyEnv, ...(r.command ? { command: r.command } : {}), ...(r.timeout ? { timeout: r.timeout } : {}) },
       },
     ],
     options: {
@@ -295,7 +299,8 @@ export async function writeReviewJobs(chant: ChantProduct, forge: ForgeKind, doc
     : [];
   for (const f of files) io.err(`${PRODUCT} ci: review jobs at ${join(outDir, f).replace(/^\.\//, "")}`);
   const r = reviewOf(doc)!;
-  io.err(`${PRODUCT} ci: the review job reads the model's key from ${r.keyEnv}; set it from a secret`);
+  const from = forge === "gitlab" ? "CI/CD variable" : "secret";
+  io.err(`${PRODUCT} ci: the ${REVIEW_OP}-model job reads the model's key from the ${from} ${r.keyEnv}; set it. No job that runs the pull request's code holds it`);
   if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab the note job runs on the default branch with CHANT_REVIEW_NOTES=1 from a pipeline schedule, and posts with a protected CHANT_FORGE_TOKEN`);
   return table.done;
 }

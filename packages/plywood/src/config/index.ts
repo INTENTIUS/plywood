@@ -34,7 +34,7 @@ import { replanJob } from "./replan-job";
 import { reviewStacks } from "./review-stacks";
 import { routing } from "./routing";
 import { stacks } from "./stacks";
-import { readVocabulary, vocabularyProblems } from "./vocabulary";
+import { currentKey, inCurrentKeys, readVocabulary, vocabularyProblems } from "./vocabulary";
 import { stage } from "./stage";
 import { error, isObject, type ConfigGroup, type ConfigProblem, type JsonSchema, type RawConfig } from "./types";
 
@@ -115,9 +115,9 @@ export function checkConfig(config: PlywoodConfig): ConfigProblem[] {
   const out: ConfigProblem[] = [];
   for (const key of Object.keys(config.doc)) {
     if (key === "ci" || key.startsWith("ci.")) continue;
-    if (!known.has(key)) out.push(error(key, `is not a plywood key; the keys are ${[...known].sort().join(", ")}`));
+    if (!known.has(key)) out.push(error(key, `is not a plywood key; the keys are ${[...known].filter((k) => currentKey(k) === k).sort().join(", ")}`));
   }
-  for (const g of GROUPS) out.push(...g.check(config.doc));
+  for (const g of GROUPS) out.push(...g.check(config.doc).map(inCurrentKeys));
   const refused = new Set(out.filter((p) => p.severity === "error").map((p) => p.key));
   out.push(...vocabularyProblems(config.written ?? config.doc).filter((p) => p.severity !== "error" || !refused.has(p.key)));
   return out;

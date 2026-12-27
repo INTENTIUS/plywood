@@ -115,6 +115,28 @@ const RULES: readonly SpellingRule[] = [
   { from: "notify.relay_key", to: "notify.relay" },
 ];
 
+/** Each earlier spelling and its key, the longest first, so `notify.webhook.key` is read before `notify.webhook`. `pass` is a key as a map. */
+const CURRENT: ReadonlyArray<{ earlier: RegExp; key: string }> = RULES.flatMap((r) => (typeof r === "function" || r.from === r.to || r.to === "pass" ? [] : [r]))
+  .sort((a, b) => b.to.length - a.to.length)
+  .map(({ from, to }) => ({ earlier: new RegExp(`^${to.replaceAll(".", "\\.").replace("<rule>", "(.+)")}(?=\\.|$)`), key: from.replace("<rule>", "$1") }));
+
+/** `key` as the vocabulary spells it. The groups read the earlier spelling (`policy.rego`), and a person reads `policy.path`. */
+export function currentKey(key: string): string {
+  const rule = CURRENT.find((r) => r.earlier.test(key));
+  return rule ? key.replace(rule.earlier, rule.key) : key;
+}
+
+/** A group's problem in the vocabulary's keys: its own, each dotted key its message names, and the list of a section's keys. */
+export function inCurrentKeys(p: ConfigProblem): ConfigProblem {
+  const message = p.message
+    .replace(/^(is not a key of (\S+); its keys are )(.+)$/, (_m, head: string, section: string, keys: string) => {
+      const names = keys.split(", ").map((k) => currentKey(`${section}.${k}`)).map((k) => (k.startsWith(`${section}.`) ? k.slice(section.length + 1) : k));
+      return `${head}${[...new Set(names)].join(", ")}`;
+    })
+    .replace(/(?<![\w./:-])[a-z_]+(?:\.[a-z_-]+)+(?![\w./:-]*\/)/g, currentKey);
+  return { ...p, key: currentKey(p.key), message };
+}
+
 /** A plywood.yml set both ways is an error, and its earlier spelling is the value kept. */
 const normalise = (config: RawConfig): NormalisedConfig => normaliseProductConfig(config, { product: PRODUCT, layout: "single", rules: RULES, whenBoth: "to" });
 

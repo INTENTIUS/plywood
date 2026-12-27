@@ -49,7 +49,7 @@ const NOT_CARRIED: Readonly<Record<string, string>> = {
   "operationContext.environmentVariables": "set each one as a forge variable or secret",
   "operationContext.options": "plywood runs the stack's program as Pulumi does, through chant",
   cacheOptions: "the jobs install with the image's tools; cache with your forge's cache",
-  agentPoolID: "set runners in plywood.yml for self-hosted runners",
+  agentPoolID: "set runner in plywood.yml for self-hosted runners",
   "sourceContext.git.gitAuth": "the jobs check out the repository with the forge's own token",
   "sourceContext.git.commit": "plywood previews each pull request's commit",
   "gitHub.deployPullRequest": "set apply.when: pull-request and update with /plywood up",

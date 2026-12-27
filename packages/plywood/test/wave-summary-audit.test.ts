@@ -57,7 +57,7 @@ describe("respond.wave_refused: summary and agent.wave-refused", () => {
     expect(problems("respond:\n  wave-refused: summary\n")).toEqual([]);
     // Both spellings set is an error, named at either spelling (chant's vocabulary check names the earlier one).
     expect(problems("respond:\n  wave_refused: summary\n  wave-refused: diff\n").some((p) => /^error respond\.wave[-_]refused$/.test(p))).toBe(true);
-    expect(problems("respond:\n  wave_refused: loud\n")).toContain("error respond.wave_refused");
+    expect(problems("respond:\n  wave_refused: loud\n")).toContain("error respond.wave-refused");
     expect(toChantSettings(parseConfig("respond:\n  wave-refused: summary\n")).pipeline.respond).toEqual({ "wave-refused": "summary" });
   });
 
@@ -122,7 +122,7 @@ describe("reports.bucket", () => {
     expect(problems("reports: { bucket: gs://acme/p }")).toEqual([]);
     expect(problems("reports: { bucket: https://x }")).toContain("error reports.bucket");
     expect(problems("reports: { bucket: s3://a/b, url: s3://a/b }")).toContain("error reports.url");
-    expect(problems("reports: {}")).toContain("error reports.url");
+    expect(problems("reports: {}")).toContain("error reports.bucket");
   });
 });
 

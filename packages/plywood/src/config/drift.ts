@@ -218,7 +218,7 @@ export const drift: ConfigGroup = {
     if (doc.respond !== undefined) {
       if (!isObject(doc.respond)) out.push(error("respond", "must be a mapping, such as respond: { drift: issue }"));
       else {
-        out.push(...onlyKeys(doc.respond, RESPOND_KEYS, "respond"), ...oneOf(doc.respond.drift, DRIFT_RESPONSES, "respond.drift"));
+        out.push(...onlyKeys(doc.respond, RESPOND_KEYS, "respond"), ...oneOf(doc.respond.drift === "none" ? "off" : doc.respond.drift, DRIFT_RESPONSES.map((r) => (r === "none" ? "off" : r)), "respond.drift"));
         if (doc.respond.commit !== undefined && typeof doc.respond.commit !== "boolean") out.push(error("respond.commit", "is true or false"));
         for (const k of EVENT_KEYS) out.push(...oneOf(respondValue(doc.respond, k), EVENT_RESPONSES[k].modes, `respond.${k}`));
         if (doc.respond.wave_refused !== undefined && doc.respond[WAVE_REFUSED_VOCABULARY_KEY] !== undefined) out.push(error("respond.wave-refused", "is set beside respond.wave_refused; set one of them"));

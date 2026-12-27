@@ -170,7 +170,7 @@ export const observe: ConfigGroup = {
     const out: ConfigProblem[] = [];
     const n = doc.notify;
     if (n !== undefined) {
-      if (!isObject(n)) out.push(error("notify", "must be a mapping of slack, teams, webhook and on"));
+      if (!isObject(n)) out.push(error("notify", "must be a mapping of slack, teams, webhook and events"));
       else {
         out.push(...onlyKeys(n, ["slack", "teams", "webhook", "on", "relay", "relay_name"], "notify"));
         if (n.relay !== undefined) {
@@ -186,11 +186,11 @@ export const observe: ConfigGroup = {
         for (const chat of ["slack", "teams"] as const) {
           const c = n[chat];
           if (c === undefined) continue;
-          if (!isObject(c)) out.push(error(`notify.${chat}`, "is { webhook: <variable> }"));
+          if (!isObject(c)) out.push(error(`notify.${chat}`, "names the variable holding the webhook's URL"));
           else out.push(...onlyKeys(c, ["webhook"], `notify.${chat}`), ...(c.webhook === undefined ? [error(`notify.${chat}.webhook`, "is required")] : variable(c.webhook, `notify.${chat}.webhook`)));
         }
         if (n.webhook !== undefined) {
-          if (!isObject(n.webhook)) out.push(error("notify.webhook", "is { url: <variable>, key: <variable> }"));
+          if (!isObject(n.webhook)) out.push(error("notify.webhook", "names the variable holding the URL; notify.webhook_key names the one with its signing key"));
           else {
             out.push(...onlyKeys(n.webhook, ["url", "key"], "notify.webhook"), ...variable(n.webhook.url, "notify.webhook.url"), ...variable(n.webhook.key, "notify.webhook.key"));
             // chant never posts an unsigned event to a generic webhook.
@@ -198,20 +198,20 @@ export const observe: ConfigGroup = {
           }
         }
         if (n.on !== undefined) {
-          if (!Array.isArray(n.on) || n.on.length === 0) out.push(error("notify.on", `is a list of ${Object.keys(NOTIFY_EVENTS).join(", ")}`));
-          else for (const w of n.on) if (typeof w !== "string" || !(w in NOTIFY_EVENTS)) out.push(error("notify.on", `has ${JSON.stringify(w)}; the events are ${Object.keys(NOTIFY_EVENTS).join(", ")}`));
+          if (!Array.isArray(n.on) || n.on.length === 0) out.push(error("notify.on", `is a list of ${Object.values(NOTIFY_EVENTS).join(", ")}`));
+          else for (const w of n.on) if (typeof w !== "string" || !(w in NOTIFY_EVENTS)) out.push(error("notify.on", `has ${JSON.stringify(w)}; the events are ${Object.values(NOTIFY_EVENTS).join(", ")}`));
         }
         if (isObject(n) && n.slack === undefined && n.teams === undefined && n.webhook === undefined) out.push(error("notify", "names no slack, teams or webhook"));
       }
     }
     const t = doc.telemetry;
     if (t !== undefined) {
-      if (!isObject(t)) out.push(error("telemetry", "must be a mapping of endpoint, headers_env, service_name, traces and trace_url"));
+      if (!isObject(t)) out.push(error("telemetry", "must be a mapping of endpoint, headers_secret, service_name, traces and trace_url"));
       else {
         out.push(...onlyKeys(t, ["endpoint", "headers_env", "service_name", "traces", "trace_url"], "telemetry"), ...variable(t.headers_env, "telemetry.headers_env"));
         if (t.trace_url !== undefined && (typeof t.trace_url !== "string" || !new RegExp(TRACE_URL_PATTERN).test(t.trace_url))) out.push(error("telemetry.trace_url", "is an http or https URL holding {trace_id}, such as https://tempo.acme.internal/trace/{trace_id}"));
         if (t.endpoint !== undefined && (typeof t.endpoint !== "string" || !/^https?:\/\/\S+$/.test(t.endpoint))) out.push(error("telemetry.endpoint", "must be an http or https URL"));
-        if (typeof t.endpoint === "string" && /@|[?&](?:token|key)=/i.test(t.endpoint)) out.push(error("telemetry.endpoint", "carries a credential; put it in the variable telemetry.headers_env names"));
+        if (typeof t.endpoint === "string" && /@|[?&](?:token|key)=/i.test(t.endpoint)) out.push(error("telemetry.endpoint", "carries a credential; put it in the variable telemetry.headers_secret names"));
         if (t.service_name !== undefined && (typeof t.service_name !== "string" || t.service_name === "")) out.push(error("telemetry.service_name", "must be a string"));
         if (t.traces !== undefined && typeof t.traces !== "boolean") out.push(error("telemetry.traces", "is true or false"));
       }

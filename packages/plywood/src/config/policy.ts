@@ -162,7 +162,7 @@ export const policy: ConfigGroup = {
           type: "array",
           items: { type: "string", pattern: "^[a-z][a-z0-9-]*$" },
           uniqueItems: true,
-          description: "The provider packages a stack may use, such as aws and random; component packages too. plywood init writes the allowlist as a Rego rule into policy.rego and as the CrossGuard pack policy/plywood-providers.",
+          description: "The provider packages a stack may use, such as aws and random; component packages too. plywood init writes the allowlist as a Rego rule into policy.path and as the CrossGuard pack policy/plywood-providers.",
         },
         packs: {
           type: "array",

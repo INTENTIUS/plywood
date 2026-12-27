@@ -332,7 +332,9 @@ describe.runIf(real !== undefined)("the pipelines chant generates with plywood.y
       expect(plain[PR_FILE[forge]]).not.toContain("workspace ref-gate status");
       expect(plain[PR_FILE[forge]]).not.toContain("ci evidence sign");
       expect(Object.keys(keyed).filter((f) => !KEYED(f)).sort()).toEqual(Object.keys(plain).filter((f) => !KEYED(f)).sort());
-      for (const f of Object.keys(plain).filter((f) => !KEYED(f))) expect(keyed[f], f).toBe(plain[f]);
+      // GitLab's root lists the stages of the files it includes, and the key adds two to them.
+      const stages = (text: string) => text.split("\n").filter((l) => !/^  - (evidence|ref-gate)$/.test(l)).join("\n");
+      for (const f of Object.keys(plain).filter((f) => !KEYED(f))) expect(f === ".gitlab-ci.yml" ? stages(keyed[f]!) : keyed[f], f).toBe(plain[f]);
     }, 120_000);
   }
 

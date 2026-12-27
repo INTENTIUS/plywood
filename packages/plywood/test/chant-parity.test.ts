@@ -133,7 +133,7 @@ describe("plywood ci on the parity features", () => {
 describe("plywood.yml's parity keys", () => {
   it("checks respond, decide and apply.merge", () => {
     expect(problems("respond:\n  description: check\n")).toContain("error respond.description");
-    expect(problems("respond:\n  wave_refused: loud\n")).toContain("error respond.wave_refused");
+    expect(problems("respond:\n  wave_refused: loud\n")).toContain("error respond.wave-refused");
     expect(problems("decide:\n  backend: laya\n  model: m\n")).toContain("warning decide");
     expect(problems("respond:\n  description: check\ndecide:\n  backend: laya\n  model: m\n")).toEqual([]);
     expect(problems("apply:\n  merge: auto\n  merge_token_env: T\n")).toContain("error apply.merge");

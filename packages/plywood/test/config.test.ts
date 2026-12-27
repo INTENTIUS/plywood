@@ -120,9 +120,9 @@ describe("plywood.yml", () => {
     expect(s.ci.prEnvironment).toEqual({ template: "shop/dev", ttl: "24h", identity: "plan-then-apply" });
     // Written out, the defaults before stay in force.
     expect(toChantSettings(parseConfig("ephemeral: { template: shop/dev, ttl: 72h, identity: apply }")).ci.prEnvironment).toEqual({ template: "shop/dev", ttl: "72h", identity: "apply" });
-    expect(errors("ephemeral: { template: shop/dev, identity: up }")[0].key).toBe("review_stacks.identity");
+    expect(errors("ephemeral: { template: shop/dev, identity: up }")[0].key).toBe("ephemeral.identity");
     expect(s.pipeline.reviewStackName).toBe("pr-{number}");
-    expect(errors("review_stacks: { template: shop/dev, name: review }")[0].key).toBe("review_stacks.name");
+    expect(errors("review_stacks: { template: shop/dev, name: review }")[0].key).toBe("ephemeral.name");
   });
 
   it.each(Object.entries(PLYWOOD_KEY_FOR).filter(([, p]) => p))("refuses ci.%s naming %s", (sub, plywood) => {

@@ -147,7 +147,7 @@ describe("the review agent", () => {
     expect(checkConfig(parseConfig("review: true\n"))).toEqual([expect.objectContaining({ key: "review", severity: "warning", message: expect.stringContaining("review.agent") })]);
     expect(checkConfig(parseConfig("review: { agent: on-push }\n")).map((p) => p.key)).toContain("review.agent");
     const keys = checkConfig(parseConfig("review: { key_env: 'sk-123' }\nagent: { max_runs: 0 }\n")).filter((p) => p.severity === "error").map((p) => p.key);
-    expect(keys).toEqual(expect.arrayContaining(["review.key_env", "agent.max_runs"]));
+    expect(keys).toEqual(expect.arrayContaining(["review.key_secret", "agent.max_runs"]));
   });
 
   it("writes a pull request Op with reviewAgent in handoff mode, and a spec chant generates two jobs from", async () => {

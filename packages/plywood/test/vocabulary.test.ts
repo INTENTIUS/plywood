@@ -67,6 +67,27 @@ describe("chant's product vocabulary in plywood.yml", () => {
     expect(warnings(EARLIER).find((p) => p.key === "runners")?.message).toContain("runner");
   });
 
+  it("names the key in every finding, whichever spelling the file has", () => {
+    const wrong: Array<[string, string]> = [
+      ["runner: { apply: x }", "runner.apply"],
+      ["runners: { apply: x }", "runner.apply"],
+      ["policy: { path: ../shared }", "policy.path"],
+      ["ephemeral: { template: dev }", "ephemeral.template"],
+      ["forge: { kind: bitbucket }", "forge"],
+      ["forge_url: nowhere", "forge_url"],
+      ["review: { key_secret: 'not a name' }", "review.key_secret"],
+      ["approval_rules: { 'shop/prod-*': { role: sre, count: 0 } }", "approval_rules.shop/prod-*.count"],
+      ["notify: { slack: S, events: [deployed] }", "notify.events"],
+      ["reports: { bucket: https://x }", "reports.bucket"],
+    ];
+    for (const [text, key] of wrong) expect(errors(`stacks: { shop/dev: {} }\n${text}\n`).map((p) => p.key), text).toContain(key);
+    const message = (text: string, key: string) => errors(text).find((p) => p.key === key)?.message;
+    expect(message("respond: { drift: maybe }\n", "respond.drift")).toBe('is "maybe"; give one of issue, pull-request, up, off');
+    expect(message("agent: { keyenv: X }\n", "agent.keyenv")).toMatch(/its keys are .*key_secret/);
+    expect(message("agent: { keyenv: X }\n", "agent.keyenv")).not.toContain("key_env");
+    expect(message("runer: x\n", "runer")).not.toMatch(/runners|review_stacks|image_base/);
+  });
+
   it("reads the control repo's read token by control.read_token_env, and by its earlier spelling with a warning", () => {
     const control = (key: string) => `control: { repo: github.com/acme/infra-control, ${key}: CONTROL_READ }\n`;
     expect(parseConfig(control("read_token_env")).doc.control).toEqual(parseConfig(control("read_token_secret")).doc.control);

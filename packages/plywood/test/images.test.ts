@@ -133,9 +133,9 @@ describe("runners", () => {
   it("passes a runner through and checks its shape", () => {
     expect(settings("runners: [self-hosted, linux]\n").pipeline.runner).toEqual(["self-hosted", "linux"]);
     expect(settings("runners: { default: ubuntu-latest, up: [self-hosted, prod] }\n").pipeline.runner).toEqual({ default: "ubuntu-latest", up: ["self-hosted", "prod"] });
-    expect(errors("runners: { apply: x }")[0].key).toBe("runners.apply");
-    expect(errors("runners: 'two words'")[0].key).toBe("runners");
-    expect(errors("forge: { kind: gitlab }\nrunners: { group: infra }")[0].key).toBe("runners.group");
+    expect(errors("runners: { apply: x }")[0].key).toBe("runner.apply");
+    expect(errors("runners: 'two words'")[0].key).toBe("runner");
+    expect(errors("forge: { kind: gitlab }\nrunners: { group: infra }")[0].key).toBe("runner.group");
   });
 });
 

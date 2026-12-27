@@ -582,7 +582,7 @@ function providersPresetStep(root: string, doc: RawConfig, dryRun: boolean, note
   if (typeof p.rego === "string" && p.source === undefined) {
     const namespace = typeof p.namespace === "string" ? p.namespace : "main";
     out.push(put(root, posix.join(cleanPath(p.rego), PROVIDERS_REGO_FILE), providersRego(allowed, namespace), dryRun, "deny_provider_package, read at base"));
-  } else notes.push(`policy.providers: no Rego rule was written; set policy.rego to a directory and run '${PRODUCT} init' again for one, or use the CrossGuard pack`);
+  } else notes.push(`policy.providers: no Rego rule was written; set policy.path to a directory and run '${PRODUCT} init' again for one, or use the CrossGuard pack`);
   for (const [file, text] of Object.entries(providersPackFiles())) out.push(put(root, posix.join(PROVIDERS_PACK_DIR, file), text, dryRun));
   out.push(put(root, PROVIDERS_PACK_CONFIG, providersPackConfig(allowed), dryRun));
   const listed = policyPacksOf(doc).some((pack) => pack.dir === PROVIDERS_PACK_DIR);

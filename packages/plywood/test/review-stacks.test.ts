@@ -36,15 +36,15 @@ describe("review_stacks", () => {
     expect(errors("review_stacks: { template: shop/dev }")).toEqual([]);
     expect(errors('review_stacks: { template: shop/dev, name: "pr-{number}-shop", ttl: 72h }')).toEqual([]);
     for (const name of ["review-{number}", "{number}", "pr-{number}/x", "prod", "pr-{number}-Shop"]) {
-      expect(errors(`review_stacks: { template: shop/dev, name: "${name}" }`).map((p) => p.key), name).toEqual(["review_stacks.name"]);
+      expect(errors(`review_stacks: { template: shop/dev, name: "${name}" }`).map((p) => p.key), name).toEqual(["ephemeral.name"]);
     }
     expect(reviewStackName("pr-{number}-shop", 42)).toBe("pr-42-shop");
   });
 
   it("needs the template as project/stack, and warns when stacks does not list it", () => {
-    expect(errors("review_stacks: { template: dev }")[0]!.key).toBe("review_stacks.template");
+    expect(errors("review_stacks: { template: dev }")[0]!.key).toBe("ephemeral.template");
     const problems = checkConfig(parseConfig("stacks:\n  shop/dev: { dir: infra }\nephemeral: { template: shop/staging }\n"));
-    expect(problems).toEqual([expect.objectContaining({ key: "review_stacks.template", severity: "warning" })]);
+    expect(problems).toEqual([expect.objectContaining({ key: "ephemeral.template", severity: "warning" })]);
   });
 
   it("becomes chant's ci.prEnvironment with the TTL", () => {

@@ -158,8 +158,8 @@ describe("notify words and the relay (chant#4610, #4611)", () => {
     // The pin carries the relay (chant#4611), so the setting, under the vocabulary's key, is passed on with no warning.
     expect(chantNotifyOf(parseConfig("notify: { slack: SLACK_URL, relay_key: RELAY_KEY }").doc)).toEqual({ slack: "SLACK_URL", relay: "RELAY_KEY" });
     expect(checkConfig(parseConfig("notify: { slack: SLACK_URL, relay_key: RELAY_KEY }")).filter((p) => p.key.startsWith("notify."))).toEqual([]);
-    expect(errors("notify: { slack: { webhook: S }, relay: https://relay.acme.internal }").map((p) => p.key)).toEqual(["notify.relay"]);
-    expect(errors("notify: { webhook: { url: U, key: K }, relay: RELAY_KEY }").map((p) => p.key)).toEqual(["notify.relay"]);
+    expect(errors("notify: { slack: { webhook: S }, relay: https://relay.acme.internal }").map((p) => p.key)).toEqual(["notify.relay_key"]);
+    expect(errors("notify: { webhook: { url: U, key: K }, relay: RELAY_KEY }").map((p) => p.key)).toEqual(["notify.relay_key"]);
   });
 
   it("runs chant's notify relay in process with plywood's words", async () => {
@@ -270,7 +270,7 @@ describe("policy.source and ci.policy.packs on chant#4613", () => {
     expect(errors("policy: { source: { repo: \"--upload-pack=x\", ref: v1 } }").map((p) => p.key)).toEqual(["policy.source.repo"]);
     expect(errors("policy: { source: { repo: \"git@git.acme.internal:policy.git\", ref: \"a..b\" } }").map((p) => p.key)).toEqual(["policy.source.ref"]);
     expect(errors("policy: { source: { repo: \"file:///srv/policy.git\", ref: main, depth: 1 } }").map((p) => p.key)).toContain("policy.source.depth");
-    expect(errors("policy: { rego: policy, source: { repo: \"file:///srv/policy.git\", ref: main } }").map((p) => p.key)).toEqual(["policy.rego"]);
+    expect(errors("policy: { rego: policy, source: { repo: \"file:///srv/policy.git\", ref: main } }").map((p) => p.key)).toEqual(["policy.path"]);
   });
 
   it("passes the packs in the step input when there is no shared source", () => {

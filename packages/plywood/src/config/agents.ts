@@ -204,7 +204,7 @@ function waveRefusedCheck(doc: RawConfig, s: unknown): ConfigProblem[] {
   if (s.timeout !== undefined && (typeof s.timeout !== "number" || !Number.isInteger(s.timeout) || s.timeout < 1)) out.push(error("agent.wave-refused.timeout", "is a whole number of minutes, 1 or more"));
   if (s.max_runs !== undefined && (typeof s.max_runs !== "number" || !Number.isInteger(s.max_runs) || s.max_runs < 1)) out.push(error("agent.wave-refused.max_runs", "is a whole number of summaries per day, 1 or more"));
   if (s.max_cost_usd !== undefined && (typeof s.max_cost_usd !== "number" || !(s.max_cost_usd > 0))) out.push(error("agent.wave-refused.max_cost_usd", "is a number of US dollars per day, above 0"));
-  if (eventResponsesOf(doc)["wave-refused"] !== "summary") out.push(error("agent.wave-refused", "is read with respond.wave_refused set to summary"));
+  if (eventResponsesOf(doc)["wave-refused"] !== "summary") out.push(error("agent.wave-refused", "is read with respond.wave-refused set to summary"));
   return out;
 }
 
@@ -310,7 +310,7 @@ export const agents: ConfigGroup = {
         "wave-refused": {
           type: "object",
           additionalProperties: false,
-          description: "The model run behind respond.wave_refused: summary. Each key is optional; chant's defaults fill the rest.",
+          description: "The model run behind respond.wave-refused: summary. Each key is optional; chant's defaults fill the rest.",
           properties: {
             command: { type: "string", description: "The model command: the prompt on stdin, the summary on stdout." },
             key_secret: { type: "string", default: DEFAULT_KEY_ENV, description: "The secret (GitHub, Forgejo) or CI/CD variable (GitLab) holding the model's key." },

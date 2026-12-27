@@ -91,7 +91,7 @@ export function sharedRunner(doc: RawConfig, forge: ForgeKind | undefined): Conf
   if (preview.group !== undefined && up.group !== undefined && preview.group !== up.group) return [];
   if (!within(preview.labels, up.labels) && !within(up.labels, preview.labels)) return [];
   const where = described(preview) === described(up) ? `both on ${described(up)}` : `preview on ${described(preview)}, up on ${described(up)}`;
-  return [warning("runners", `lets one runner take a pull request's preview and an update (${where}), so the program previewed there can leave files or processes for an update; give runners.up labels no preview job uses, and use runners that start clean for each job`)];
+  return [warning("runner", `lets one runner take a pull request's preview and an update (${where}), so the program previewed there can leave files or processes for an update; give runner.up labels no preview job uses, and use runners that start clean for each job`)];
 }
 
 /** The stacks that read a stack of another environment. */

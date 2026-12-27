@@ -22,9 +22,9 @@ describe("notify", () => {
   });
 
   it("refuses a URL in place of a variable, an unsigned webhook, an unknown event and no channel", () => {
-    expect(errors("notify: { slack: { webhook: https://hooks.slack.com/x } }")[0]!.key).toBe("notify.slack.webhook");
-    expect(errors("notify: { webhook: { url: HOOK_URL } }").map((p) => p.key)).toEqual(["notify.webhook.key"]);
-    expect(errors("notify: { slack: { webhook: S }, on: [deployed] }")[0]!.key).toBe("notify.on");
+    expect(errors("notify: { slack: { webhook: https://hooks.slack.com/x } }")[0]!.key).toBe("notify.slack");
+    expect(errors("notify: { webhook: { url: HOOK_URL } }").map((p) => p.key)).toEqual(["notify.webhook_key"]);
+    expect(errors("notify: { slack: { webhook: S }, on: [deployed] }")[0]!.key).toBe("notify.events");
     expect(errors("notify: { on: [drift] }")[0]!.key).toBe("notify");
   });
 
@@ -122,7 +122,7 @@ describe("telemetry", () => {
 describe("reports", () => {
   it("is chant's ci.reportUrl, on s3, gs, az and file", () => {
     expect(toChantSettings(parseConfig("reports: { url: s3://acme-reports/plywood }")).ci.reportUrl).toBe("s3://acme-reports/plywood");
-    expect(errors("reports: { url: https://x }")[0]!.key).toBe("reports.url");
+    expect(errors("reports: { url: https://x }")[0]!.key).toBe("reports.bucket");
     expect(checkConfig(parseConfig("reports: { bucket: gs://acme/plywood }"))).toEqual([]);
   });
 });

@@ -199,7 +199,7 @@ export const jobs: ConfigGroup = {
     const globs = forgeEnvironmentEntries(doc);
     if (globs.length > 0) {
       const forge = isObject(doc.forge) ? doc.forge.kind : undefined;
-      if (forge === "forgejo") out.push(error(globs[0]!.key.split(".")[0]!, "Forgejo has no deployment environments; leave forge_environments out, or give forge.kind github or gitlab"));
+      if (forge === "forgejo") out.push(error(globs[0]!.key.split(".")[0]!, "Forgejo has no deployment environments; leave forge_environments out, or give forge github or gitlab"));
       const listed = isObject(doc.stacks) ? Object.keys(doc.stacks) : [];
       for (const { key, glob, value: e } of globs) {
         const named = typeof e === "string" ? e : isObject(e) ? e.name : undefined;

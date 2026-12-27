@@ -74,17 +74,19 @@ function jobs(files: Record<string, string>): Record<string, string[]> {
 const RUNS_THE_CHANGE = /^(shop-plan|shop-check|shop-comment-preview|shop-env-plan|shop-env-up|shop-apply|shop-record|shop-plywood-fmt|shop-plywood-review|(pulumi-up|plywood-dev)-record-plans)$/;
 /**
  * The other jobs: they run the target branch's commit, before a merge or
- * after it, or a release's. The review's model job and the agent's job are
- * checked on their own.
+ * after it, or a release's. The jobs that run a model are checked on their
+ * own.
  */
-const RUNS_NONE_OF_IT = /^(shop-plan-note|shop-comment-preview-note|note-commands|shop-stale-notes|stale-notes|shop-env-(check|post|record|down|sweep)|(pulumi-up|plywood-dev)-(record-plans-write|approval-status)|wave-\d+-(dev|prod)|apply-status-\d+|promote-prod|shop-plywood-(fmt|agent)-push|shop-plywood-review-note)$/;
+const RUNS_NONE_OF_IT = /^(shop-apply-summary|shop-plan-note|shop-comment-preview-note|note-commands|shop-stale-notes|stale-notes|shop-env-(check|post|record|down|sweep)|(pulumi-up|plywood-dev)-(record-plans-write|approval-status)|wave-\d+-(dev|prod)|apply-status-\d+|promote-prod|shop-plywood-(fmt|agent)-push|shop-plywood-review-note)$/;
 /** A line that runs something of the checkout: an engine install, plywood or chant. */
 const RUNS = /command -v pulumi|\bplywood (preview|ci|run|commit|components)\b|^chant /;
 
 describe("the model keys on GitLab", () => {
   it.each(Object.entries(SETUPS))("with %s, every job that runs a merge request's code unsets them first", async (_, extra) => {
-    const all = jobs(await rendered("gitlab", extra));
-    const agents = ["shop-plywood-agent", "shop-plywood-review-model"];
+    const files = await rendered("gitlab", extra);
+    const all = jobs(files);
+    const raw: Record<string, unknown> = Object.assign({}, ...Object.entries(files).filter(([name]) => name.endsWith(".gitlab-ci.yml") || name === ".gitlab/plywood.yml").map(([, text]) => parseYAML(text) as Record<string, unknown>));
+    const agents = ["shop-plywood-agent", "shop-plywood-review-model", "shop-apply-model"];
     const changes = Object.keys(all).filter((name) => RUNS_THE_CHANGE.test(name));
     expect(Object.keys(all).filter((name) => !RUNS_THE_CHANGE.test(name) && !RUNS_NONE_OF_IT.test(name) && !agents.includes(name))).toEqual([]);
     expect(changes).toEqual(expect.arrayContaining(["shop-plan", "shop-check", "shop-comment-preview", "shop-env-plan", "shop-env-up", "shop-plywood-fmt", "shop-plywood-review"]));
@@ -103,6 +105,16 @@ describe("the model keys on GitLab", () => {
     expect(agent.indexOf("unset REVIEW_KEY SUMMARY_KEY")).toBeGreaterThanOrEqual(0);
     expect(agent.indexOf("unset REVIEW_KEY SUMMARY_KEY")).toBeLessThan(run);
     expect(agent.join("\n")).not.toMatch(/unset .*\bAGENT_KEY\b/);
+
+    // Before a merge, a refused plan's summary is two jobs' work; the model's checks nothing out.
+    expect("shop-apply-model" in all).toBe(extra === SETUPS["apply before merge"]);
+    if (all["shop-apply-model"]) {
+      const summary = all["shop-apply-model"];
+      expect(summary.slice(0, 2)).toEqual(['chant_model_key="$SUMMARY_KEY"; unset SUMMARY_KEY', "unset REVIEW_KEY AGENT_KEY"]);
+      expect(summary.filter((l) => l.includes("chant_model_key"))).toEqual([summary[0], 'SUMMARY_KEY="$chant_model_key" node --import tsx model.mjs']);
+      expect(all["shop-apply-summary"]).toContain("unset SUMMARY_KEY REVIEW_KEY AGENT_KEY");
+      expect((raw["shop-apply-model"] as { variables: Record<string, string> }).variables.GIT_STRATEGY).toBe("none");
+    }
   }, 120_000);
 
   it("has apply before merge and the recorded plans among the jobs it checks", async () => {
@@ -115,6 +127,51 @@ describe("the model keys on GitLab", () => {
     for (const extra of Object.values(SETUPS)) {
       const files = await rendered(forge, extra);
       expect(Object.values(files).join("\n")).not.toMatch(/modelKeys|unset (REVIEW|AGENT|SUMMARY)_KEY/);
+    }
+  }, 120_000);
+});
+
+/**
+ * The jobs of the GitHub or Forgejo workflows that name a model key's secret,
+ * as `job KEY`. A key in a workflow's own `env` reaches every job of the
+ * file, so it reads as `file.yml KEY`.
+ */
+function holders(files: Record<string, string>): string[] {
+  const keys = (at: string, value: unknown): string[] => [...new Set(JSON.stringify(value).match(/secrets\.(REVIEW|AGENT|SUMMARY)_KEY/g) ?? [])].map((key) => `${at} ${key.slice("secrets.".length)}`);
+  return Object.entries(files)
+    .filter(([name]) => /^\.(github|forgejo)\/workflows\//.test(name))
+    .flatMap(([file, text]) => {
+      const { jobs: all, ...workflow } = parseYAML(text) as { jobs: Record<string, unknown> };
+      return [...keys(file.split("/").pop()!, workflow), ...Object.entries(all).flatMap(([name, job]) => keys(name, job))];
+    })
+    .sort();
+}
+
+/**
+ * No job that runs a pull request's code holds a model key: the review's and
+ * a refused plan's summary run in jobs that check nothing out, the agent runs
+ * the target branch's commit, and a wave after the merge runs merged code.
+ */
+describe("the model keys on GitHub and Forgejo", () => {
+  const AGENT = "plywood-agent AGENT_KEY";
+  const REVIEW = "plywood-review-model REVIEW_KEY";
+  const HOLD: Record<keyof typeof SETUPS, string[]> = {
+    // The waves workflow runs on the target branch after the merge, and sets the summary's key for all its jobs.
+    "apply on merge": [AGENT, REVIEW, "pulumi-up.yml SUMMARY_KEY"],
+    "apply before merge": ["apply-model SUMMARY_KEY", AGENT, REVIEW],
+    promotion: [AGENT, REVIEW],
+  };
+
+  it.each(["github", "forgejo"] as const)("on %s, only jobs that run none of a pull request's code hold one", async (forge) => {
+    for (const [setup, extra] of Object.entries(SETUPS)) {
+      const files = await rendered(forge, extra);
+      expect(holders(files), setup).toEqual(HOLD[setup as keyof typeof SETUPS]);
+      if (setup !== "apply before merge") continue;
+      const text = files[`.${forge}/workflows/plywood.yml`]!;
+      const all = (parseYAML(text) as { jobs: Record<string, { steps: Array<{ uses?: string; env?: Record<string, string> }> }> }).jobs;
+      expect(all["apply-model"]!.steps.filter((s) => s.uses !== undefined)).toEqual([]);
+      expect(all["apply-model"]!.steps.filter((s) => s.env?.SUMMARY_KEY !== undefined)).toHaveLength(1);
+      expect(JSON.stringify(all["apply-model"])).not.toContain("git checkout");
     }
   }, 120_000);
 });

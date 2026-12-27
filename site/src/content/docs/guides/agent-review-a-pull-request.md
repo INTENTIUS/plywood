@@ -22,7 +22,9 @@ The note gives the risk, and any mismatch between the stated intent and the prev
 
 ## Set the model's key
 
-Store the key as a secret (GitHub and Forgejo) or a CI/CD variable (GitLab) named `ANTHROPIC_API_KEY`, or under the name `key_secret` gives. Leave it out of [`pass.secrets`](/plywood/reference/config/): a secret listed there also reaches the plan, drift and wave steps, which run your programs. `plywood config check` warns when the review agent's key is listed there.
+Store the key as a secret (GitHub and Forgejo) or a CI/CD variable (GitLab) named `ANTHROPIC_API_KEY`, or under the name `key_secret` gives. Leave it out of [`pass.secrets`](/plywood/reference/config/), because a secret listed there also reaches the plan, drift and wave steps, which run your programs. `plywood config check` warns when the review agent's key is listed there.
+
+GitLab gives a CI/CD variable to every job of a pipeline, so the preview jobs have the key too. The review job unsets it before the pull request's program starts.
 
 `review: true` is the earlier spelling, and still works. Four more keys go beside `agent`:
 

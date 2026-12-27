@@ -299,8 +299,11 @@ export async function writeReviewJobs(chant: ChantProduct, forge: ForgeKind, doc
     : [];
   for (const f of files) io.err(`${PRODUCT} ci: review jobs at ${join(outDir, f).replace(/^\.\//, "")}`);
   const r = reviewOf(doc)!;
-  const from = forge === "gitlab" ? "CI/CD variable" : "secret";
-  io.err(`${PRODUCT} ci: the ${REVIEW_OP}-model job reads the model's key from the ${from} ${r.keyEnv}; set it. No job that runs the pull request's code holds it`);
+  const [from, reach] =
+    forge === "gitlab"
+      ? ["CI/CD variable", "GitLab gives a CI/CD variable to every job, the preview jobs too; the review job unsets it before the pull request's code runs"]
+      : ["secret", "No job that runs the pull request's code holds it"];
+  io.err(`${PRODUCT} ci: the ${REVIEW_OP}-model job reads the model's key from the ${from} ${r.keyEnv}; set it. ${reach}`);
   if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab the note job runs on the default branch with CHANT_REVIEW_NOTES=1 from a pipeline schedule, and posts with a protected CHANT_FORGE_TOKEN`);
   return table.done;
 }

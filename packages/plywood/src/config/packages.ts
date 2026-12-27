@@ -23,7 +23,11 @@
  *                      packages.registry)
  *   templates.apps     where a requested app goes (default apps/{name})
  *   templates.require  signed (default) or any
+ *   templates.token_env  the secret whose token the request job opens pull
+ *                      requests with, in place of the job's own
  *
+ *   rollouts.schedule  the cron the rollout job continues on
+ *   rollouts.token_env  the secret whose token that job uses
  *   rollouts.watch     the packages a newer release of which starts a rollout
  *   rollouts.soak      how long a wave stays updated before the next opens
  *   rollouts.repositories  the other repositories a rollout moves projects in
@@ -60,7 +64,10 @@ export interface PackagesSettings {
 
 export interface TemplatesSettings {
   registry?: string;
+  /** The catalog's token: `packages.token_env`. */
   tokenEnv?: string;
+  /** The request job's token: `templates.token_env`. */
+  forgeTokenEnv?: string;
   apps: string;
   require: "signed" | "any";
 }
@@ -72,6 +79,9 @@ export interface WatchRule {
 }
 
 export interface RolloutsSettings {
+  schedule?: string;
+  /** The rollout job's token: `rollouts.token_env`. */
+  forgeTokenEnv?: string;
   watch: WatchRule[];
   repositories: string[];
   canary: string[];
@@ -90,7 +100,9 @@ const APPS = /^(?!\/)(?!.*\.\.)[^{}\s]*\{name\}[^{}\s]*$/;
 const REGISTRY = new RegExp(`^(?:https?|${REPORT_SCHEMES.join("|")})://\\S+$`);
 const STORE = new RegExp(`^(?:${REPORT_SCHEMES.join("|")})://\\S+$`);
 const REPOSITORY = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$/;
-const BUMPS =["patch", "minor", "major"] as const;
+const CRON = /^\s*[0-9A-Za-z*,/-]+(?:\s+[0-9A-Za-z*,/-]+){4}\s*$/;
+const FORGE_TOKEN = "names the secret holding the token; the token itself never goes in plywood.yml";
+const BUMPS = ["patch", "minor", "major"] as const;
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const opt = <K extends string>(key: K, v: unknown): Partial<Record<K, string>> => (typeof v === "string" ? ({ [key]: v } as Record<K, string>) : {});
@@ -126,7 +138,7 @@ export function packagesOf(doc: RawConfig): PackagesSettings {
 export function templatesOf(doc: RawConfig): TemplatesSettings {
   const t = isObject(doc.templates) ? doc.templates : {};
   const p = packagesOf(doc);
-  return { ...opt("registry", t.registry ?? p.registry), ...opt("tokenEnv", p.tokenEnv), apps: str(t.apps) ?? DEFAULT_APPS, require: t.require === "any" ? "any" : "signed" };
+  return { ...opt("registry", t.registry ?? p.registry), ...opt("tokenEnv", p.tokenEnv), ...opt("forgeTokenEnv", t.token_env), apps: str(t.apps) ?? DEFAULT_APPS, require: t.require === "any" ? "any" : "signed" };
 }
 
 /** plywood.yml's `rollouts`. */
@@ -144,6 +156,8 @@ export function rolloutsOf(doc: RawConfig): RolloutsSettings {
           }
         : undefined;
   return {
+    ...opt("schedule", typeof r.schedule === "string" ? r.schedule.trim().split(/\s+/).join(" ") : undefined),
+    ...opt("forgeTokenEnv", r.token_env),
     watch: (Array.isArray(r.watch) ? r.watch : []).filter(isObject).map((w) => ({
       package: String(w.package),
       ...(Array.isArray(w.follow) ? { follow: w.follow as WatchRule["follow"] } : {}),
@@ -216,7 +230,13 @@ function checkPackages(p: unknown): ConfigProblem[] {
 
 function checkRollouts(r: unknown): ConfigProblem[] {
   if (!isObject(r)) return [error("rollouts", "must be a mapping")];
-  const out = [...onlyKeys(r, ["watch", "soak", "repositories", "canary"], "rollouts"), ...stringList(r.repositories, "rollouts.repositories"), ...stringList(r.canary, "rollouts.canary")];
+  const out = [
+    ...onlyKeys(r, ["schedule", "token_env", "watch", "soak", "repositories", "canary"], "rollouts"),
+    ...text(r.schedule, "rollouts.schedule", CRON, "is a five-field cron, such as '0 * * * *'"),
+    ...text(r.token_env, "rollouts.token_env", VARIABLE, FORGE_TOKEN),
+...stringList(r.repositories, "rollouts.repositories"),
+    ...stringList(r.canary, "rollouts.canary"),
+  ];
   if (Array.isArray(r.repositories)) for (const x of r.repositories) out.push(...text(x, "rollouts.repositories", REPOSITORY, `takes a repository's path on this forge, such as acme/orders, and got ${String(x)}`));
   if (Array.isArray(r.canary)) for (const c of r.canary) if (!(Array.isArray(r.repositories) && r.repositories.includes(c))) out.push(error("rollouts.canary", `names ${String(c)}, which rollouts.repositories does not list`));
   if (r.watch !== undefined && !Array.isArray(r.watch)) out.push(error("rollouts.watch", "is a list of rules"));
@@ -287,8 +307,11 @@ export const packages: ConfigGroup = {
       registry: s("The URL of the catalog that lists the templates. Default: packages.registry."),
       apps: s("Where a requested app goes, a path with {name} in it.", { default: DEFAULT_APPS }),
       require: s("The least attestation a version needs before a request or an upgrade names it.", { enum: ["signed", "any"], default: "signed" }),
+      token_env: s("The secret whose token the request job opens pull requests with. Default: the job's own token, or GITLAB_TOKEN on GitLab.", { pattern: VARIABLE.source }),
     }),
     rollouts: map("How a package's version moves across the projects.", {
+      schedule: s("The five-field cron the rollout job continues each rollout on. The job is written when this is set.", { pattern: CRON.source }),
+      token_env: s("The secret whose token the rollout job opens pull requests with. Default: the job's own token, or GITLAB_TOKEN on GitLab.", { pattern: VARIABLE.source }),
       repositories: { type: "array", items: { type: "string", pattern: REPOSITORY.source }, description: "The other repositories on this forge a rollout moves projects in, such as acme/orders." },
       canary: { type: "array", items: { type: "string" }, description: "The repositories of that list whose projects go in the first wave." },
       watch: {
@@ -321,7 +344,8 @@ export const packages: ConfigGroup = {
       if (!isObject(t)) out.push(error("templates", "must be a mapping"));
       else {
         out.push(
-          ...onlyKeys(t, ["registry", "apps", "require"], "templates"),
+          ...onlyKeys(t, ["registry", "apps", "require", "token_env"], "templates"),
+          ...text(t.token_env, "templates.token_env", VARIABLE, FORGE_TOKEN),
           ...text(t.registry, "templates.registry", REGISTRY, "is the URL the release catalog is read at"),
           ...text(t.apps, "templates.apps", APPS, "is a path from the repository's root with one {name} in it, such as apps/{name}"),
           ...oneOf(t.require, ["signed", "any"], "templates.require"),

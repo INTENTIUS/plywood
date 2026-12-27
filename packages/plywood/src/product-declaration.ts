@@ -83,8 +83,6 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.request", "command.request --name", "command.request --app", "command.request --version", "command.request --input", "command.request --dry-run",
     "config.templates.registry", "config.templates.apps", "config.templates.require"),
   ...supported("command.rollout", "command.rollout --from", "command.rollout write", "config.rollouts.watch", "config.rollouts.soak"),
-  // `plywood rollout --continue` takes the step; no generated job runs it on a schedule.
-  ...gap(34, "config.rollouts.schedule"),
   // Terraform's own: Pulumi has no counterpart for these to configure.
   "command.rollout --provider": { refused: "a Pulumi provider is a package the program's own lock file pins, so a package rollout moves it; Terraform locks providers in a file apart from its modules" },
   "command.registry edge": { refused: "Pulumi installs components from npm, PyPI, a Go proxy or git, whose servers check the token; the module registry protocol is Terraform's" },

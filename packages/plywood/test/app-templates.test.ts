@@ -3,13 +3,14 @@
  * against a catalog in a file:// directory, a bare origin and a fake GitHub.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { plywoodMcpHook, plywoodMcpTools, plywoodProposeTools } from "../src/agents";
 import { requestApp, templates, templatesContext, request } from "../src/app-templates";
 import { EXIT } from "../src/exit-codes";
+import { runInit } from "../src/init";
 import { ENV, fakeGitHub, FORGE_ENV, io, KEY, pair, PROJECT, publisher, repo } from "./package-fixtures";
 
 let url = "";
@@ -67,10 +68,39 @@ describe("plywood request", () => {
     expect(await ask()).toMatchObject({ ok: true, existing: false, branch: "request/bucket/orders" });
     expect(r.at("request/bucket/orders", "apps/orders/Pulumi.yaml")).toBe(ORDERS);
     expect(r.changed("request/bucket/orders")).toEqual(["apps/orders/Pulumi.dev.yaml", "apps/orders/Pulumi.yaml"]);
-    expect(forge.pulls[0]!.body).toContain("Run `plywood init` on this branch");
     expect(await ask()).toMatchObject({ ok: true, existing: true });
     expect(forge.pulls).toHaveLength(1);
   }, 30_000);
+
+  it.each([["merge", "", []], ["release", "promotion: [dev, prod]\n", [".chant/pipeline.ts"]]] as const)("in a repository plywood set up for %s, brings the files that have the pipeline preview the app", async (_mode, promotion, more) => {
+    const r = repo({ "plywood.yml": `forge: github\ntemplates: { registry: "${url}" }\n${promotion}`, "package.json": '{"name":"shop","private":true}\n', "shop/Pulumi.yaml": "name: shop\nruntime: yaml\n", "shop/Pulumi.dev.yaml": "config: {}\n", "shop/Pulumi.prod.yaml": "config: {}\n", ".gitignore": "node_modules\n" });
+    symlinkSync(join(import.meta.dirname, "../../../node_modules"), join(r.dir, "node_modules"));
+    const init = async () => {
+      const was = process.cwd();
+      process.chdir(r.dir);
+      try {
+        expect(await runInit({ bucketCheck: false, dryRun: false, yes: true }, EXIT, { ...io(r.dir), env: {} })).toMatchObject({ ok: true });
+      } finally {
+        process.chdir(was);
+      }
+    };
+    await init();
+    r.git("add", ".");
+    r.git("commit", "-qm", "ci: plywood");
+    r.git("push", "-q", "origin", "main");
+
+    const forge = fakeGitHub();
+    const c = templatesContext(r.dir, { env: FORGE_ENV, fetch: forge.fetch });
+    expect(await requestApp(c, { template: "acme/bucket", name: "orders", rawInputs: { bucketName: "orders-data" }, via: "form", requestedBy: "ana", log: () => {} })).toMatchObject({ ok: true });
+    const branch = "request/bucket/orders";
+    expect(r.changed(branch).filter((f) => !f.startsWith("apps/orders/"))).toEqual([".chant/op-waves/pulumi-up.spec.json", ...more, "chant.workspace.json", "ops/pulumi-up.op.ts", "plywood.component.ts"]);
+    expect(r.at(branch, "chant.workspace.json")).toContain("apps/orders");
+    // The branch is as `plywood init` leaves it, so a person has nothing left to write.
+    r.git("fetch", "-q", "origin", branch);
+    r.git("checkout", "-q", "FETCH_HEAD");
+    await init();
+    expect(r.git("status", "--porcelain")).toBe("");
+  }, 60_000);
 
   it.runIf(spawnSync("pulumi", ["version"]).status === 0)("writes a project pulumi reads", async () => {
     const dir = mkdtempSync(join(tmpdir(), "plywood-app-"));

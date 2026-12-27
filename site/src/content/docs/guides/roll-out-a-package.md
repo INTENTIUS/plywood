@@ -57,7 +57,24 @@ rollouts:
 npx plywood rollout --continue --apply
 ```
 
-This takes the next step of every open rollout. It then starts a rollout for each watched package whose [catalog](/plywood/guides/publish-a-pulumi-package/#list-your-packages-in-a-catalog) lists a newer release. Run it from a job of your own on a schedule.
+This takes the next step of every open rollout. It then starts a rollout for each watched package whose [catalog](/plywood/guides/publish-a-pulumi-package/#list-your-packages-in-a-catalog) lists a newer release.
+
+## Run it on a schedule
+
+```yaml
+rollouts:
+  schedule: "0 * * * *"
+  token_env: PLYWOOD_BOT_TOKEN
+```
+
+With `rollouts.schedule` set, `npx plywood ci` writes a job that runs that command on the cron. Start the job by hand with a package, and a version if you like, to begin that package's rollout.
+
+| Forge | File | The schedule |
+|---|---|---|
+| GitHub, Forgejo | `plywood-rollout.yml` in the workflows directory | in the file |
+| GitLab | `plywood-rollout.gitlab-ci.yml` | a pipeline schedule on the default branch with the variable `CHANT_SCHEDULED_OP=plywood-rollout` |
+
+The job runs from the default branch and holds no cloud identity, so `packages.registry` is an `https://` URL that serves the catalog. plywood's command is the one step that gets the token.
 
 ## Upgrade the apps of a template
 
@@ -74,6 +91,8 @@ The [apps made from a template](/plywood/guides/request-an-app/) pin its version
 |---|---|
 | `CHANT_GITHUB_TOKEN`, `CHANT_GITLAB_TOKEN` or `CHANT_FORGEJO_TOKEN` | opening pull requests, reading their checks, and cloning the other repositories |
 
-git pushes to this repository with your own access. A pull request opened with a GitHub job's own token starts no workflow, so give the job a token of an app or a bot account.
+On your machine, git pushes to this repository with your own access.
+
+In the scheduled job, `rollouts.token_env` names the secret that holds the token. Use a token of an app or a bot account that can write contents and pull requests in each repository of the rollout. On GitHub and Forgejo the job's own token is the default. It reaches this repository alone, and a pull request opened with it starts no workflow. On GitLab the default is the CI/CD variable `GITLAB_TOKEN`, scoped to the environment `plywood-rollout`.
 
 The package manager that writes the lock file runs without this token, and without your cloud and Pulumi credentials. For a private registry, put its token in the package manager's own config, such as `~/.npmrc`.

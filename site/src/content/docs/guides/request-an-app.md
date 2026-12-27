@@ -65,9 +65,30 @@ The last line opens the pull request. `CHANT_GITHUB_TOKEN`, `CHANT_GITLAB_TOKEN`
 
 The new app gets one stack for each environment of `promotion`. Without `promotion` it gets the stack names your listed stacks use.
 
-Run `npx plywood init` on the request's branch and commit the result. It adds the new project to the pipeline, and the pull request then previews it.
+In a repository that `plywood init` set up, the pull request also holds the files that add the new project to the pipeline, such as `chant.workspace.json` and the waves. The pipeline previews the app from its first commit.
 
 `--version` asks for one version; the newest active one is the default. `--app orders` adds an add-on to the app `orders`. `--inputs-file` reads the inputs from a JSON file and suits lists and maps.
+
+## Request from the forge
+
+With `templates` set, `npx plywood ci` writes a job that runs `plywood request`. A person starts it with a template and a name, and a form or a portal can start it through the forge's API.
+
+| Forge | File | Start it with |
+|---|---|---|
+| GitHub, Forgejo | `plywood-request.yml` in the workflows directory | a dispatch with the inputs `template`, `version`, `name`, `inputs` and `app` |
+| GitLab | `plywood-request.gitlab-ci.yml` | a pipeline of the default branch with `CHANT_REQUEST_TEMPLATE`, `CHANT_REQUEST_NAME` and `CHANT_REQUEST_INPUTS` |
+
+`inputs` is one JSON object of the template's inputs. The pull request names the person who started the job.
+
+The job runs from the default branch and holds no cloud identity, so `templates.registry` is an `https://` URL that serves the catalog. `packages.token_env` names the token for that URL.
+
+```yaml
+templates:
+  registry: https://packages.acme.dev
+  token_env: PLYWOOD_BOT_TOKEN
+```
+
+`templates.token_env` names the secret with the token that pushes the branch and opens the pull request. Use a token of an app or a bot account that can write contents, pull requests and workflows. On GitHub and Forgejo the job's own token is the default. A pull request opened with it starts no workflow, so it gets its preview on the next push by a person. On GitLab the default is the CI/CD variable `GITLAB_TOKEN`: a project access token with the `api` and `write_repository` scopes. Scope it to the environment `plywood-request`.
 
 ## Secret inputs
 

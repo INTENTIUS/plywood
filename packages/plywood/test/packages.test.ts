@@ -199,8 +199,10 @@ describe("the packages, templates and rollouts keys", () => {
   attest: { identity: oidc }
   require: attested
   trusted: [{ registry: "https://registry.acme.dev", key: keys/acme.pub }]
-templates: { registry: "https://registry.acme.dev", apps: "apps/{name}", require: signed }
+templates: { registry: "https://registry.acme.dev", apps: "apps/{name}", require: signed, token_env: PLYWOOD_BOT_TOKEN }
 rollouts:
+  schedule: "0 * * * *"
+  token_env: PLYWOOD_BOT_TOKEN
   watch: [{ package: acme/bucket, follow: [patch], min_age: 24h }]
   soak: { duration: 24h, checks: [drift, apply], overrides: { "acme/*": 1h } }
   repositories: [acme/orders]
@@ -210,6 +212,7 @@ rollouts:
   it("refuses a key in the file, a check nobody signs for, and a canary off the list", () => {
     expect(problems("packages: { publish: 's3://a/b', list: { b: { names: [b] } }, attest: { key_secret: '-----BEGIN' } }\n")).toEqual(["error packages.attest.key_secret"]);
     expect(problems("packages: { require: attested }\n")).toEqual(["error packages.require"]);
-    expect(problems("rollouts: { canary: [acme/x], schedule: '0 * * * *' }\n")).toEqual(["error rollouts.schedule", "error rollouts.canary"]);
+    expect(problems("rollouts: { canary: [acme/x], schedule: '0 * * *', token_env: 'ghp-x' }\n")).toEqual(["error rollouts.schedule", "error rollouts.token_env", "error rollouts.canary"]);
+    expect(problems("templates: { token_env: 'ghp-x' }\n")).toEqual(["error templates.token_env"]);
   });
 });

@@ -470,7 +470,11 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       const agentCode = await writeAgentJobs(chant, forge, env, config.doc, plan.words, table, io);
       if (agentCode !== table.done) return agentCode;
       // The agents a production alert, a failed update and a schedule start, when plywood.yml sets them (plywood#157, chant#5329, chant#5357).
-      return writeTriggerAgentJobs(chant, forge, config.doc, plan.words, table, io);
+      const triggerCode = await writeTriggerAgentJobs(chant, forge, config.doc, plan.words, table, io);
+      if (triggerCode !== table.done) return triggerCode;
+      // The request job when plywood.yml sets templates, and the rollout job when it sets rollouts.schedule (plywood#40, plywood#34).
+      await (await import("./delivery-jobs")).writeDeliveryJobs(forge, config.doc, io);
+      return table.done;
     };
     const pullRequest = async (): Promise<number> => {
       const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });

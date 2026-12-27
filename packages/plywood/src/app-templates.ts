@@ -9,11 +9,12 @@
  * A template is a published package whose release holds a template.yml; the
  * catalog carries it. chant reads the catalog, checks the request and opens
  * the pull request (`@intentius/chant/template-request`), and its pulumi
- * lexicon writes the project. The command and the MCP tool run one function,
+ * lexicon writes the project. src/request-files.ts adds the files that have
+ * the pipeline preview it. The command and the MCP tool run one function,
  * {@link requestApp}. Nothing here previews, approves, updates or merges.
  */
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { actorOf } from "@intentius/chant/actor";
 import type { ReleaseCatalog } from "@intentius/chant/lifecycle/release-catalog";
 import type { CatalogFetch } from "@intentius/chant/lifecycle/release-catalog-read";
@@ -38,6 +39,7 @@ import { promotionOf } from "./config/promotion";
 import { stacksOf } from "./config/stacks";
 import { jsonLine } from "./envelope";
 import type { ExitTable } from "./exit-codes";
+import { DECLARATION_FILE } from "./init";
 import { repository } from "./mcp-propose";
 import { ENGINE, readCatalog, trustedSigner, untrusted } from "./package-trust";
 import { failed, readConfig } from "./packages";
@@ -124,9 +126,8 @@ export interface AppRequest {
 /** Turn a request into one pull request, or into the list of its files. A refusal pushes nothing. */
 export async function requestApp(c: TemplatesContext, r: AppRequest): Promise<RequestFromTemplateResult> {
   const settings = templatesOf(c.doc);
-  // The pipeline previews the projects the workspace lists, and a request writes the app's directory alone.
-  const list = r.app === undefined ? `This adds a project. Run \`${PRODUCT} init\` on this branch and commit what it writes, so the pipeline previews the project's stacks.` : undefined;
-  const footer = [list, r.footer].filter(Boolean).join("\n\n");
+  // The pipeline previews the projects the workspace lists, so a new app in a repository plywood set up brings those files too.
+  const listed = r.app === undefined && existsSync(join(c.root, DECLARATION_FILE));
   return requestFromTemplate({
     repo: c.root,
     engine: pulumiTemplates({ stacks: appStacks(c.doc) }),
@@ -144,7 +145,8 @@ export async function requestApp(c: TemplatesContext, r: AppRequest): Promise<Re
     ...(r.claimedBy ? { claimedBy: r.claimedBy } : {}),
     dryRun: r.dryRun === true,
     forge: () => repository({ cwd: c.root, env: c.env, ...(c.fetch ? { fetch: c.fetch } : {}) }).forge,
-    ...(footer ? { footer } : {}),
+    ...(listed ? { repositoryFiles: async ({ root, tree }) => (await import("./request-files")).initFilesFor(c.root, root, tree, c.env) } : {}),
+    ...(r.footer ? { footer: r.footer } : {}),
     words: (await chantProduct()).assertProductWords(PRODUCT_WORDS),
     env: c.env,
     log: r.log,

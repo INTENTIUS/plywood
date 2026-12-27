@@ -2956,6 +2956,11 @@
             "any"
           ],
           "default": "signed"
+        },
+        "token_env": {
+          "type": "string",
+          "description": "The secret whose token the request job opens pull requests with. Default: the job's own token, or GITLAB_TOKEN on GitLab.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
         }
       }
     },
@@ -2964,6 +2969,16 @@
       "additionalProperties": false,
       "description": "How a package's version moves across the projects.",
       "properties": {
+        "schedule": {
+          "type": "string",
+          "description": "The five-field cron the rollout job continues each rollout on. The job is written when this is set.",
+          "pattern": "^\\s*[0-9A-Za-z*,/-]+(?:\\s+[0-9A-Za-z*,/-]+){4}\\s*$"
+        },
+        "token_env": {
+          "type": "string",
+          "description": "The secret whose token the rollout job opens pull requests with. Default: the job's own token, or GITLAB_TOKEN on GitLab.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
         "repositories": {
           "type": "array",
           "items": {

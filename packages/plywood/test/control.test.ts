@@ -79,7 +79,7 @@ describe("plywood.yml control", () => {
 
   it("refuses an unknown key, a bare name and one secret for both tokens", () => {
     const keys = errors(["control:", "  repo: infra-control", "  token: x", "  token_secret: T", "  read_token_secret: T", ""].join("\n")).map((p) => p.key);
-    expect(keys).toEqual(expect.arrayContaining(["control.repo", "control.token", "control.read_token_secret"]));
+    expect(keys).toEqual(expect.arrayContaining(["control.repo", "control.token", "control.read_token_env"]));
     expect(controlRepoKey("git@github.com:acme/x.git")).toBe("github.com/acme/x");
   });
 });

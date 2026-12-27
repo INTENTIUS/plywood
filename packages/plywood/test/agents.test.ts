@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { mcp, plywoodMcpHook, plywoodProposeTools, plywoodMcpTools, REVIEW_OP, REVIEW_SPEC_FILE, reviewOpFile, reviewOpSpec, writeReviewJobs } from "../src/agents";
 import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
+import { reviewOf } from "../src/config/agents";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
 import { guard } from "../src/guard";
@@ -138,6 +139,13 @@ describe("plywood mcp --propose", () => {
 describe("the review agent", () => {
   it("checks the review and agent keys", () => {
     expect(checkConfig(parseConfig("review: true\n")).filter((p) => p.severity === "error")).toEqual([]);
+    // review.agent is the switch; review: true and a mapping without the key stay on.
+    const on = (yml: string) => reviewOf(parseConfig(yml).doc) !== undefined;
+    for (const yml of ["review: { agent: true }", "review: true", "review: { timeout: 5 }"]) expect(on(yml), yml).toBe(true);
+    for (const yml of ["review: { agent: false, timeout: 5 }", "review: false", ""]) expect(on(yml), yml).toBe(false);
+    expect(checkConfig(parseConfig("review: { agent: true, timeout: 5 }\n"))).toEqual([]);
+    expect(checkConfig(parseConfig("review: true\n"))).toEqual([expect.objectContaining({ key: "review", severity: "warning", message: expect.stringContaining("review.agent") })]);
+    expect(checkConfig(parseConfig("review: { agent: on-push }\n")).map((p) => p.key)).toContain("review.agent");
     const keys = checkConfig(parseConfig("review: { key_env: 'sk-123' }\nagent: { max_runs: 0 }\n")).filter((p) => p.severity === "error").map((p) => p.key);
     expect(keys).toEqual(expect.arrayContaining(["review.key_env", "agent.max_runs"]));
   });

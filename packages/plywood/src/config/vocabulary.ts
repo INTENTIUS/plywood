@@ -35,6 +35,8 @@
  * | `notify.relay_key`          | `notify.relay`            |
  * | `review.key_secret`         | `review.key_env`          |
  * | `agent.key_secret`          | `agent.key_env`           |
+ * | `control.token_env`         | `control.token_secret`    |
+ * | `control.read_token_env`    | `control.read_token_secret` |
  * | `runner`                    | `runners`                 |
  * | `image.base`                | `image_base`              |
  */
@@ -103,6 +105,8 @@ const RULES: readonly SpellingRule[] = [
   { from: "telemetry.headers_secret", to: "telemetry.headers_env" },
   { from: "review.key_secret", to: "review.key_env" },
   { from: "agent.key_secret", to: "agent.key_env" },
+  { from: "control.token_env", to: "control.token_secret" },
+  { from: "control.read_token_env", to: "control.read_token_secret" },
   { from: "notify.slack", to: "notify.slack.webhook", if: isName },
   { from: "notify.teams", to: "notify.teams.webhook", if: isName },
   { from: "notify.webhook", to: "notify.webhook.url", if: isName },

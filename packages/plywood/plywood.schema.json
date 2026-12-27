@@ -1061,6 +1061,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "agent": {
+              "type": "boolean",
+              "default": true,
+              "description": "Review each pull request. false keeps the other keys and turns the review off."
+            },
             "instructions": {
               "type": "string",
               "description": "The instructions file, read from the base branch. Default .chant/review.md."
@@ -2778,13 +2783,21 @@
               ],
               "description": "The control repo's forge, when its host does not say."
             },
-            "token_secret": {
+            "token_env": {
               "type": "string",
               "description": "The secret holding the dispatch token. Default CHANT_CONTROL_TOKEN."
             },
-            "read_token_secret": {
+            "read_token_env": {
               "type": "string",
               "description": "The secret holding a read-only token for the control repo. Default CHANT_CONTROL_READ_TOKEN."
+            },
+            "token_secret": {
+              "type": "string",
+              "description": "The earlier spelling of token_env."
+            },
+            "read_token_secret": {
+              "type": "string",
+              "description": "The earlier spelling of read_token_env."
             },
             "ref": {
               "type": "string",

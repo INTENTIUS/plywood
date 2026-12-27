@@ -2,7 +2,9 @@
  * `review` and `agent`: the model that reviews a pull request, and the
  * agents that act on a request (plywood#19).
  *
- *   review                 true, or a mapping; off when absent
+ *   review.agent           true or false; off when `review` is absent. A
+ *                          mapping without the key is on, and `review: true`
+ *                          is the earlier spelling
  *   review.instructions    the instructions file on the base branch (chant's
  *                          default, .chant/review.md)
  *   review.command         the model command, prompt on stdin and review on
@@ -54,7 +56,7 @@ const FACT_AGENT_KEYS = ["window", "relay_key_secret", ...CAP_KEYS] as const;
 const SCHEDULE_KEYS = ["cron", "task", "window", ...CAP_KEYS] as const;
 /** chant's longest task (`agent.schedule.task`, the vocabulary's "at most 4000 characters"). */
 export const SCHEDULE_TASK_MAX = 4000;
-const REVIEW_KEYS = ["instructions", "command", "key_env", "timeout"] as const;
+const REVIEW_KEYS = ["agent", "instructions", "command", "key_env", "timeout"] as const;
 const AGENT_KEYS = ["comment", "drift", "alert", "apply-failed", "schedule", "verify-failed", "command", "key_env", "timeout", ...CAP_KEYS, "token_env", "wave-refused"] as const;
 /** The refused-wave summary's keys, `agent.wave-refused.*` in chant's vocabulary. */
 export const WAVE_REFUSED_AGENT_KEYS = ["command", "key_secret", "timeout", "max_runs", "max_cost_usd"] as const;
@@ -112,6 +114,7 @@ export function reviewOf(doc: RawConfig): ReviewSettings | undefined {
   const r = doc.review;
   if (r === undefined || r === false) return undefined;
   const m = isObject(r) ? r : {};
+  if (m.agent === false) return undefined;
   return {
     ...(typeof m.instructions === "string" ? { instructions: m.instructions } : {}),
     ...(typeof m.command === "string" ? { command: m.command } : {}),
@@ -267,7 +270,7 @@ export const agents: ConfigGroup = {
         {
           type: "object",
           additionalProperties: false,
-          properties: { instructions: { type: "string", description: "The instructions file, read from the base branch. Default .chant/review.md." }, ...modelSchema },
+          properties: { agent: { type: "boolean", default: true, description: "Review each pull request. false keeps the other keys and turns the review off." }, instructions: { type: "string", description: "The instructions file, read from the base branch. Default .chant/review.md." }, ...modelSchema },
         },
       ],
     },
@@ -327,8 +330,11 @@ export const agents: ConfigGroup = {
     const out: ConfigProblem[] = [];
     const r = doc.review;
     if (r !== undefined && typeof r !== "boolean") {
-      if (!isObject(r)) out.push(error("review", "is true, or a mapping of instructions, command, key_env and timeout"));
-      else out.push(...onlyKeys(r, REVIEW_KEYS, "review"), ...modelKeys(r, "review"));
+      if (!isObject(r)) out.push(error("review", "is a mapping of agent, instructions, command, key_secret and timeout"));
+      else {
+        out.push(...onlyKeys(r, REVIEW_KEYS, "review"), ...modelKeys(r, "review"));
+        if (r.agent !== undefined && typeof r.agent !== "boolean") out.push(error("review.agent", "is true or false"));
+      }
     }
     const a = doc.agent;
     if (a !== undefined) {

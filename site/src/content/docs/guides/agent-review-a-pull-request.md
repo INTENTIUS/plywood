@@ -6,12 +6,13 @@ description: 'A model compares the pull request''s description with its previews
 plywood switches on chant's [review agent](https://intentius.io/chant/guide/review-agent/).
 
 ```yaml
-review: true
+review:
+  agent: true
 ```
 
 `plywood ci` then writes a review job for each pull request. It previews the change and hands the description, the diff and the change set to the model, which answers with one note: the risk, and any mismatch between the stated intent and the previews. The model's job holds no forge write token; a second job posts the note. On GitLab the note job runs from a schedule on the default branch. The review approves and gates nothing.
 
-As a mapping, `review` takes four keys:
+`review: true` is the earlier spelling, and still works. Four more keys go beside `agent`:
 
 | Key | Default |
 |---|---|

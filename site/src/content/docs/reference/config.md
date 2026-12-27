@@ -81,7 +81,8 @@ drift: { schedule: "0 6 * * *" }
 | `respond.wave-refused` | `diff` | `diff`, `summary` (the diff with a model's summary above it) or `off` |
 | `agent.wave-refused` | chant's defaults | the model run behind `summary`: `command`, `key_secret`, `timeout`, `max_runs` and `max_cost_usd`, each optional |
 | `respond.drift` | `issue` | `issue`, `pull-request` (the issue and the drift agent's pull request), `up` (the issue and a gated update) or `off` |
-| `review` | off | `true`, or a mapping with `instructions` (default `.chant/review.md`), `command`, `key_secret` (default `ANTHROPIC_API_KEY`) and `timeout` |
+| `review.agent` | off | `true` has a model review each pull request ([guide](/plywood/guides/agent-review-a-pull-request/)); a `review` mapping without the key is on |
+| `review.instructions`, `review.command`, `review.key_secret`, `review.timeout` | `.chant/review.md`, chant's, `ANTHROPIC_API_KEY`, 10 | the instructions file on the base branch, the model command, the secret with its key, and its minutes |
 | `agent.comment` | `false` | answer `/plywood agent <ask>` on a pull request; `plywood ci` writes the agent's workflow, `.chant/ops/plywood-agent.spec.json` and `ops/plywood-agent.op.ts`, the Op the workflow runs under; commit them together |
 | `agent.drift` | `false` | open a pull request that fixes a drifted stack |
 | `agent.command`, `agent.key_secret`, `agent.timeout` | as for `review` | the model command, its key's variable and its minutes |
@@ -127,7 +128,7 @@ drift: { schedule: "0 6 * * *" }
 | `rollouts.soak` | none | how long a wave stays merged before the next one opens: a duration, or a mapping with `duration`, `checks` (`drift`, `apply`) and `overrides` |
 | `rollouts.repositories` | none | the other repositories on this forge a rollout moves projects in |
 | `rollouts.canary` | none | the repositories of that list whose projects go in the first wave |
-| `control` | off | the control repo this repository tells after each update of the first environment, or of every stack without `promotion`: a project key or URL, or a mapping with `repo`, `op` (default `pulumi-up`), `member`, `forge`, `token_secret`, `read_token_secret`, `ref` and `api_base` |
+| `control` | off | the control repo this repository tells after each update of the first environment, or of every stack without `promotion`: a project key or URL, or a mapping with `repo`, `op` (default `pulumi-up`), `member`, `forge`, `token_env`, `read_token_env`, `ref` and `api_base` |
 
 ## Earlier spellings
 
@@ -154,6 +155,8 @@ The keys above are the ones on chant's product config reference. Each earlier sp
 | `notify.on` | `notify.events` |
 | `notify.relay` | `notify.relay_key` |
 | `review.key_env`, `agent.key_env` | `review.key_secret`, `agent.key_secret` |
+| `review: true` | `review.agent: true` |
+| `control.token_secret`, `control.read_token_secret` | `control.token_env`, `control.read_token_env` |
 | `runners` | `runner` |
 | `image_base` | `image.base` |
 

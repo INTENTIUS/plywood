@@ -21,8 +21,9 @@ respond: { drift: off, wave-refused: off, apply-failed: off }
 reports: { bucket: s3://reports/plywood }
 telemetry: { endpoint: https://otel.acme.internal, headers_secret: OTEL_HEADERS }
 notify: { slack: SLACK_URL, teams: TEAMS_URL, webhook: HOOK_URL, webhook_key: HOOK_KEY, events: [waiting, failed], relay_key: RELAY }
-review: { key_secret: MODEL_KEY }
+review: { agent: true, key_secret: MODEL_KEY }
 agent: { key_secret: MODEL_KEY }
+control: { repo: github.com/acme/infra-control, token_env: CONTROL_TOKEN, read_token_env: CONTROL_READ }
 `;
 
 const EARLIER = `
@@ -37,8 +38,9 @@ respond: { drift: none, wave_refused: off, apply_failed: off }
 reports: { url: s3://reports/plywood }
 telemetry: { endpoint: https://otel.acme.internal, headers_env: OTEL_HEADERS }
 notify: { slack: { webhook: SLACK_URL }, teams: { webhook: TEAMS_URL }, webhook: { url: HOOK_URL, key: HOOK_KEY }, on: [wave-waiting, up-failed], relay: RELAY }
-review: { key_env: MODEL_KEY }
+review: { agent: true, key_env: MODEL_KEY }
 agent: { key_env: MODEL_KEY }
+control: { repo: github.com/acme/infra-control, token_secret: CONTROL_TOKEN, read_token_secret: CONTROL_READ }
 `;
 
 describe("chant's product vocabulary in plywood.yml", () => {
@@ -51,7 +53,7 @@ describe("chant's product vocabulary in plywood.yml", () => {
   it("reads each key as the earlier spelling it replaces", () => {
     const a = parseConfig(KEYS).doc;
     const b = parseConfig(EARLIER).doc;
-    for (const k of ["forge", "review_stacks", "runners", "forge_environments", "pass", "policy", "respond", "reports", "telemetry", "review", "agent"]) expect(a[k]).toEqual(b[k]);
+    for (const k of ["forge", "review_stacks", "runners", "forge_environments", "pass", "policy", "respond", "reports", "telemetry", "review", "agent", "control"]) expect(a[k]).toEqual(b[k]);
     // roles: [platform] and role: platform are the same rule; toChantSettings below compares them.
     expect(a.approval_rules).toEqual({ "shop/prod-*": { roles: ["platform"], quorum: 2 } });
     expect(a.notify).toMatchObject({ slack: { webhook: "SLACK_URL" }, teams: { webhook: "TEAMS_URL" }, webhook: { url: "HOOK_URL", key: "HOOK_KEY" }, on: ["wave-waiting", "up-failed"], relay: "RELAY" });
@@ -61,7 +63,7 @@ describe("chant's product vocabulary in plywood.yml", () => {
   it("keeps reading the earlier spellings, with a warning for each that names the key", () => {
     expect(errors(EARLIER).map((p) => `${p.key} ${p.message}`)).toEqual([]);
     const named = warnings(EARLIER).map((p) => p.key);
-    for (const k of ["review_stacks", "runners", "policy.rego", "respond.wave_refused", "reports.url", "telemetry.headers_env", "notify.on", "review.key_env"]) expect(named).toContain(k);
+    for (const k of ["review_stacks", "runners", "policy.rego", "respond.wave_refused", "reports.url", "telemetry.headers_env", "notify.on", "review.key_env", "control.token_secret"]) expect(named).toContain(k);
     expect(warnings(EARLIER).find((p) => p.key === "runners")?.message).toContain("runner");
   });
 

@@ -9,18 +9,19 @@
  * optional suffix, so chant's pulumi lexicon runs `destroy` and `stack rm`
  * on no other stack (src/review-stacks.ts).
  */
-import type { PrEnvIdentityMode } from "@intentius/chant/ci-jobs";
 import { productDefault } from "@intentius/chant/product/defaults";
 import { withVocabularyKeys } from "./vocabulary";
 import { error, isObject, oneOf, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 
-export const REVIEW_IDENTITIES = ["plan-then-apply", "apply"] as const satisfies readonly PrEnvIdentityMode[];
+/** chant's `ci.prEnvironment.identity`. */
+export const REVIEW_IDENTITIES = ["plan-then-apply", "apply"] as const;
+export type ReviewIdentity = (typeof REVIEW_IDENTITIES)[number];
 /** Both defaults are chant's for every CI product. */
-const defaultIdentity = (): PrEnvIdentityMode => productDefault<PrEnvIdentityMode>("credential.ephemeral", "plywood")!;
+const defaultIdentity = (): ReviewIdentity => productDefault<ReviewIdentity>("credential.ephemeral", "plywood")!;
 export const defaultReviewTtl = (): string => productDefault<string>("config.ephemeral.ttl", "plywood")!;
 
 /** When a review stack's jobs take the up identity. */
-export function reviewIdentityOf(doc: RawConfig): PrEnvIdentityMode {
+export function reviewIdentityOf(doc: RawConfig): ReviewIdentity {
   const r = isObject(doc.review_stacks) ? doc.review_stacks : {};
   return REVIEW_IDENTITIES.find((v) => v === r.identity) ?? defaultIdentity();
 }

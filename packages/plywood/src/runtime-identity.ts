@@ -13,11 +13,17 @@
  * (`opWaveMachines`) for the committed waves spec. A Fly organization is in
  * neither file, so it comes from `FLY_ORG`, the variable chant's Fly lexicon
  * reads it from, or from `apply.runtime.issuer`, which also names a cluster's
- * issuer. A part nothing names is a placeholder in angle brackets.
+ * issuer. A part nothing names is a placeholder in angle brackets. The
+ * machine that updates before a merge is one, unless its profile keeps its
+ * machines.
  */
 import type { ForgeCheckJob, ForgeCheckRepository } from "@intentius/chant/forge-check";
 import type { OpWaveMachine } from "@intentius/chant/cli/handlers/wave-host";
+import { readDeclarationText } from "@intentius/chant/components/product-hooks";
 import type { OpWavesSpec } from "@intentius/chant/op";
+import type { ForgeTarget } from "@intentius/chant/product/api";
+import { parseDeclaration } from "@intentius/chant/workspace/declaration";
+import { memberAtCwd } from "@intentius/chant/workspace/security";
 import { applyRuntimeOf, applyWhenOf, flyOrganization, type ApplyRuntime } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
 import { promotionOf } from "./config/promotion";
@@ -31,6 +37,8 @@ export interface RuntimeUpdate {
   stacks: string[];
   /** The forge environment that job runs in. */
   environment?: string;
+  /** It updates an open pull request, for every stack and in no forge environment. */
+  beforeMerge?: true;
   /** The runtime's profile; absent for the lexicon's default. */
   profile?: string;
   /** The cloud identities the profile names for the machine, on Fly. Absent when it names none or could not be read. */
@@ -92,7 +100,7 @@ function flyClouds(profile: Record<string, unknown>): RuntimeUpdate["clouds"] {
 const repositoryUrl = (r: Pick<ForgeCheckRepository, "host" | "path">): string => `https://${r.host}/${r.path}`;
 
 /** Who updates in `repository` under plywood.yml's `apply.runtime`. */
-export type RuntimeIdentityOf = (repository: Pick<ForgeCheckRepository, "host" | "path">) => RuntimeIdentity;
+export type RuntimeIdentityOf = (repository: Pick<ForgeCheckRepository, "host" | "path">, forge: ForgeTarget["kind"]) => RuntimeIdentity;
 
 /**
  * Reads the runtime's profiles and the waves beside plywood.yml, in `root`.
@@ -107,6 +115,12 @@ export async function loadRuntimeIdentity(doc: RawConfig, root: string, env: Nod
   if (!r || (promotion && !promotion.includes(environment))) return undefined;
   const profileOf = await profilesOf(root, r);
   const chant = await import("@intentius/chant/cli/handlers/wave-host");
+  // An update before merge has no waves: one job starts one machine for every stack of the environment pull requests preview.
+  if (applyWhenOf(doc) === "pull-request" && (!promotion || environment === promotion[0])) {
+    const wave = { name: "apply", runtime: { name: r.on, ...(typeof r.profile === "string" ? { profile: r.profile } : {}) } };
+    const kept = await chant.opWaveKeptMachines({ name: "apply", waves: [wave] } as unknown as OpWavesSpec, { cwd: root }).catch(() => undefined);
+    return (repository, forge) => beforeMergeIdentity({ r, profileOf, env, kept: (repo) => kept?.(wave.runtime, repo), job: forge === "gitlab" ? `${memberAt(root)}apply` : "apply" }, repository);
+  }
   const spec = promotion ? await stageSpec(root, environment) : readWavesSpec(root);
   // A profile that keeps machines has any of them take a wave, so the cloud trusts each. A config chant cannot load keeps none here, and the profile's problem says why.
   const kept = spec ? await chant.opWaveKeptMachines(spec, { cwd: root }).catch(() => undefined) : undefined;
@@ -152,6 +166,36 @@ function runtimeIdentity({ r, profileOf, spec, opWaveMachines, env, prefix }: Ru
     const profiles = typeof r.profile === "object" ? [...new Set(Object.values(r.profile))] : [r.profile];
     for (const profile of profiles) started.push({ job: `${prefix}up`, stacks: [], ...(profile !== undefined ? { profile } : {}) });
   }
+  return identityOf(r, profileOf, env, started);
+}
+
+interface BeforeMergeSources {
+  r: ApplyRuntime;
+  profileOf: ProfileOf;
+  env: NodeJS.ProcessEnv;
+  /** The machines the profile keeps for a repository, when it keeps any. */
+  kept: (repo: string) => readonly string[] | undefined;
+  /** The forge job that starts the machine. */
+  job: string;
+}
+
+/** The machine of an update before merge, or each one its profile keeps. chant names any other machine as it starts it, so its name is a placeholder. */
+function beforeMergeIdentity({ r, profileOf, env, kept, job }: BeforeMergeSources, repository: Pick<ForgeCheckRepository, "host" | "path">): RuntimeIdentity {
+  const profile = typeof r.profile === "string" ? r.profile : undefined;
+  const machines = kept(text(profileOf(profile).profile.repo) ?? repositoryUrl(repository)) ?? [undefined];
+  return identityOf(r, profileOf, env, machines.map((machine) => ({ job, stacks: [], beforeMerge: true as const, ...(machine !== undefined ? { machine } : {}), ...(profile !== undefined ? { profile } : {}) })));
+}
+
+/** What chant puts before a job's name in GitLab's one file: the member at the repository's root. */
+function memberAt(root: string): string {
+  const text = readDeclarationText(root);
+  if (!text) return "";
+  const member = memberAtCwd({ declaration: parseDeclaration(text.text, text.file), rootOnDisk: root }, root);
+  return member === null ? "" : `${member}-`;
+}
+
+/** The identity of each machine started, from its profile. */
+function identityOf(r: ApplyRuntime, profileOf: ProfileOf, env: NodeJS.ProcessEnv, started: readonly StartedMachine[]): RuntimeIdentity {
   const problems = new Set<string>();
   const updates = started.map(({ machine, ...u }): RuntimeUpdate => {
     const { profile, problem } = profileOf(u.profile);
@@ -177,7 +221,7 @@ function runtimeIdentity({ r, profileOf, spec, opWaveMachines, env, prefix }: Ru
   return { ...r, updates, ...(problems.size ? { problem: [...problems].join("; ") } : {}) };
 }
 
-type StartedMachine = Pick<RuntimeUpdate, "job" | "stacks" | "machine" | "profile" | "environment">;
+type StartedMachine = Pick<RuntimeUpdate, "job" | "stacks" | "machine" | "profile" | "environment" | "beforeMerge">;
 
 /** The text lines for `config identities`. */
 export function runtimeLines(r: RuntimeIdentity): string[] {

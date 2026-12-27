@@ -52,7 +52,7 @@ const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: 
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
-    "stage.check", "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.apply on a runtime", "stage.promote on a runtime","stage.release plans", "stage.release targets",
+    "stage.check", "stage.plan", "stage.apply", "stage.drift", "stage.apply on-merge", "stage.apply before-merge", "stage.apply release", "stage.apply on a runtime", "stage.apply before-merge on a runtime", "stage.promote on a runtime", "stage.release plans", "stage.release targets",
     "stage.approval coverage", "stage.merge approval coverage", "stage.approval source with rules", "stage.drift issue per", "stage.wave order",
   ),
   ...supported(
@@ -115,7 +115,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   "job.plan note": { supported: true, except: { gitlab: MEMBER_JOBS } },
   ...supported("job.replan", "job.replan note"),
   ...supported("status.plan", "status.apply", "status.approval", "status.lock"),
-  ...supported("credential.plan", "credential.plan note", "credential.apply", "credential.drift", "credential.ephemeral"),
+  ...supported("credential.plan", "credential.plan note", "credential.apply", "credential.plan before merge", "credential.drift", "credential.ephemeral"),
 };
 
 /**
@@ -208,12 +208,13 @@ async function render(forge: ForgeKind, scenario: ProductScenario): Promise<Rend
     return block === undefined ? undefined : identityOf(block);
   };
   // On a runtime the wave's first job decides it, with the preview identity, and the job after it starts the machine that updates.
-  const applies = scenario.host === undefined ? /^wave-1/ : /^(promote-[^-]+-)?wave-1-.*-share-1$/;
+  // Before a merge one job updates, or starts the machine, after the job that previews with the preview identity.
+  const applies = scenario.applyMode === "before-merge" ? /(^|-)apply$/ : scenario.host === undefined ? /^wave-1/ : /^(promote-[^-]+-)?wave-1-.*-share-1$/;
   // One job makes the review stack, or one plans it with the preview identity and the next updates it with the up identity.
   const planned = held(/(^|-)env-plan$/);
   const made = held(/(^|-)env-up$/);
   const ephemeral = planned === undefined ? made : planned === "plan" && made === "apply" ? "plan-then-apply" : made;
-  const credentials = { plan: held(/(?<!env-)\bplan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(applies), drift: held(/drift/), ephemeral };
+  const credentials = { plan: held(/(?<!env-)\bplan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(applies), "before-merge-plan": held(/(^|-)apply-plan$/), drift: held(/drift/), ephemeral };
   return {
     jobs: [...jobs.keys()],
     statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),

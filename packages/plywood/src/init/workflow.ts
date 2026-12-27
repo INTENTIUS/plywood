@@ -76,7 +76,7 @@ export async function repositoryPipeline(root: string, forge: ForgeKind, env: st
   if (identity && uses.applyBeforeMerge) {
     const { oneApplyIdentityProblem } = await import("@intentius/chant/ci-identity");
     const problem = oneApplyIdentityProblem(identity.apply);
-    if (problem) throw new Error(`${problem}; an update before merge is one job, so give its stacks one up identity`);
+    if (problem) throw new Error(`${problem}; an update before merge runs in one job or on one machine, so give its stacks one up identity`);
   }
   // Read at the base commit, as chant reads them, so a change cannot lift them from its own pipeline.
   const groups = securityGroupsAt(root);

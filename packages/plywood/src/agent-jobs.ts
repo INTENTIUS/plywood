@@ -30,6 +30,7 @@ import { commentAllowFor } from "./config/comment-allow";
 import { CONFIG_NAMES, type RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
+import { dropBeforeMergeSecrets } from "./jobs";
 import type { StageIo } from "./stages";
 import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
 
@@ -132,11 +133,12 @@ export function agentOpSpec(spec: ScheduledOpSpec, doc: RawConfig, forge: ForgeK
   const p = toChantSettings({ doc }).pipeline;
   const engine = chantPipelineOptions({ ...(p.image ? { image: p.image } : {}), ...(p.engineSetup ? { engineSetup: p.engineSetup } : {}) });
   const runner = stageRunner(p.runner, "preview");
+  const beforeScript = [...dropBeforeMergeSecrets(forge, doc, spec), ...(engine.beforeScript ?? [])];
   return {
     ops: [{ ...spec, ...(runner !== undefined && spec.runner === undefined ? { runner } : {}) }],
     options: {
       ...ownOpsFile(forge, spec.name),
-      ...(engine.beforeScript ? { beforeScript: engine.beforeScript } : {}),
+      ...(beforeScript.length ? { beforeScript } : {}),
       ...(engine.image ? { image: engine.image } : {}),
       ...modelKeysOptions(doc, forge),
     },

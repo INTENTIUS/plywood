@@ -11,12 +11,15 @@
  *   apply.runtime       a machine updates each wave with its own token, and
  *                       the job that starts it logs in to no cloud, or with
  *                       `role` to the AWS role that starts a build
+ *   apply.when: pull-request
+ *                       a job of its own previews the approved head with the
+ *                       preview identity before the one that updates it
  *   review_stacks       the jobs that make, remove and sweep a review stack
  *                       take the up identity of the rules that name `pr-*`,
  *                       and the job that plans it their preview identity
  *                       (`identity: plan-then-apply`)
  */
-import { resolvePrEnvCloudIdentity, resolveTargetCloudIdentity, type CloudIdentityDeclaration, type CloudTradeSpec } from "@intentius/chant/ci-identity";
+import { resolveCloudIdentity, resolvePrEnvCloudIdentity, resolveTargetCloudIdentity, type CloudIdentityDeclaration, type CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { ForgeCheckContract, ForgeCheckJob, ForgeCheckRepository, JobEvent } from "@intentius/chant/forge-check";
 import type { ForgeTarget } from "@intentius/chant/product/api";
 import { applyWhenOf } from "./config/apply";
@@ -68,7 +71,7 @@ const driftUpOnBranch = (i: IdentityJobsInput): boolean => {
 function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, jobToken }: JobTokens): ForgeCheckJob[] {
   return r.updates.flatMap((u): ForgeCheckJob[] => {
     const stacks = u.stacks.length ? u.stacks : Object.keys(stacksOf(i.doc));
-    const forgeEnvironment = i.forge === "forgejo" ? undefined : (u.environment ?? (i.jobs && stacks[0] !== undefined ? environmentFor(stacks[0], i.jobs)?.name : undefined));
+    const forgeEnvironment = i.forge === "forgejo" || u.beforeMerge ? undefined : (u.environment ?? (i.jobs && stacks[0] !== undefined ? environmentFor(stacks[0], i.jobs)?.name : undefined));
     const job = {
       name: `${u.stacks.join(", ") || i.env} up on ${r.on}`,
       identity: "apply" as const,
@@ -128,6 +131,9 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
       if (drift.respond === "up") add(`${stack} drift up`, "apply", ids?.apply, event);
     }
   }
+
+  // The preview an update before merge starts from: the pull request's program in a pipeline of the default branch, with that branch's token.
+  if (applyWhenOf(i.doc) === "pull-request" && (promotionOf(i.doc)?.[0] ?? i.env) === i.env) add(`${i.env} preview before the update`, "plan", resolveCloudIdentity(i.cloud, i.env)?.plan, { on: "branch" });
 
   if (i.doc.review_stacks !== undefined) {
     const spec = resolvePrEnvCloudIdentity(i.cloud);

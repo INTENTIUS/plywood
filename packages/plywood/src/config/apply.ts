@@ -39,8 +39,12 @@
  * It holds for a merge's waves and for each environment `plywood promote`
  * updates. `profile` may map a stack glob to a profile, so stacks with
  * different up identities each update on a machine that holds their own. An
- * update before the merge refuses the key: it runs in the pull request's job.
+ * update before the merge is one job and one machine (chant's `applyRuntime`),
+ * so it takes one profile. That machine runs a commit nobody merged, so no
+ * token that writes to the repository goes with it: a private repository on
+ * GitLab or Forgejo names a read-only one as `CHANT_GIT_READ_TOKEN`.
  */
+import { FORGE_TOKEN_VARS } from "@intentius/chant/ci-handover";
 import { cloudIdentityGroups, type CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
 import { productDefault } from "@intentius/chant/product/defaults";
 import { globMatches } from "./images";
@@ -94,11 +98,11 @@ export interface ApplyRuntime {
   role?: string;
 }
 
-/** The runtime the waves of a merge or a promote apply on, or undefined for the forge's runner. */
+/** The runtime the updates of a merge, a promote or an open pull request run on, or undefined for the forge's runner. */
 export function applyRuntimeOf(doc: RawConfig): ApplyRuntime | undefined {
   const r = isObject(doc.apply) && isObject(doc.apply.runtime) ? doc.apply.runtime : undefined;
   const on = APPLY_RUNTIMES.find((name) => name === r?.on);
-  if (!r || !on || applyWhenOf(doc) === "pull-request") return undefined;
+  if (!r || !on) return undefined;
   return {
     on,
     ...(typeof r.profile === "string" ? { profile: r.profile } : isObject(r.profile) ? { profile: Object.fromEntries(Object.entries(r.profile).map(([glob, v]) => [glob, String(v)])) } : {}),
@@ -107,6 +111,12 @@ export function applyRuntimeOf(doc: RawConfig): ApplyRuntime | undefined {
     ...(typeof r.role === "string" ? { role: r.role } : {}),
   };
 }
+
+/** The variable the Fly runtime reads its API token from, and the secret of the same name that holds it. */
+export const FLY_TOKEN = "FLY_API_TOKEN";
+
+/** The secrets the jobs that start a machine are given: the ones listed, else {@link FLY_TOKEN} on Fly. */
+export const startSecrets = (r: Pick<ApplyRuntime, "on" | "secrets"> | undefined): readonly string[] => r?.secrets ?? (r?.on === "fly" ? [FLY_TOKEN] : []);
 
 /** The Fly organization `apply.runtime.issuer` ends in. */
 export const flyOrganization = (issuer: string | undefined): string | undefined => (issuer === undefined ? undefined : FLY_ISSUER.exec(issuer)?.[1]);
@@ -141,9 +151,21 @@ function runtimeProblems(doc: RawConfig, runtime: unknown): ConfigProblem[] {
     for (const [glob, v] of Object.entries(runtime.profile)) if (!named(v)) out.push(error(`apply.runtime.profile.${glob}`, PROFILE_PROBLEM));
   } else if (runtime.profile !== undefined && !named(runtime.profile)) out.push(error("apply.runtime.profile", `${PROFILE_PROBLEM}, or a mapping of stack glob to one`));
   out.push(...startProblems(runtime));
-  if (applyWhenOf(doc) === "pull-request") out.push(error("apply.runtime", "is for the updates of a merge or a release, and an update before merge runs in the pull request's own job, on the forge's runner; set apply.when: merge, or drop it"));
+  if (applyWhenOf(doc) === "pull-request") {
+    if (isObject(runtime.profile)) out.push(error("apply.runtime.profile", "maps stack globs to profiles, and an update before merge runs on one machine; name one profile, or set apply.when: merge"));
+    const writes = Array.isArray(runtime.secrets) ? runtime.secrets.filter((s) => FORGE_TOKENS.includes(s)) : [];
+    if (writes.length) out.push(error("apply.runtime.secrets", `names ${writes.join(", ")}, a token the forge takes writes from, and an update before merge runs a commit nobody merged; for a private repository name CHANT_GIT_READ_TOKEN, a token that can only read it`));
+  }
   return out;
 }
+
+/** The names a forge token goes by, the one a machine pushes the ledger with among them. */
+const FORGE_TOKENS: readonly unknown[] = [...FORGE_TOKEN_VARS, "CHANT_GIT_TOKEN"];
+
+/** Two stacks with two up identities, for the message where one job or machine updates both. */
+const PROFILE_EACH = "map each stack glob to a profile of its own";
+/** The same before merge, where one machine updates every stack. */
+export const ONE_UP_IDENTITY = "an update before merge runs on one machine, so give its stacks one up identity";
 
 const PROFILE_PROBLEM = 'is the name of a profile in chant.config.ts: letters, digits, ".", "-" and "_"';
 
@@ -157,9 +179,9 @@ export function runtimeProfileFor(r: Pick<ApplyRuntime, "profile">, stack: strin
  * Why each environment's stacks cannot update under these profiles, or
  * undefined. A machine updates with its profile's one identity, so two
  * stacks `identity` gives different up identities, or one of them none, take
- * a profile each, in one environment or two.
+ * a profile each, in one environment or two. `advice` ends the message.
  */
-export function sharedProfileProblem(cloud: CloudIdentityDeclaration | undefined, stacks: Readonly<Record<string, readonly string[]>>, r: Pick<ApplyRuntime, "profile">): string | undefined {
+export function sharedProfileProblem(cloud: CloudIdentityDeclaration | undefined, stacks: Readonly<Record<string, readonly string[]>>, r: Pick<ApplyRuntime, "profile">, advice: string = PROFILE_EACH): string | undefined {
   if (!cloud) return undefined;
   const byProfile = new Map<string | undefined, Map<string, string[]>>();
   for (const { targets, identity } of Object.entries(stacks).flatMap(([env, keys]) => cloudIdentityGroups(cloud, env, undefined, keys))) {
@@ -172,7 +194,7 @@ export function sharedProfileProblem(cloud: CloudIdentityDeclaration | undefined
     }
   }
   for (const [profile, ups] of byProfile) {
-    if (ups.size > 1) return `${profile === undefined ? "the default profile" : `profile ${profile}`} would update ${[...ups.values()].map((s) => s.join(", ")).join(" and ")} with one identity, and identity gives them ${ups.size} different ones; map each stack glob to a profile of its own`;
+    if (ups.size > 1) return `${profile === undefined ? "the default profile" : `profile ${profile}`} would update ${[...ups.values()].map((s) => s.join(", ")).join(" and ")} with one identity, and identity gives them ${ups.size} different ones; ${advice}`;
   }
   return undefined;
 }
@@ -248,7 +270,7 @@ export const apply: ConfigGroup = {
           type: "object",
           additionalProperties: false,
           required: ["on"],
-          description: "Runs each update of a merge or a promote on a machine started for it, with the machine's own identity. The forge's runner when absent. With when: merge or release.",
+          description: "Runs each update on a machine started for it, with the machine's own identity. The forge's runner when absent.",
           properties: {
             on: { type: "string", enum: [...APPLY_RUNTIMES], description: "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons." },
             profile: {
@@ -256,7 +278,7 @@ export const apply: ConfigGroup = {
                 { type: "string", pattern: PROFILE_NAME.source },
                 { type: "object", minProperties: 1, additionalProperties: { type: "string", pattern: PROFILE_NAME.source } },
               ],
-              description: "The runtime's profile in chant.config.ts: the machine's identity, image and region. A map of stack glob to profile gives stacks with different up identities a machine each; the first glob that matches wins. The lexicon's default profile when absent.",
+              description: "The runtime's profile in chant.config.ts: the machine's identity, image and region. A map of stack glob to profile gives stacks with different up identities a machine each; the first glob that matches wins. With when: pull-request, one name. The lexicon's default profile when absent.",
             },
             secrets: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: VARIABLE.source }, description: "The secrets the jobs that start a machine alone are given, each under its own name. FLY_API_TOKEN when absent and on is fly." },
             issuer: { type: "string", pattern: ISSUER.source, description: "With fly or k8s, the issuer of the machine's token: https://oidc.fly.io/<organization>, or the cluster's. config identities and forge check read it." },

@@ -71,13 +71,13 @@ function jobs(files: Record<string, string>): Record<string, string[]> {
 }
 
 /** The jobs that run a merge request's code, its setup lines included. */
-const RUNS_THE_CHANGE = /^(shop-plan|shop-check|shop-comment-preview|shop-env-plan|shop-env-up|shop-apply|shop-record|shop-plywood-fmt|shop-plywood-review|(pulumi-up|plywood-dev)-record-plans)$/;
+const RUNS_THE_CHANGE = /^(shop-plan|shop-check|shop-comment-preview|shop-env-plan|shop-env-up|shop-apply-plan|shop-apply|shop-record|shop-plywood-fmt|shop-plywood-review|(pulumi-up|plywood-dev)-record-plans)$/;
 /**
  * The other jobs: they run the target branch's commit, before a merge or
  * after it, or a release's. The jobs that run a model are checked on their
  * own.
  */
-const RUNS_NONE_OF_IT = /^(shop-apply-summary|shop-plan-note|shop-comment-preview-note|note-commands|shop-stale-notes|stale-notes|shop-env-(check|post|record|down|sweep)|(pulumi-up|plywood-dev)-(record-plans-write|approval-status)|wave-\d+-(dev|prod)|apply-status-\d+|promote-prod|shop-plywood-(fmt|agent)-push|shop-plywood-review-note)$/;
+const RUNS_NONE_OF_IT = /^(shop-apply-(check|gate|record|summary)|shop-plan-note|shop-comment-preview-note|note-commands|shop-stale-notes|stale-notes|shop-env-(check|post|record|down|sweep)|(pulumi-up|plywood-dev)-(record-plans-write|approval-status)|wave-\d+-(dev|prod)|apply-status-\d+|promote-prod|shop-plywood-(fmt|agent)-push|shop-plywood-review-note)$/;
 /** A line that runs something of the checkout: an engine install, plywood or chant. */
 const RUNS = /command -v pulumi|\bplywood (preview|ci|run|commit|components)\b|^chant /;
 
@@ -118,7 +118,7 @@ describe("the model keys on GitLab", () => {
   }, 120_000);
 
   it("has apply before merge and the recorded plans among the jobs it checks", async () => {
-    expect(Object.keys(jobs(await rendered("gitlab", SETUPS["apply before merge"])))).toEqual(expect.arrayContaining(["shop-apply", "shop-record"]));
+    expect(Object.keys(jobs(await rendered("gitlab", SETUPS["apply before merge"])))).toEqual(expect.arrayContaining(["shop-apply-plan", "shop-apply", "shop-record"]));
     expect(Object.keys(jobs(await rendered("gitlab", SETUPS["apply on merge"])))).toContain("pulumi-up-record-plans");
     expect(Object.keys(jobs(await rendered("gitlab", SETUPS.promotion)))).toContain("plywood-dev-record-plans");
   }, 120_000);

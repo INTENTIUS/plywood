@@ -74,7 +74,7 @@ import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
-import { jobRuntimeOf, recordPlansLogin, withJobSettings } from "./jobs";
+import { recordPlansLogin, wavesRuntimeOf, withJobSettings } from "./jobs";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
@@ -508,7 +508,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     if (spec) {
       try {
         const identity = settings.ci.identity;
-        spec = withJobSettings(spec, settings.pipeline.jobs, forge.kind, identity && !promotion ? { cloud: identity.cloud, env: opts.env ?? planEnvironment(doc) } : undefined, jobRuntimeOf(doc, identity?.cloud));
+        spec = withJobSettings(spec, settings.pipeline.jobs, forge.kind, identity && !promotion ? { cloud: identity.cloud, env: opts.env ?? planEnvironment(doc) } : undefined, wavesRuntimeOf(doc, identity?.cloud));
       } catch (e) {
         files.push({ file: WAVES_SPEC_FILE, status: "failed", note: (e as Error).message });
         spec = undefined;

@@ -55,7 +55,7 @@ import { plywoodCommits, writeCommitJobs } from "./commit-jobs";
 import { commentAllowFor } from "./config/comment-allow";
 import { commitOf } from "./config/drift";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
-import { jobRuntimeOf, prLoopJobOptions, recordPlansLogin, withJobSettings, type PrLoopJobOptions } from "./jobs";
+import { beforeMergeRuntime, dropOtherJobsSecrets, prLoopJobOptions, recordPlansLogin, wavesRuntimeOf, withJobSettings, type PrLoopJobOptions } from "./jobs";
 import { AGENT_WORDS, BIN, COMMENT_WORDS, COMMIT_NOTE_WORDS, COMMIT_WORDS, NOTE_SCHEDULE, NOTE_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
@@ -287,7 +287,7 @@ export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown):
   const applyBeforeMerge = when === "pull-request";
   // GitLab has no jobs that take locks at the preview, and `plywood ci` refuses the key there (previewLocksRefused).
   const locks = forge !== "gitlab" && locksOf(doc).when === "preview" ? ("plan" as const) : undefined;
-  // An update before merge applies the pull request's preview in one job, so nothing applies on merge.
+  // An update before merge applies the pull request's preview in its own jobs, so nothing applies on merge.
   // From a release (plywood#192) a merge records its preview, and plywood promote runs the waves.
   const onMerge = when === "merge" && waves !== undefined;
   const jobs: ChantCommand[] = ["plan"];
@@ -362,7 +362,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const waveIdentity = ci.identity && first === undefined ? { cloud: ci.identity.cloud, env } : undefined;
     if (waves !== undefined) {
       try {
-        waves = withJobSettings(waves, pipeline.jobs, forge, waveIdentity, jobRuntimeOf(config.doc, ci.identity?.cloud));
+        waves = withJobSettings(waves, pipeline.jobs, forge, waveIdentity, wavesRuntimeOf(config.doc, ci.identity?.cloud));
       } catch (e) {
         io.err(`${PRODUCT}: ${(e as Error).message}`);
         return table.failed;
@@ -435,7 +435,8 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       plan: jobs.productPlan![0]!.command,
       post: jobs.productPlan![0]!.post.command,
       ...(jobs.record ? { record: jobs.record.run.command } : {}),
-      ...(jobs.applyBeforeMerge ? { applyBeforeMerge: jobs.applyBeforeMerge.command } : {}),
+      // One job for each part: the check, the preview, the gate, the update and its record.
+      ...(jobs.applyBeforeMerge ? { applyBeforeMerge: Object.fromEntries((jobs.applyBeforeMerge.phases ?? []).map((p) => [p.jobName, p.command])) } : {}),
       comments: jobs.comments,
       ...(jobs.waves && !jobs.record ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
       ...(controlled.repo !== undefined ? { control: controlled.repo } : {}),
@@ -449,7 +450,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       io.err(`  preview   ${summary.plan}`);
       io.err(`  note      ${summary.post}`);
       if (summary.record) io.err(`  record    ${summary.record}`);
-      if (summary.applyBeforeMerge) io.err(`  up        ${summary.applyBeforeMerge}`);
+      for (const [job, command] of Object.entries(summary.applyBeforeMerge ?? {})) io.err(`  up        ${command} (${job})`);
       if (jobs.productPlan![0]!.noteControl) io.err(`  note      reads the control repo's records first, for the cross-stack edges`);
       for (const [command, line] of Object.entries(jobs.comments)) io.err(`  comment   ${line} (${command})`);
       for (const job of summary.waves?.jobs ?? []) io.err(`  wave      ${job}`);
@@ -578,7 +579,8 @@ export function workflowPlan(
 ): WorkflowPlan {
   const shape = pipelineShape(doc, forge, waves);
   const notes: string[] = [];
-  const pipeline = toChantSettings({ doc }).pipeline;
+  const { pipeline, ci: declared } = toChantSettings({ doc });
+  const runtime = beforeMergeRuntime(forge, doc, declared.identity?.cloud);
   const { member, reportUrl, options: repository } = opts.repository ?? { options: {} };
   // plywood#39: with actions declared, chant's action job answers /plywood action, and a dispatch or a GitLab pipeline with the stack and the action.
   const actionJob = hasActions(doc);
@@ -619,8 +621,9 @@ export function workflowPlan(
     ...(shape.waves ? { waves, applyStatus: true } : {}),
     ...(shape.locks ? { locks: shape.locks } : {}),
     // chant#4607, chant#4636, chant#5399: an update before merge asks apply.requires, merges after it under
-    // apply.merge: auto, and records a failed update for agent.apply-failed, as a wave job does.
+    // apply.merge: auto, and records a failed update for agent.apply-failed, as a wave job does. It runs on apply.runtime's machine when set.
     ...(shape.applyBeforeMerge ? { applyBeforeMerge: true } : {}),
+    ...(runtime ? { applyRuntime: runtime } : {}),
     ...(requires ? { applyRequires: requires } : {}),
     ...(shape.applyBeforeMerge && pipeline.applyMerge ? { applyMerge: pipeline.applyMerge } : {}),
     ...(facts ? { agentFacts: { triggers: ["apply-failed" as const], ...facts } } : {}),
@@ -650,12 +653,19 @@ export function workflowPlan(
     // GitLab hands a CI/CD variable to every job, so chant has each job that runs the merge request's code unset the model keys.
     ...modelKeysOptions(doc, forge),
     ...(opts.engine?.image ? { image: opts.engine.image } : {}),
-    ...(opts.engine?.beforeScript?.length ? { beforeScript: opts.engine.beforeScript } : {}),
+    ...withDrops(repository.engineSetup, opts.engine?.beforeScript ?? [], dropOtherJobsSecrets(forge, doc, member !== undefined ? `${member}-` : "")),
   };
   const { image: _image, beforeScript: _lines, header: _header, ...asked } = options;
   // Under apply.when: release chant names the waves' spec for the pipeline, and no job of this workflow runs them.
   const jobs = chant.productPipelineJobs(forge, env, { ...asked, ...(shape.fromRelease && waves ? { waves, applyMode: "release" as const } : {}) });
   return { jobs, words, options: promotionOf(doc) && shape.waves ? withoutWaves(options, jobsWanted) : options, notes };
+}
+
+/** The setup lines with `drops` in front of the first that runs: chant's image runs the engine's before the others, and an image of plywood.yml's own runs those alone. */
+function withDrops(engineSetup: readonly string[] | undefined, beforeScript: readonly string[], drops: readonly string[]): Pick<WorkflowOptions, "engineSetup" | "beforeScript"> {
+  if (engineSetup?.length) return { engineSetup: [...drops, ...engineSetup], ...(beforeScript.length ? { beforeScript: [...beforeScript] } : {}) };
+  const lines = [...drops, ...beforeScript];
+  return lines.length ? { beforeScript: lines } : {};
 }
 
 /**

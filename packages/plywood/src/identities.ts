@@ -176,7 +176,7 @@ export async function configIdentities(args: string[], json: boolean, table: Exi
     ...(flags["--default-branch"] ? { branch: flags["--default-branch"] } : {}),
   });
   const runtimeOf = await loadRuntimeIdentity(config.doc, dirname(path), io.env, environment);
-  const runtime = target ? runtimeOf?.(target.repository) : undefined;
+  const runtime = target ? runtimeOf?.(target.repository, target.forge) : undefined;
   const trust = await identityTrust(config, dirname(path), environment, target, runtime);
   if (json) io.out(jsonLine("config identities", table.done, { file: path, env: environment, identity, stacks: rows, trust: trust ?? null, ...(runtime ? { runtime } : {}) }));
   else for (const line of [...identityLines(config, environment, rows), ...(runtime ? runtimeLines(runtime) : []), ...(trust ? trustLines(trust) : [])]) io.out(line);
@@ -375,7 +375,7 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
           ...(live.ownerId ? { ownerId: live.ownerId } : {}),
           ...(live.repoId ? { repoId: live.repoId } : {}),
         };
-        const runtime = runtimeOf?.(repository);
+        const runtime = runtimeOf?.(repository, target.kind);
         const contract = identityContract(fc, tokens, {
           config,
           root: dirname(path),

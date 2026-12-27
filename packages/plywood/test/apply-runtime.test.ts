@@ -80,10 +80,10 @@ describe("the key", () => {
     expect(applyRuntimeOf(parseConfig(`${YML}apply: { runtime: { on: k8s } }\n`).doc)).toEqual({ on: "k8s" });
   });
 
-  it("is taken by delivery by release, the default with promotion, and refuses an update before the merge and a runtime or profile chant cannot take", () => {
+  it("is taken by an update before the merge and by delivery by release, the default with promotion, and refuses a runtime or profile chant cannot take", () => {
     const early = `${YML}apply: { when: pull-request, runtime: { on: fly } }\n`;
-    expect(problems(early)[0]!.message).toContain("set apply.when: merge");
-    expect(applyRuntimeOf(parseConfig(early).doc)).toBeUndefined();
+    expect(problems(early)).toEqual([]);
+    expect(applyRuntimeOf(parseConfig(early).doc)).toEqual({ on: "fly" });
     for (const when of ["", "when: release, "]) {
       const yml = `${YML}promotion: [dev, prod]\napply: { ${when}runtime: { on: fly } }\n`;
       expect(problems(yml), when).toEqual([]);

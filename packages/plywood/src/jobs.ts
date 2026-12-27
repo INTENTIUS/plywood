@@ -20,7 +20,7 @@ import type { OpWavesSpec } from "@intentius/chant/op";
 import type { OpWave, OpWaveJobGroup } from "@intentius/chant/product/api";
 import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ForgeKind, ProductPipelineOptions } from "./chant-product";
-import { applyRuntimeOf, runtimeProfileFor, sharedProfileProblem, type ApplyRuntime } from "./config/apply";
+import { applyMergeOf, applyRuntimeOf, applyWhenOf, runtimeProfileFor, sharedProfileProblem, startSecrets, type ApplyRuntime } from "./config/apply";
 import type { ForgeEnvironment, JobSettings } from "./config/jobs";
 import { globMatches } from "./config/images";
 import type { RawConfig } from "./config/types";
@@ -45,6 +45,8 @@ export function jobVariables(forge: ForgeKind, s: Pick<JobSettings, "variables" 
 export function environmentFor(stack: string, s: Pick<JobSettings, "environments">): ForgeEnvironment | undefined {
   return s.environments.find((e) => globMatches(e.glob, stack))?.environment;
 }
+
+type OpWaveRuntime = NonNullable<OpWave["runtime"]>;
 
 const GROUP_NAME = /[^a-z0-9_-]+/g;
 
@@ -71,8 +73,6 @@ export function recordPlansLogin(identity: WaveIdentity | undefined, spec: Pick<
   return cloud ? { recordPlans: { cloud } } : {};
 }
 
-/** The variable the Fly runtime reads its API token from, and the secret of the same name that holds it. */
-export const FLY_TOKEN = "FLY_API_TOKEN";
 /** The variable a runtime hands the machine's git from: it clones the repository and pushes `chant/lifecycle`. */
 export const MACHINE_GIT_TOKEN = "CHANT_GIT_TOKEN";
 
@@ -93,11 +93,35 @@ export function jobRuntimeOf(doc: RawConfig, cloud: CloudIdentityDeclaration | u
   return r && { ...r, ...(r.role !== undefined ? { start: startTrade(r.role, cloud) } : {}) };
 }
 
+/** {@link jobRuntimeOf} for the waves a merge runs. An update before merge has none, and takes {@link beforeMergeRuntime}. */
+export const wavesRuntimeOf = (doc: RawConfig, cloud: CloudIdentityDeclaration | undefined): JobRuntime | undefined => (applyWhenOf(doc) === "pull-request" ? undefined : jobRuntimeOf(doc, cloud));
+
+/** Each start secret under its own name, by reference. On GitLab each CI/CD variable is in its jobs already. */
+const startVariables = (forge: ForgeKind, r: JobRuntime): Record<string, string> => (forge === "gitlab" ? {} : Object.fromEntries(startSecrets(r).map((name) => [name, secretReference(forge, name)])));
+
+const opRuntime = (r: JobRuntime, profile: string | undefined, variables: Record<string, string>): OpWaveRuntime => ({
+  name: r.on,
+  ...(profile !== undefined ? { profile } : {}),
+  ...(r.start ? { cloud: r.start } : {}),
+  ...(Object.keys(variables).length ? { variables } : {}),
+});
+
+/**
+ * `apply.runtime` for an update before merge, chant's `applyRuntime`: the
+ * job starts one machine with the start secrets and `role`'s login. The
+ * machine runs the pull request's program, so it is given no token that
+ * writes to the repository. On GitHub chant adds the job's token, which can
+ * only read there, as `CHANT_GIT_READ_TOKEN`.
+ */
+export function beforeMergeRuntime(forge: ForgeKind, doc: RawConfig, cloud: CloudIdentityDeclaration | undefined): OpWaveRuntime | undefined {
+  const r = applyWhenOf(doc) === "pull-request" ? jobRuntimeOf(doc, cloud) : undefined;
+  return r && opRuntime(r, typeof r.profile === "string" ? r.profile : undefined, startVariables(forge, r));
+}
+
 /**
  * `apply.runtime` as a wave's `runtime`, with what starts the machine on the
- * applying jobs alone: each of `secrets` under its own name
- * ({@link FLY_TOKEN} on Fly when it lists none), and with `role` the login
- * that takes it. On GitHub and Forgejo the machine's git takes the job's own
+ * applying jobs alone: each of {@link startSecrets} under its own name, and
+ * with `role` the login that takes it. On GitHub and Forgejo the machine's git takes the job's own
  * token, unless `secrets` names {@link MACHINE_GIT_TOKEN}. On GitLab each
  * CI/CD variable is in its jobs already, and that token is one: git on the
  * machine cannot use a job token there. A CodeBuild build reads its git
@@ -105,14 +129,38 @@ export function jobRuntimeOf(doc: RawConfig, cloud: CloudIdentityDeclaration | u
  * the job. A Kubernetes runtime starts with the access the runner itself
  * has, and so does an AWS runtime without `role`.
  */
-export function waveRuntime(forge: ForgeKind, r: JobRuntime, profile: string | undefined): NonNullable<OpWave["runtime"]> {
-  const secrets = r.secrets ?? (r.on === "fly" ? [FLY_TOKEN] : []);
-  const variables: Record<string, string> = {};
-  if (forge !== "gitlab") {
-    for (const name of secrets) variables[name] = secretReference(forge, name);
-    if (r.on !== "aws") variables[MACHINE_GIT_TOKEN] ??= "${{ github.token }}";
-  }
-  return { name: r.on, ...(profile !== undefined ? { profile } : {}), ...(r.start ? { cloud: r.start } : {}), ...(Object.keys(variables).length ? { variables } : {}) };
+export function waveRuntime(forge: ForgeKind, r: JobRuntime, profile: string | undefined): OpWaveRuntime {
+  const variables = startVariables(forge, r);
+  if (forge !== "gitlab" && r.on !== "aws") variables[MACHINE_GIT_TOKEN] ??= "${{ github.token }}";
+  return opRuntime(r, profile, variables);
+}
+
+/**
+ * The secrets one job of an update before merge alone reads: the start
+ * secrets, for the job that starts the machine, and the merge token, for the
+ * one that records the update. GitLab puts every CI/CD variable in every job
+ * of a pipeline on the default branch, and some of those run the merge
+ * request's program, so each job drops the ones that are not its own as its
+ * setup starts. The other forges hand a secret to the step that names it.
+ */
+function beforeMergeSecrets(forge: ForgeKind, doc: RawConfig): Array<{ job: "apply" | "apply-record"; secrets: readonly string[] }> {
+  if (forge !== "gitlab" || applyWhenOf(doc) !== "pull-request") return [];
+  const merge = applyMergeOf(doc)?.tokenEnv;
+  return [
+    { job: "apply" as const, secrets: startSecrets(applyRuntimeOf(doc)) },
+    { job: "apply-record" as const, secrets: merge === undefined ? [] : [merge] },
+  ].filter((s) => s.secrets.length > 0);
+}
+
+/** The lines that drop them in the pull request pipeline, whose job names start with `prefix`. */
+export const dropOtherJobsSecrets = (forge: ForgeKind, doc: RawConfig, prefix: string): string[] =>
+  beforeMergeSecrets(forge, doc).map(({ job, secrets }) => `[ "$CI_JOB_NAME" = "${prefix}${job}" ] || unset ${secrets.join(" ")}`);
+
+/** The line that drops them in a file with none of those jobs. A name in `spec` is one its own jobs read. */
+export function dropBeforeMergeSecrets(forge: ForgeKind, doc: RawConfig, spec: unknown): string[] {
+  const own = JSON.stringify(spec);
+  const secrets = beforeMergeSecrets(forge, doc).flatMap((s) => s.secrets).filter((name) => !own.includes(JSON.stringify(name)));
+  return secrets.length ? [`unset ${secrets.join(" ")}`] : [];
 }
 
 const NO_JOB_SETTINGS: JobSettings = { variables: {}, secrets: {}, environments: [] };

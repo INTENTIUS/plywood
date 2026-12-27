@@ -67,6 +67,20 @@ describe("chant's product vocabulary in plywood.yml", () => {
     expect(warnings(EARLIER).find((p) => p.key === "runners")?.message).toContain("runner");
   });
 
+  it("reads the control repo's read token by control.read_token_env, and by its earlier spelling with a warning", () => {
+    const control = (key: string) => `control: { repo: github.com/acme/infra-control, ${key}: CONTROL_READ }\n`;
+    expect(parseConfig(control("read_token_env")).doc.control).toEqual(parseConfig(control("read_token_secret")).doc.control);
+    expect(check(control("read_token_env")).filter((p) => p.key.startsWith("control"))).toEqual([]);
+    expect(errors(control("read_token_secret"))).toEqual([]);
+    expect(warnings(control("read_token_secret")).find((p) => p.key === "control.read_token_secret")?.message).toContain("control.read_token_env");
+    expect(errors("control: { repo: github.com/acme/infra-control, read_token_env: A, read_token_secret: B }\n").map((p) => p.key)).toContain("control.read_token_secret");
+  });
+
+  it("checks templates and rollouts with chant's vocabulary", () => {
+    const text = "templates: { registry: 's3://acme/packages', apps: 'apps/{name}', require: signed }\nrollouts: { watch: [{ package: acme/bucket, follow: [patch] }], soak: 24h, schedule: '0 * * * *' }\n";
+    expect(check(text).filter((p) => /vocabulary/.test(p.message) || /^(templates|rollouts)/.test(p.key)).map((p) => `${p.key} ${p.message}`)).toEqual([]);
+  });
+
   it("refuses an earlier spelling set beside its key", () => {
     const text = "runners: [a]\nrunner: [b]\n";
     expect(errors(text).some((p) => p.key === "runners" && /both set/.test(p.message))).toBe(true);

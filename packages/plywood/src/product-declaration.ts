@@ -84,9 +84,8 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.packages consumers", "command.packages consumers --check", "config.packages publish"),
   ...supported("config.packages attest", "config.packages require"),
   ...supported("command.templates", "command.templates --registry", "command.templates apps", "command.templates apps --template",
-    "command.request", "command.request --name", "command.request --app", "command.request --version", "command.request --input", "command.request --dry-run",
-    "config.templates.registry", "config.templates.apps", "config.templates.require"),
-  ...supported("command.rollout", "command.rollout --from", "command.rollout write", "config.rollouts.watch", "config.rollouts.soak"),
+    "command.request", "command.request --name", "command.request --app", "command.request --version", "command.request --input", "command.request --dry-run"),
+  ...supported("command.rollout", "command.rollout --from", "command.rollout write"),
   // Terraform's own: Pulumi has no counterpart for these to configure.
   "command.rollout --provider": { refused: "a Pulumi provider is a package the program's own lock file pins, so a package rollout moves it; Terraform locks providers in a file apart from its modules" },
   "command.registry edge": { refused: "Pulumi installs components from npm, PyPI, a Go proxy or git, whose servers check the token; the module registry protocol is Terraform's" },
@@ -96,11 +95,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   "config.unit versions": { refused: "`pulumi` pins the CLI by stack; a unit that names its own binary's release is Terragrunt's" },
 
   ...configSupport("plywood"),
-  ...supported("config.apply.runtime.secrets", "config.apply.runtime.issuer"),
-  ...supported("config.identity roles", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
-  // Each wave job logs the link. The note job has the template too, for a report that names its trace; chant's `components pr-plan` names none.
-  ...supported("config.telemetry.trace_url"),
-  ...supported("config.release.first", "config.notify.relay_name", "config.environments.<name>.hooks.<when>"),
+  ...supported("config.identity roles", "config.review instructions", "config.lookup"),
   // A canary stage belongs to release-based delivery.
   ...gap(192, "config.environments.<name>.canary"),
   "config.forges": { refused: "one repository has one forge, which `forge` names or the origin remote settles" },

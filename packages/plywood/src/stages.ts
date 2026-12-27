@@ -33,7 +33,7 @@ import { approvalOf } from "./config/approval";
 import { configCheck } from "./config-check";
 import { deliveryChange } from "./delivery";
 import { replanJobChange, replanJobOf } from "./config/replan-job";
-import { APPLY_REQUIRES, applyRequiresOf, applyRuntimeOf, applyWhenOf } from "./config/apply";
+import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
 import { locksWhenOn, previewLocksRefused } from "./config/locks";
@@ -52,7 +52,7 @@ import { AGENT_OP, chantAgentOptions, writeAgentJobs } from "./agent-jobs";
 import { agentOf } from "./config/agents";
 import { commentAllowFor } from "./config/comment-allow";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
-import { prLoopJobOptions, recordPlansLogin, withJobSettings, type PrLoopJobOptions } from "./jobs";
+import { jobRuntimeOf, prLoopJobOptions, recordPlansLogin, withJobSettings, type PrLoopJobOptions } from "./jobs";
 import { AGENT_WORDS, BIN, COMMENT_WORDS, NOTE_SCHEDULE, NOTE_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
@@ -354,7 +354,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const waveIdentity = ci.identity && first === undefined ? { cloud: ci.identity.cloud, env } : undefined;
     if (waves !== undefined) {
       try {
-        waves = withJobSettings(waves, pipeline.jobs, forge, waveIdentity, applyRuntimeOf(config.doc));
+        waves = withJobSettings(waves, pipeline.jobs, forge, waveIdentity, jobRuntimeOf(config.doc, ci.identity?.cloud));
       } catch (e) {
         io.err(`${PRODUCT}: ${(e as Error).message}`);
         return table.failed;

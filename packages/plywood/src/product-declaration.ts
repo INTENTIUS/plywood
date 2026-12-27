@@ -94,9 +94,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
   "config.unit versions": { refused: "`pulumi` pins the CLI by stack; a unit that names its own binary's release is Terragrunt's" },
 
   ...configSupport("plywood"),
-  ...supported("config.apply runtime"),
-  // The job that starts the machine takes the preview identity (src/runtime-identity.ts); it has no role of its own.
-  ...gap(197, "config.apply.runtime.role"),
+  ...supported("config.apply runtime", "config.apply.runtime.role"),
   ...supported("config.control token", "config.identity roles", "config.audit log", "config.review agent", "config.review instructions", "config.lookup", "config.approval_rules.<rule>.not_author"),
   // Each wave job logs the link. The note job has the template too, for a report that names its trace; chant's `components pr-plan` names none.
   ...supported("config.telemetry.trace_url"),

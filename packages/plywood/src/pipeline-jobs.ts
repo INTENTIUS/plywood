@@ -28,13 +28,13 @@ import type { PipelineGenerateOptions } from "@intentius/chant/pipeline/generate
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
 import { agentOf } from "./config/agents";
-import { applyRuntimeOf, applyWhenOf } from "./config/apply";
+import { applyWhenOf } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { detect } from "./init/detect";
 import { stepInput, type InitStack } from "./init/render";
-import { recordPlansLogin, withJobSettings } from "./jobs";
+import { jobRuntimeOf, recordPlansLogin, withJobSettings } from "./jobs";
 import { chantPipeline, PIPELINE_FILE, PIPELINE_NAME, PIPELINE_SOURCE, pipelineFile, stagesByEnv, stageWaves, withCanaryWave, type SpecWave } from "./pipeline";
 import type { StageIo } from "./stages";
 import { verifyFailedFacts } from "./agent-triggers";
@@ -75,7 +75,7 @@ export async function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings
   const jobs = i.settings.pipeline.jobs;
   const cloud = i.settings.ci.identity?.cloud;
   const merges = applyWhenOf(i.doc) === "merge" ? staged.byEnv.keys().next().value : undefined;
-  const runtime = applyRuntimeOf(i.doc);
+  const runtime = jobRuntimeOf(i.doc, cloud);
   for (const [env, w] of Object.entries(waves)) {
     // plywood#14: the merge's waves log in one identity to a job, so where the stage's stacks take several, each wave names its own.
     const identity = cloud && env === merges && !oneIdentity(cloud, env, targetsOf(w)) ? { cloud, env } : undefined;

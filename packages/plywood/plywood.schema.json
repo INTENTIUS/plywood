@@ -205,6 +205,26 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
               "description": "The runtime's profile in chant.config.ts: the machine's identity, image and region. The lexicon's default profile when absent."
+            },
+            "secrets": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "description": "The secrets the jobs that start a machine alone are given, each under its own name. FLY_API_TOKEN when absent and on is fly."
+            },
+            "issuer": {
+              "type": "string",
+              "pattern": "^https:\\/\\/[^\\s/?#]+(\\/[^\\s?#]*)?$",
+              "description": "With fly or k8s, the issuer of the machine's token: https://oidc.fly.io/<organization>, or the cluster's. config identities and forge check read it."
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^arn:aws[\\w-]*:iam::\\d{12}:role\\/\\S+$",
+              "description": "With aws, the role the jobs that start a build take. Give it what starting the CodeBuild build needs."
             }
           }
         }

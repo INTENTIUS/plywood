@@ -20,9 +20,10 @@ import type { OpWavesSpec } from "@intentius/chant/op";
 import type { OpWave, OpWaveJobGroup } from "@intentius/chant/product/api";
 import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ForgeKind, ProductPipelineOptions } from "./chant-product";
-import type { ApplyRuntime } from "./config/apply";
+import { applyRuntimeOf, type ApplyRuntime } from "./config/apply";
 import type { ForgeEnvironment, JobSettings } from "./config/jobs";
 import { globMatches } from "./config/images";
+import type { RawConfig } from "./config/types";
 
 /** The forge's reference to a secret, as a job's variable value. */
 export function secretReference(forge: ForgeKind, secret: string): string {
@@ -75,18 +76,43 @@ export const FLY_TOKEN = "FLY_API_TOKEN";
 /** The variable a runtime hands the machine's git from: it clones the repository and pushes `chant/lifecycle`. */
 export const MACHINE_GIT_TOKEN = "CHANT_GIT_TOKEN";
 
+/** `apply.runtime`, with where its `role` is traded for: AWS's STS as `identity` names it. */
+export interface JobRuntime extends ApplyRuntime {
+  start?: CloudTradeSpec;
+}
+
+/** The cloud login of the jobs that start a machine: `apply.runtime.role`, traded for as the other AWS roles are. */
+export function startTrade(role: string, cloud: CloudIdentityDeclaration | undefined): CloudTradeSpec {
+  const { region = "us-east-1", audience = "sts.amazonaws.com", endpoint } = cloud?.aws ?? {};
+  return { aws: { role, region, audience, ...(endpoint !== undefined ? { endpoint } : {}) } };
+}
+
+/** plywood.yml's `apply.runtime` for {@link withJobSettings}; undefined where the updates run on the forge's runner. */
+export function jobRuntimeOf(doc: RawConfig, cloud: CloudIdentityDeclaration | undefined): JobRuntime | undefined {
+  const r = applyRuntimeOf(doc);
+  return r && { ...r, ...(r.role !== undefined ? { start: startTrade(r.role, cloud) } : {}) };
+}
+
 /**
- * `apply.runtime` as a wave's `runtime`, with the variables that start the
- * machine on the applying jobs alone. On GitHub and Forgejo the machine's
- * git takes the job's own token. On GitLab each CI/CD variable is in its
- * jobs already, and {@link MACHINE_GIT_TOKEN} is one: git on the machine
- * cannot use a job token there. A CodeBuild build reads its git token from
- * the store its profile names, so an AWS runtime takes none from the job. A
- * Kubernetes or AWS runtime starts with the access the runner itself has.
+ * `apply.runtime` as a wave's `runtime`, with what starts the machine on the
+ * applying jobs alone: each of `secrets` under its own name
+ * ({@link FLY_TOKEN} on Fly when it lists none), and with `role` the login
+ * that takes it. On GitHub and Forgejo the machine's git takes the job's own
+ * token, unless `secrets` names {@link MACHINE_GIT_TOKEN}. On GitLab each
+ * CI/CD variable is in its jobs already, and that token is one: git on the
+ * machine cannot use a job token there. A CodeBuild build reads its git
+ * token from the store its profile names, so an AWS runtime takes none from
+ * the job. A Kubernetes runtime starts with the access the runner itself
+ * has, and so does an AWS runtime without `role`.
  */
-export function waveRuntime(forge: ForgeKind, r: ApplyRuntime): NonNullable<OpWave["runtime"]> {
-  const variables = forge === "gitlab" || r.on === "aws" ? {} : { ...(r.on === "fly" ? { [FLY_TOKEN]: secretReference(forge, FLY_TOKEN) } : {}), [MACHINE_GIT_TOKEN]: "${{ github.token }}" };
-  return { name: r.on, ...(r.profile !== undefined ? { profile: r.profile } : {}), ...(Object.keys(variables).length ? { variables } : {}) };
+export function waveRuntime(forge: ForgeKind, r: JobRuntime): NonNullable<OpWave["runtime"]> {
+  const secrets = r.secrets ?? (r.on === "fly" ? [FLY_TOKEN] : []);
+  const variables: Record<string, string> = {};
+  if (forge !== "gitlab") {
+    for (const name of secrets) variables[name] = secretReference(forge, name);
+    if (r.on !== "aws") variables[MACHINE_GIT_TOKEN] ??= "${{ github.token }}";
+  }
+  return { name: r.on, ...(r.profile !== undefined ? { profile: r.profile } : {}), ...(r.start ? { cloud: r.start } : {}), ...(Object.keys(variables).length ? { variables } : {}) };
 }
 
 const NO_JOB_SETTINGS: JobSettings = { variables: {}, secrets: {}, environments: [] };
@@ -123,7 +149,7 @@ export function groupName(environment: ForgeEnvironment | undefined, taken: Set<
  * holds an up identity. Its stacks then split by environment alone. A
  * runtime an earlier run wrote goes with the key.
  */
-export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity, runtime?: ApplyRuntime): OpWavesSpec {
+export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity, runtime?: JobRuntime): OpWavesSpec {
   const variables = jobVariables(forge, s);
   const waves = (spec.waves ?? []).map((wave) => {
     const out: OpWave = { ...wave };

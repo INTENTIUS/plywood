@@ -28,7 +28,10 @@
  * `runtime` applies the waves a merge runs on a chant op runtime (chant's
  * `waves[].runtime`): `on` is the lexicon whose runtime starts the machine
  * and `profile` its profile in chant.config.ts. The job on the forge starts
- * the machine and holds no up identity (src/jobs.ts `withJobSettings`). Off
+ * the machine and holds no up identity (src/jobs.ts `withJobSettings`):
+ * `secrets` names what it is given to start one, and `role` the AWS role it
+ * takes for that. `issuer` is the machine's token issuer, for `config
+ * identities` and `forge check` (src/runtime-identity.ts). Off
  * when absent. chant takes a runtime on the waves of a merge alone, so an
  * update before the merge refuses the key here, and so does delivery by
  * release, where `plywood promote` updates every environment. Under
@@ -62,26 +65,70 @@ export const APPLY_RUNTIMES = ["fly", "k8s", "aws"] as const;
 /** A profile's name, as chant's waves spec takes it. */
 const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/** `apply.runtime`: the lexicon whose runtime applies the waves, and its profile (the lexicon's default when absent). */
+/** The issuer of a machine's token: an https URL. */
+const ISSUER = /^https:\/\/[^\s/?#]+(\/[^\s?#]*)?$/;
+/** Fly's, which ends in the organization a token's subject starts with. */
+const FLY_ISSUER = /^https:\/\/oidc\.fly\.io\/([a-z0-9-]+)\/?$/;
+const ROLE_ARN = /^arn:aws[\w-]*:iam::\d{12}:role\/\S+$/;
+const RUNTIME_KEYS = ["on", "profile", "secrets", "issuer", "role"] as const;
+
+/** `apply.runtime` in the contract's shape. */
 export interface ApplyRuntime {
+  /** The lexicon whose runtime applies the waves. */
   on: (typeof APPLY_RUNTIMES)[number];
+  /** The runtime's profile; the lexicon's default when absent. */
   profile?: string;
+  /** The secrets the jobs that start a machine alone are given, each under its own name. */
+  secrets?: string[];
+  /** The issuer of the machine's token on `fly` and `k8s`. */
+  issuer?: string;
+  /** With `aws`, the role the starting jobs take. */
+  role?: string;
 }
 
 /** The runtime the waves of a merge apply on, or undefined for the forge's runner. */
 export function applyRuntimeOf(doc: RawConfig): ApplyRuntime | undefined {
   const r = isObject(doc.apply) && isObject(doc.apply.runtime) ? doc.apply.runtime : undefined;
   const on = APPLY_RUNTIMES.find((name) => name === r?.on);
-  return on && applyWhenOf(doc) === "merge" ? { on, ...(typeof r!.profile === "string" ? { profile: r!.profile } : {}) } : undefined;
+  if (!r || !on || applyWhenOf(doc) !== "merge") return undefined;
+  return {
+    on,
+    ...(typeof r.profile === "string" ? { profile: r.profile } : {}),
+    ...(Array.isArray(r.secrets) ? { secrets: r.secrets.map(String) } : {}),
+    ...(typeof r.issuer === "string" ? { issuer: r.issuer } : {}),
+    ...(typeof r.role === "string" ? { role: r.role } : {}),
+  };
+}
+
+/** The Fly organization `apply.runtime.issuer` ends in. */
+export const flyOrganization = (issuer: string | undefined): string | undefined => (issuer === undefined ? undefined : FLY_ISSUER.exec(issuer)?.[1]);
+
+/** The problems with `secrets`, `issuer` and `role`, which each go with the runtimes that read them. */
+function startProblems({ on, secrets, issuer, role }: RawConfig): ConfigProblem[] {
+  const out: ConfigProblem[] = [];
+  if (secrets !== undefined) {
+    if (!Array.isArray(secrets) || secrets.length === 0 || !secrets.every((s) => typeof s === "string" && VARIABLE.test(s))) out.push(error("apply.runtime.secrets", "lists the names of the secrets that start a machine, such as [FLY_API_TOKEN]"));
+    else if (new Set(secrets).size !== secrets.length) out.push(error("apply.runtime.secrets", "names a secret twice"));
+  }
+  if (issuer !== undefined) {
+    if (on === "aws") out.push(error("apply.runtime.issuer", "is the issuer of a machine's token, and a CodeBuild build takes its project's service role and presents none; drop issuer"));
+    else if (typeof issuer !== "string" || !(on === "fly" ? FLY_ISSUER : ISSUER).test(issuer)) out.push(error("apply.runtime.issuer", `is ${on === "fly" ? "https://oidc.fly.io/<organization>" : "the cluster's OIDC issuer, an https URL"}`));
+  }
+  if (role !== undefined) {
+    if (typeof role !== "string" || !ROLE_ARN.test(role)) out.push(error("apply.runtime.role", "is an AWS role ARN, such as arn:aws:iam::123456789012:role/start-up"));
+    else if (on !== "aws") out.push(error("apply.runtime.role", `is the role that starts a CodeBuild build, and apply.runtime.on is ${String(on)}; drop role`));
+  }
+  return out;
 }
 
 function runtimeProblems(doc: RawConfig, runtime: unknown): ConfigProblem[] {
   if (runtime === undefined) return [];
-  if (!isObject(runtime)) return [error("apply.runtime", `is a mapping with on (${APPLY_RUNTIMES.join(", ")}) and profile`)];
-  const out: ConfigProblem[] = [...onlyKeys(runtime, ["on", "profile"], "apply.runtime")];
+  if (!isObject(runtime)) return [error("apply.runtime", `is a mapping with on (${APPLY_RUNTIMES.join(", ")}), profile, secrets, issuer and role`)];
+  const out: ConfigProblem[] = [...onlyKeys(runtime, RUNTIME_KEYS, "apply.runtime")];
   if (runtime.on === undefined) out.push(error("apply.runtime.on", `names the runtime the updates run on; give one of ${APPLY_RUNTIMES.join(", ")}`));
   else out.push(...oneOf(runtime.on, APPLY_RUNTIMES, "apply.runtime.on"));
   if (runtime.profile !== undefined && !(typeof runtime.profile === "string" && PROFILE_NAME.test(runtime.profile))) out.push(error("apply.runtime.profile", 'is the name of a profile in chant.config.ts: letters, digits, ".", "-" and "_"'));
+  out.push(...startProblems(runtime));
   if (applyWhenOf(doc) === "pull-request") out.push(error("apply.runtime", "is for the updates a merge runs, and an update before merge runs in the pull request's own job, on the forge's runner; set apply.when: merge, or drop it"));
   else if (applyWhenOf(doc) === "release") out.push(error("apply.runtime", "is for the updates a merge runs, and plywood promote updates every environment of promotion on the forge's runner; set apply.when: merge to run the first environment's updates on it, or drop it"));
   // The machine takes one identity, its profile's. A rule for review stacks alone (`pr-*`) is no merge's, and neither is one for another stage of promotion.
@@ -155,6 +202,9 @@ export const apply: ConfigGroup = {
           properties: {
             on: { type: "string", enum: [...APPLY_RUNTIMES], description: "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons." },
             profile: { type: "string", pattern: PROFILE_NAME.source, description: "The runtime's profile in chant.config.ts: the machine's identity, image and region. The lexicon's default profile when absent." },
+            secrets: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", pattern: VARIABLE.source }, description: "The secrets the jobs that start a machine alone are given, each under its own name. FLY_API_TOKEN when absent and on is fly." },
+            issuer: { type: "string", pattern: ISSUER.source, description: "With fly or k8s, the issuer of the machine's token: https://oidc.fly.io/<organization>, or the cluster's. config identities and forge check read it." },
+            role: { type: "string", pattern: ROLE_ARN.source, description: "With aws, the role the jobs that start a build take. Give it what starting the CodeBuild build needs." },
           },
         },
       },

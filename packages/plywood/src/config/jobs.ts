@@ -23,6 +23,7 @@
  */
 import type { JsonSchema } from "./types";
 import { error, isObject, warning, type ConfigGroup, type ConfigProblem } from "./types";
+import { applyRuntimeOf } from "./apply";
 import { globMatches } from "./images";
 import { isForgeEnvironmentEntry, isStageEntry } from "./promotion";
 import { STAGE_ENTRY_SCHEMA } from "./stage";
@@ -169,6 +170,11 @@ export const jobs: ConfigGroup = {
           if (isObject(doc.env) && k in doc.env) out.push(error(`pass.${k}`, `${k} is under env too; a variable is a value or a passed secret, not both`));
         }
     }
+    // Whoever starts a machine can use its identity, so no other job is given a start secret.
+    const start = applyRuntimeOf(doc)?.secrets ?? [];
+    for (const name of start) out.push(...(RESERVED_VARIABLES.includes(name) ? [error("apply.runtime.secrets", `${name} is a name the jobs set or drop themselves; use another secret`)] : []));
+    const passed = start.filter((name) => Object.values(passedSecrets(doc.pass)).includes(name));
+    if (passed.length) out.push(error("apply.runtime.secrets", `${passed.join(", ")} ${passed.length === 1 ? "is" : "are"} under pass too, which gives every preview job the token that starts the machine; name it in one place, here`));
     if (doc.parallelism !== undefined && !(typeof doc.parallelism === "number" && Number.isInteger(doc.parallelism) && doc.parallelism >= 1)) {
       out.push(error("parallelism", "must be a whole number of 1 or more"));
     }

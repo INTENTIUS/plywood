@@ -12,10 +12,11 @@
  * chant.config.ts, which chant loads. The machine names are chant's
  * (`opWaveMachines`) for the committed waves spec. A Fly organization is in
  * neither file, so it comes from `FLY_ORG`, the variable chant's Fly lexicon
- * reads it from. A part nothing names is a placeholder in angle brackets.
+ * reads it from, or from `apply.runtime.issuer`, which also names a cluster's
+ * issuer. A part nothing names is a placeholder in angle brackets.
  */
 import type { ForgeCheckJob, ForgeCheckRepository } from "@intentius/chant/forge-check";
-import { applyRuntimeOf, type ApplyRuntime } from "./config/apply";
+import { applyRuntimeOf, flyOrganization, type ApplyRuntime } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
 import { promotionOf } from "./config/promotion";
 import { PIPELINE_NAME } from "./pipeline";
@@ -129,9 +130,9 @@ function runtimeIdentity({ r, profile, problem, spec, opWaveMachines, env }: Run
       const run = block(profile.run);
       const namespace = part(text(run.namespace), "namespace");
       const account = text(run.serviceAccount) ?? (isObject(profile.run) ? "default" : part(undefined, "account"));
-      return { ...named, token: { issuer: `https://${part(undefined, "cluster-issuer")}`, subject: `system:serviceaccount:${namespace}:${account}` } };
+      return { ...named, token: { issuer: r.issuer ?? `https://${part(undefined, "cluster-issuer")}`, subject: `system:serviceaccount:${namespace}:${account}` } };
     }
-    const org = part(text(env.FLY_ORG) ?? text(env.FLY_ORG_SLUG), "org");
+    const org = part(flyOrganization(r.issuer) ?? text(env.FLY_ORG) ?? text(env.FLY_ORG_SLUG), "org");
     return { ...named, token: { issuer: `https://oidc.fly.io/${org}`, subject: `${org}:${part(text(profile.app), "app")}:${part(machine, "machine")}` } };
   });
   const clouds = r.on === "fly" ? flyClouds(profile) : undefined;
@@ -147,6 +148,7 @@ export function runtimeLines(r: RuntimeIdentity): string[] {
     if (u.token) lines.push(`      trust  issuer ${u.token.issuer}, subject ${u.token.subject}`);
     if (u.project !== undefined) lines.push(`      trust  the service role of the CodeBuild project ${u.project}`);
   }
+  if (r.role !== undefined) lines.push(`    the jobs that start a build take ${r.role}`);
   const open = [...new Set(r.updates.flatMap((u) => u.placeholders))];
   if (open.length) lines.push(`    placeholders to fill in  ${open.map((p) => `<${p}>`).join(", ")}`);
   return lines;

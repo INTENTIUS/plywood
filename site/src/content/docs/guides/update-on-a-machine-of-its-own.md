@@ -94,7 +94,22 @@ Whoever can start a machine in the app can use its identity. The start token is 
 |---|---|---|
 | `fly` | the secret `FLY_API_TOKEN` | on GitHub and Forgejo, the job's own token |
 | `k8s` | the runner's access to the cluster | on GitHub and Forgejo, the job's own token |
-| `aws` | the runner's own AWS credentials | the profile's `gitToken`, from Secrets Manager or Parameter Store |
+| `aws` | the role `apply.runtime.role` names, or the runner's own AWS credentials | the profile's `gitToken`, from Secrets Manager or Parameter Store |
+
+Two keys set the start access. The jobs that start a machine are the only ones that get it.
+
+```yaml
+apply:
+  runtime:
+    on: aws
+    profile: prod
+    role: arn:aws:iam::111111111111:role/start-up
+    secrets: [START_KEY]
+```
+
+`role` goes with `aws`. The job trades its OIDC token for that role. Let the role start the CodeBuild project's builds, read them and stop them. The build updates with the project's own service role.
+
+`secrets` lists secrets by name. The job gets each one under the same name. On Fly the list takes the place of `FLY_API_TOKEN`. A name listed here stays out of `pass`, and `plywood config check` refuses one that is in both.
 
 GitLab holds `FLY_API_TOKEN` and `CHANT_GIT_TOKEN` as protected CI/CD variables. Scope both to the environment. `CHANT_GIT_TOKEN` is a project access token with the `write_repository` scope.
 
@@ -114,7 +129,14 @@ The git token clones the repository and pushes the ledger branch, `chant/lifecyc
 
 A machine's name stays the same for every run of its job, so the trust can name it exactly. The name follows from the repository's address and the wave's place in `waves`. Copy the subject from `plywood config identities`. Print the identities again after you change `waves` or move the repository. Do the same after an upgrade of plywood.
 
-Set `FLY_ORG` to the organization's slug, and plywood fills in `<org>`. `plywood forge check` then compares each cloud's trust with the machines. A subject with a placeholder left in it shows as not checked, and `--require-clouds` fails on it.
+`apply.runtime.issuer` names the issuer of the machine's token:
+
+| Runtime | `issuer` |
+|---|---|
+| `fly` | `https://oidc.fly.io/<organization>`. Setting `FLY_ORG` to the organization's slug does the same |
+| `k8s` | the cluster's OIDC issuer. `kubectl get --raw /.well-known/openid-configuration` prints it |
+
+With the issuer set, `plywood forge check` compares each cloud's trust with the machines. A subject with a placeholder left in it shows as not checked, and `--require-clouds` fails on it.
 
 ## A lost machine
 

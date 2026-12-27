@@ -22,7 +22,7 @@ import type { JobSettings } from "./config/jobs";
 import { promotionOf } from "./config/promotion";
 import { hasActions, stacksOf } from "./config/stacks";
 import type { RawConfig } from "./config/types";
-import { environmentFor } from "./jobs";
+import { environmentFor, startTrade } from "./jobs";
 import type { RuntimeIdentity } from "./runtime-identity";
 
 export interface IdentityJobsInput {
@@ -58,7 +58,8 @@ const driftUpOnBranch = (i: IdentityJobsInput): boolean => {
  * The updates `apply.runtime` runs on machines. Each is a job of the
  * contract whose token is the machine's, and it keeps the forge environment
  * and runner of the job that starts it, since that job holds the start
- * token. One that takes no token (an AWS runtime) trusts nothing here.
+ * token. An AWS runtime's build takes its project's service role, so its job
+ * is the one that starts it, with `apply.runtime.role` or nothing to trust.
  */
 function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, jobToken }: JobTokens): ForgeCheckJob[] {
   return r.updates.flatMap((u): ForgeCheckJob[] => {
@@ -70,7 +71,11 @@ function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, 
       ...(forgeEnvironment ? { forgeEnvironment } : {}),
       ...(i.runner ? { runner: i.runner } : {}),
     };
-    if (!u.token) return [{ ...job, token: jobToken(i.forge, i.repository, { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) }) }];
+    if (!u.token) {
+      const token = jobToken(i.forge, i.repository, { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) });
+      // The one identity a job of the forge takes for an update: apply.runtime.role, which starts the build.
+      return [r.role !== undefined ? { ...job, name: `${u.stacks.join(", ") || i.env} up starts on ${r.on}`, token, ...jobIdentities(startTrade(r.role, i.cloud)) } : { ...job, token }];
+    }
     const token = { ...u.token, pattern: false, claims: {}, placeholders: u.placeholders };
     if (r.clouds) return [{ ...job, token, ...r.clouds }];
     // With no identity in the profile, the stacks' up identities are the ones the machine is meant to take. A machine trades for no Pulumi Cloud token, and a cluster's Google identity is a binding on the account.

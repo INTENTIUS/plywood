@@ -93,6 +93,27 @@ describe("the key", () => {
     expect(problems(`${YML}apply: { runtime: { on: fly, app: x } }\n`)[0]!.key).toBe("apply.runtime.app");
   });
 
+  it("takes the start secrets, the machine's issuer and the role that starts a build", () => {
+    const of = (settings: string, more = "") => `${YML}${more}apply: { runtime: { ${settings} } }\n`;
+    const fly = of("on: fly, secrets: [FLY_START], issuer: https://oidc.fly.io/acme");
+    expect(problems(fly)).toEqual([]);
+    expect(applyRuntimeOf(parseConfig(fly).doc)).toEqual({ on: "fly", secrets: ["FLY_START"], issuer: "https://oidc.fly.io/acme" });
+    // An issuer is compared exactly, a trailing slash included.
+    expect(applyRuntimeOf(parseConfig(of("on: k8s, issuer: https://cluster.example.com/")).doc)!.issuer).toBe("https://cluster.example.com/");
+    expect(problems(of(`on: aws, role: "${ROLE}/start"`))).toEqual([]);
+    for (const [settings, key, why] of [
+      ["on: fly, secrets: []", "secrets", "lists the names"],
+      ["on: fly, secrets: [A, A]", "secrets", "twice"],
+      ["on: fly, issuer: https://example.com", "issuer", "https://oidc.fly.io/<organization>"],
+      ["on: k8s, issuer: http://example.com", "issuer", "an https URL"],
+      ["on: aws, issuer: https://example.com", "issuer", "drop issuer"],
+      ["on: aws, role: start", "role", "AWS role ARN"],
+      [`on: fly, role: "${ROLE}/start"`, "role", "drop role"],
+      ["on: fly, secrets: [GITHUB_TOKEN]", "secrets", "use another secret"],
+    ] as const) expect(problems(of(settings)), settings).toEqual([expect.objectContaining({ key: `apply.runtime.${key}`, message: expect.stringContaining(why) })]);
+    expect(problems(of("on: fly, secrets: [FLY_START]", "pass: { TOKEN: FLY_START }\n"))[0]!.message).toContain("name it in one place");
+  });
+
   it("warns where the stacks have several up identities, since the machine takes one", () => {
     const two = `${YML}  stacks:\n    shop/dev:\n      preview: { aws: "${ROLE}/dev-preview" }\n      up: { aws: "${ROLE}/dev-up" }\n`;
     expect(problems(two + FLY, "warning")).toHaveLength(1);
@@ -174,6 +195,16 @@ describe("the merge's jobs", () => {
     const aws = await repo("github", `${YML}apply: { runtime: { on: aws } }\n`);
     expect(readWavesSpec(aws.dir)!.waves[0]!.runtime).toEqual({ name: "aws" });
   }, 60_000);
+
+  it.each(FORGES)("on %s, take apply.runtime's role and secrets in the starting job alone", async (forge) => {
+    const aws = blocks(forge, (await repo(forge, `${YML}apply: { runtime: { on: aws, role: "${ROLE}/start", secrets: [START_KEY] } }\n`)).dir);
+    expect(aws.get("wave-1-dev-share-1")).toContain(`${ROLE}/start`);
+    if (forge === "gitlab") expect(aws.get("wave-1-dev-share-1")).not.toContain("START_KEY");
+    else expect(aws.get("wave-1-dev-share-1")).toContain("START_KEY: '${{ secrets.START_KEY }}'");
+    for (const [name, block] of aws) if (!name.endsWith("-share-1")) expect(block, name).not.toMatch(/role\/start|START_KEY/);
+    const fly = await repo("github", `${YML}apply: { runtime: { on: fly, secrets: [FLY_START, CHANT_GIT_TOKEN] } }\n`);
+    expect(readWavesSpec(fly.dir)!.waves[0]!.runtime!.variables).toEqual({ FLY_START: "${{ secrets.FLY_START }}", CHANT_GIT_TOKEN: "${{ secrets.CHANT_GIT_TOKEN }}" });
+  }, 60_000);
 });
 
 describe("the machine's identity", () => {
@@ -218,6 +249,45 @@ describe("the machine's identity", () => {
     expect(p.runtime.updates[0]).toMatchObject({ project: "acme-up", placeholders: [] });
     // CodeBuild assumes its role itself, so no forge token is trusted for an update.
     expect(p.trust.aws.map((a) => a.role)).toEqual([`${ROLE}/preview`]);
+    // With a role that starts the build, the forge's token is trusted for that role alone.
+    const start = await repo("github", `${YML}apply: { runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }\n`, chantConfig('aws: { profiles: { prod: { project: "acme-up" } } }'));
+    const trust = (await printed(start.dir)).trust.aws;
+    expect(trust.map((a) => a.role)).toEqual([`${ROLE}/preview`, `${ROLE}/start`]);
+    expect(trust[1]!.policy).toContain("repo:acme/infra:ref:refs/heads/main");
+  }, 60_000);
+
+  it("takes its issuer from apply.runtime.issuer, a cluster's or a Fly organization's", async () => {
+    const k8s = await repo("github", `${YML}apply: { runtime: { on: k8s, issuer: "https://oidc.eks.eu-west-1.amazonaws.com/id/ABC" } }\n`, chantConfig('k8s: { defaultProfile: "prod", profiles: { prod: { context: "prod", run: { namespace: "chant-runs", serviceAccount: "prod-up", image: "node:22" } } } }'));
+    const p = await printed(k8s.dir);
+    expect(p.runtime.updates[0]).toMatchObject({ token: { issuer: "https://oidc.eks.eu-west-1.amazonaws.com/id/ABC", subject: "system:serviceaccount:chant-runs:prod-up" }, placeholders: [] });
+    expect(p.trust.aws.find((a) => a.role === `${ROLE}/up`)!.policy).toContain('"oidc.eks.eu-west-1.amazonaws.com/id/ABC:sub"');
+    const fly = await repo("github", `${YML}apply: { runtime: { on: fly, profile: prod, issuer: "https://oidc.fly.io/acme" } }\n`, FLY_CONFIG);
+    expect((await printed(fly.dir)).runtime.updates[0]!.token!.subject).toMatch(/^acme:acme-ops:/);
+  }, 60_000);
+
+  it("on Kubernetes is compared by forge check once its issuer is named", async () => {
+    const real = await chantForgeCheck();
+    const roles: string[][] = [];
+    setChantForgeCheckForTests({
+      ...real,
+      forgeCheck: async (input) => {
+        const contract = (input.contract as (live: object) => { jobs: Array<{ aws?: { roles: string[] } }> })({ defaultBranch: "main", path: "acme/infra" });
+        roles.push(contract.jobs.flatMap((j) => j.aws?.roles ?? []));
+        return { schema: "plywood.forge-check/v1", forge: "github", repository: { host: "github.com", path: "acme/infra", defaultBranch: "main" }, rows: [], counts: { match: 0, mismatch: 0, unknown: 0, "not-checked": 0 }, ok: true };
+      },
+    });
+    const rows = async (issuer: string) => {
+      const { dir } = await repo("github", `${YML}apply: { runtime: { on: k8s${issuer} } }\n`, chantConfig('k8s: { defaultProfile: "prod", profiles: { prod: { context: "prod", run: { namespace: "chant-runs", serviceAccount: "prod-up", image: "node:22" } } } }'));
+      const t = io(dir, { GITHUB_TOKEN: "t" });
+      await forgeCheck(["check", ...args], true, EXIT, t.stageIo);
+      return (JSON.parse(t.out[0]!) as { rows: Array<{ subject: string; status: string; found: string }> }).rows;
+    };
+    expect(await rows(', issuer: "https://cluster.example.com"')).toEqual([]);
+    expect(roles[0]).toContain(`${ROLE}/up`);
+    const unknown = await rows("");
+    expect(unknown.map((r) => r.status)).toContain("not-checked");
+    expect(unknown[0]!.found).toContain("set apply.runtime.issuer to the cluster's issuer");
+    expect(roles[1]).not.toContain(`${ROLE}/up`);
   }, 60_000);
 
   it("keeps the default branch on the up role for the day-2 action job", async () => {
@@ -253,7 +323,7 @@ describe("the machine's identity", () => {
     const unknown = await check({});
     expect(unknown.code).toBe(0);
     expect(unknown.result.rows.map((r) => [r.subject, r.status])).toEqual([[`${ROLE}/machine`, "not-checked"], [`${ROLE}/machine`, "not-checked"]]);
-    expect(unknown.result.rows[0]!.found).toContain("set FLY_ORG");
+    expect(unknown.result.rows[0]!.found).toContain("set apply.runtime.issuer to https://oidc.fly.io/<organization>, or FLY_ORG to its slug");
     expect(contracts[1]!.jobs.some((j) => j.aws?.roles.includes(`${ROLE}/machine`))).toBe(false);
     expect((await check({}, "--require-clouds")).code).toBe(EXIT.failed);
   }, 60_000);

@@ -292,7 +292,7 @@ function withoutUnknownMachines(contract: ForgeCheckContract, runtime: RuntimeId
     if (!machines.has(job.token.subject)) return job;
     const { aws, gcp, azure, ...rest } = job;
     const missing = job.token.placeholders.map((p) => `<${p}>`).join(", ");
-    const hint = job.token.placeholders.includes("org") ? "; set FLY_ORG to the Fly organization's slug" : "";
+    const hint = job.token.placeholders.includes("org") ? "; set apply.runtime.issuer to https://oidc.fly.io/<organization>, or FLY_ORG to its slug" : job.token.placeholders.includes("cluster-issuer") ? "; set apply.runtime.issuer to the cluster's issuer" : "";
     const row = (where: "aws" | "gcp" | "azure", subject: string): number =>
       rows.push({ where, check: "trust", subject, expected: `issuer ${job.token.issuer}, subject ${job.token.subject}`, found: `not checked: plywood cannot name ${missing}${hint}`, status: "not-checked" });
     for (const role of aws?.roles ?? []) row("aws", role);

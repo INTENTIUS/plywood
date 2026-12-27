@@ -38,6 +38,9 @@ drift: { schedule: "0 6 * * *" }
 | `apply.point` | none | with `apply.when: merge`, the workspace decision point each wave's gate asks in place of `plywood approve` ([Approve a wave](/plywood/guides/approve-a-wave/#ask-a-decision-point)) |
 | `apply.runtime.on` | the forge's runner | with `apply.when: merge`, the chant lexicon whose runtime runs each update: `fly`, `k8s` or `aws`. With `promotion` it runs the first environment's updates, and `plywood promote` updates the later ones on the forge's runner. The update takes the machine's own identity, and the forge's jobs hold the preview identity alone. Install the lexicon and list it in `chant.config.ts` |
 | `apply.runtime.profile` | the lexicon's default profile | the runtime's profile in `chant.config.ts`, which holds the machine's identity, image and region |
+| `apply.runtime.secrets` | `[FLY_API_TOKEN]` on `fly`, else none | the secrets that start a machine, by name; the jobs that start one are the only ones given them, each under its own name |
+| `apply.runtime.issuer` | none | with `fly` or `k8s`, the issuer of the machine's token: `https://oidc.fly.io/<organization>`, or the cluster's. `config identities` prints it and `forge check` compares it |
+| `apply.runtime.role` | none | with `aws`, the role the jobs that start a CodeBuild build take, by its ARN |
 | `locks.when` | `preview` | `preview`, from the first preview, or `up`, from an update before merge or a `/plywood lock` comment. On GitLab an update takes the locks while it runs, and `preview` is refused |
 | `locks.grain` | `resource` on plunge, `stack` on stock Pulumi | `resource` or `stack` |
 | `policy.path` | none | the directory of Rego rules: `deny_*` denies, `hold_*` waits for a person, `warn_*` is a note line |

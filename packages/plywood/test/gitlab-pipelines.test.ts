@@ -131,15 +131,40 @@ describe("the root file", () => {
   };
   const allStages = (dir: string) => [JOBS_FILE, ...readdirSync(dir).filter((n) => n.endsWith(".gitlab-ci.yml"))].flatMap((f) => (parseYAML(readFileSync(join(dir, f), "utf8")) as { stages?: string[] }).stages ?? []);
 
-  it("is the include alone in a new repository, and takes the files a person includes above it", async () => {
+  it("is the include and the stages in a new repository, and covers the files a person includes in any order", async () => {
     const { dir, again } = await repo(DRIFT);
     const file = join(dir, ".gitlab-ci.yml");
-    expect(parseYAML(readFileSync(file, "utf8"))).toEqual({ include: [{ local: JOBS_FILE }] });
-    // Added after plywood's, the waves file would hand the pipeline its own stages; the next ci puts plywood's last.
-    writeFileSync(file, `${readFileSync(file, "utf8")}  - local: pulumi-up.gitlab-ci.yml\n\nlint:\n  stage: test\n  script:\n    - npm run lint\n`);
+    const read = () => parseYAML(readFileSync(file, "utf8")) as { include: unknown; stages: string[] };
+    expect(Object.keys(read())).toEqual(["include", "stages"]);
+    expect(read().include).toEqual([{ local: JOBS_FILE }]);
+    expect(read().stages).toEqual(expect.arrayContaining(allStages(dir)));
+    // Below plywood's: its waves, a file of the person's with a stage and an include of its own, and one plywood cannot read.
+    mkdirSync(join(dir, "ci"));
+    writeFileSync(join(dir, "ci/scan.yml"), "stages:\n  - scan\ninclude:\n  - local: /ci/nested.yml\nscan:\n  stage: scan\n  script:\n    - ./scan\n");
+    writeFileSync(join(dir, "ci/nested.yml"), "stages:\n  - nested\nnested:\n  stage: nested\n  script:\n    - ./nested\n");
+    const include = [{ local: JOBS_FILE }, { local: "pulumi-up.gitlab-ci.yml" }, { local: "/ci/scan.yml" }, { project: "acme/ci", file: "/audit.yml" }];
+    const added = "  - local: pulumi-up.gitlab-ci.yml\n  - local: /ci/scan.yml\n  - project: acme/ci\n    file: /audit.yml\n";
+    writeFileSync(file, `${readFileSync(file, "utf8").replace(`  - local: ${JOBS_FILE}\n`, (l) => l + added)}\nlint:\n  stage: test\n  script:\n    - npm run lint\n`);
     expect((await again("ci")).join("\n")).not.toContain(MOVED);
-    expect(parseYAML(readFileSync(file, "utf8"))).toEqual({ include: [{ local: "pulumi-up.gitlab-ci.yml" }, { local: JOBS_FILE }], lint: { stage: "test", script: ["npm run lint"] } });
+    expect(read()).toMatchObject({ include, lint: { stage: "test", script: ["npm run lint"] } });
+    expect(stagesOf(dir)).toEqual(expect.arrayContaining([...allStages(dir), "scan", "nested", "test"]));
+    // The stage of an include from another project is the person's to add, and it stays.
+    expect(read().stages).not.toContain("audit");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^stages:\n/m, "stages:\n  - audit\n"));
+    const before = readFileSync(file, "utf8");
+    for (const next of [["ci"], INIT]) {
+      await again(...next);
+      expect(readFileSync(file, "utf8"), next[0]).toBe(before);
+    }
+  }, 120_000);
+
+  it("gains the stages of a root that held the include alone", async () => {
+    const { dir, again } = await repo(DRIFT);
+    const file = join(dir, ".gitlab-ci.yml");
+    writeFileSync(file, `include:\n  - local: ${JOBS_FILE}\n`);
+    await again("ci");
     expect(stagesOf(dir)).toEqual(expect.arrayContaining(allStages(dir)));
+    expect(Object.keys(parseYAML(readFileSync(file, "utf8")) as object)).toEqual(["include", "stages"]);
   }, 120_000);
 
   it.each([["ci"], INIT])("of an earlier plywood keeps working, and the next %s moves the jobs out of it once, with the person's own kept", async (...command: string[]) => {
@@ -158,7 +183,7 @@ describe("the root file", () => {
     expect(Object.keys(root()).sort()).toEqual(["include", "lint", "stages"]);
     const moved = readFileSync(file, "utf8");
     for (const next of [["ci"], INIT, ["ci"]]) {
-      expect(root().include).toEqual([{ local: "pulumi-up.gitlab-ci.yml" }, { project: "acme/ci", file: "/scan.yml" }, { local: JOBS_FILE }]);
+      expect(root().include).toEqual([{ local: JOBS_FILE }, { local: "pulumi-up.gitlab-ci.yml" }, { project: "acme/ci", file: "/scan.yml" }]);
       expect(root().lint).toEqual({ stage: "lint", script: ["npm run lint"] });
       expect(stagesOf(dir)).toEqual(expect.arrayContaining(["lint", ...allStages(dir)]));
       expect((await again(...next)).join("\n"), next[0]).not.toContain(MOVED);
@@ -166,10 +191,13 @@ describe("the root file", () => {
     }
   }, 120_000);
 
-  it("of an earlier plywood with no job of a person's becomes the include alone", async () => {
-    const { again, file } = await old();
+  it("of an earlier plywood with no job of a person's becomes the include and the stages", async () => {
+    const { dir, again, file } = await old();
     expect((await again("ci")).filter((l) => l.startsWith(MOVED))).toEqual([`${MOVED}. Commit both files`]);
-    expect(parseYAML(readFileSync(file, "utf8"))).toEqual({ include: [{ local: JOBS_FILE }] });
+    const root = parseYAML(readFileSync(file, "utf8")) as { include: unknown };
+    expect(Object.keys(root)).toEqual(["include", "stages"]);
+    expect(root.include).toEqual([{ local: JOBS_FILE }]);
+    expect(stagesOf(dir)).toEqual(expect.arrayContaining(allStages(dir)));
   }, 120_000);
 });
 

@@ -30,7 +30,7 @@ In a repository that has plywood, run `plywood ci` after you change either key. 
 | `plywood-promote.yml` | chant's promote workflow, with a job for each environment |
 | `plywood-release.yml` | the job that cuts a version on merge |
 
-On GitLab both names end in `.gitlab-ci.yml`, and your `.gitlab-ci.yml` includes them [above `.gitlab/plywood.yml`](/plywood/guides/add-to-a-repo/#the-root-file-on-gitlab).
+On GitLab both names end in `.gitlab-ci.yml`, and your `.gitlab-ci.yml` [includes them](/plywood/guides/add-to-a-repo/#the-root-file-on-gitlab).
 
 The pull request jobs preview the first environment's stacks. Each promote previews the stacks of its own environment.
 

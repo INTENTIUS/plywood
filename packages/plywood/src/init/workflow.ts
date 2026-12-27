@@ -10,10 +10,11 @@
  *
  * On GitLab the jobs are in `.gitlab/plywood.yml`, and the repository's own
  * `.gitlab-ci.yml` includes it: chant's `gitlabRootFile` writes the include
- * and moves the jobs out of a root an earlier plywood wrote whole.
+ * and the stages of every included file, and moves the jobs out of a root an
+ * earlier plywood wrote whole.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { GITLAB_ROOT_FILE, gitlabRootFile, keepOwnJobs } from "@intentius/chant/ci-own-jobs";
 import { GENERATED_MARKER } from "@intentius/chant/discovery/files";
 import { readDeclarationText } from "@intentius/chant/components/product-hooks";
@@ -132,24 +133,11 @@ export interface WriteWorkflowResult {
   error?: string;
 }
 
-/**
- * `text` with its include of `path` last in the list. GitLab reads the
- * `stages:` of the last file included, and `path` names the stages of the
- * others, so an include added after it would leave its jobs without theirs.
- * An entry with keys of its own, such as `rules:`, stays where it is.
- */
-function includedLast(text: string, path: string): string {
-  const lines = text.split("\n");
-  const from = lines.findIndex((l) => /^include:\s*$/.test(l));
-  if (from < 0) return text;
-  let to = from + 1;
-  while (to < lines.length && /^(?:\s|-|$)/.test(lines[to]!)) to++;
-  while (lines[to - 1]!.trim() === "") to--;
-  const at = lines.findIndex((l, i) => i > from && i < to && l.trim() === `- local: ${path}`);
-  if (at < 0 || at === to - 1) return text;
-  const indent = lines[at]!.indexOf("-");
-  if (lines[at + 1]!.search(/\S/) > indent) return text;
-  return [...lines.slice(0, at), ...lines.slice(at + 1, to), lines[at]!, ...lines.slice(to)].join("\n");
+/** A file GitLab's root includes by `local:`, by its path from the repository's root, or undefined when the repository has none there. */
+export function localInclude(root: string, path: string): string | undefined {
+  const at = join(root, path);
+  if (relative(root, at).startsWith("..") || !existsSync(at) || !statSync(at).isFile()) return undefined;
+  return readFileSync(at, "utf8");
 }
 
 /**
@@ -190,8 +178,8 @@ export async function writeWorkflow(input: WriteWorkflowInput): Promise<WriteWor
     kept = [...own.kept, ...own.keys.filter((k) => k === "include").map((k) => `${k}:`)];
     if (included) {
       const before = existsSync(rootFile) ? readFileSync(rootFile, "utf8") : undefined;
-      const next = gitlabRootFile(before, { path: input.output, content: text, product: PRODUCT, bins, wroteRoot: true });
-      root = { text: includedLast(next.text, input.output), ...(before !== undefined ? { previous: before } : {}), ...(next.notice ? { notice: next.notice } : {}) };
+      const next = gitlabRootFile(before, { path: input.output, content: text, product: PRODUCT, bins, wroteRoot: true, read: (path) => localInclude(input.root, path) });
+      root = { text: next.text, ...(before !== undefined ? { previous: before } : {}), ...(next.notice ? { notice: next.notice } : {}) };
       kept = [...kept, ...next.kept];
     }
   } catch (e) {

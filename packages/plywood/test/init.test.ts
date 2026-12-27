@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { productWavesSpec } from "@intentius/chant/ci-product";
+import { parseYAML } from "@intentius/chant/yaml";
 import { setChantProductForTests, type ChantProduct, type ProductPipelineOptions } from "../src/chant-product";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
@@ -498,7 +499,10 @@ describe("own jobs", () => {
     const own = "# Ours.\nunit-tests:\n  script: [npm test]\n";
     writeFileSync(file, own);
     expect(await write()).toMatchObject({ status: "written", kept: [], root: { file: ".gitlab-ci.yml", status: "written" } });
-    expect(readFileSync(file, "utf8")).toBe(own.replace("unit-tests", "include:\n  - local: .gitlab/plywood.yml\n\nunit-tests"));
+    const now = readFileSync(file, "utf8");
+    expect(now.replace(/\n# The stages of every included file\.[^\n]*\n#[^\n]*\nstages:\n(?: +- \S+\n)+/, "")).toBe(own.replace("unit-tests", "include:\n  - local: .gitlab/plywood.yml\n\nunit-tests"));
+    // Its own job names no stage, which GitLab reads as test.
+    expect((parseYAML(now) as { stages: string[] }).stages).toEqual(expect.arrayContaining(["plan", "plan-note", "test"]));
     expect(await write()).toMatchObject({ status: "unchanged", root: { status: "unchanged" } });
   });
 });

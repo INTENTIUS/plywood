@@ -173,7 +173,7 @@ async function forgeTasks(h: HarnessModule, forgeUrl: string, token: string): Pr
 }
 
 /**
- * After a push to a pull request's branch: wait until its record-plans job
+ * After a push to a pull request's branch: wait until its record-plans-write job
  * (a task newer than `after`) has finished and no task is busy. A merged wave
  * compares its plans with the ones recorded at the pull request's head
  * (approvals.preview), and a merge before that job ends finds none.
@@ -182,9 +182,9 @@ async function settlePlans(h: HarnessModule, forgeUrl: string, token: string, cl
   const deadline = clock.now() + limit * 1000;
   for (;;) {
     const tasks = await forgeTasks(h, forgeUrl, token);
-    const recorded = tasks.some((t) => t.id > after && t.name === "record-plans" && t.status === "success");
+    const recorded = tasks.some((t) => t.id > after && t.name === "record-plans-write" && t.status === "success");
     if (recorded && busyTasks(tasks).length === 0) return;
-    if (clock.now() >= deadline) throw new Error(`the push's record-plans job did not finish within ${limit}s`);
+    if (clock.now() >= deadline) throw new Error(`the push's record-plans-write job did not finish within ${limit}s`);
     await clock.sleep(5000);
   }
 }

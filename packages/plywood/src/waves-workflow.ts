@@ -194,7 +194,7 @@ export async function writeWaveJobs(
   // plywood#22: chant's generator discovers the Op the spec names from a *.op.ts file, so it is written first.
   if (writeUpOp(io.cwd, waves.spec)) io.err(`${PRODUCT} ci: wrote ${UP_OP_FILE}, the Op the waves spec names; commit it with the workflow`);
   const outDir = WAVES_OUTPUT_DIR[forge];
-  const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", waves.specFile, "--run-group", "commit", "--output", outDir], words);
+  const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", waves.specFile, "--run-group", "commit", "--output", outDir], words, { cwd: io.cwd });
   if (code !== table.done) return code;
   // chant writes the resume job's workflow only for a spec with `resume`, so one an earlier run wrote goes with `apply.resume`.
   const resumeFile = join(io.cwd, outDir, `${OP_NAME}-resume.yml`);

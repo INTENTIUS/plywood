@@ -19,7 +19,6 @@
  */
 import { join } from "node:path";
 import type { RequestJobSettings, RolloutJobSettings } from "@intentius/chant/ci-delivery-jobs";
-import { GENERATED_MARKER } from "@intentius/chant/discovery/files";
 import { OP_OUTPUT_DIR, stageRunner, writeIfChanged } from "./agent-jobs";
 import { toChantSettings } from "./chant-config";
 import type { ForgeKind } from "./chant-product";
@@ -70,12 +69,7 @@ export async function deliveryJobFiles(forge: ForgeKind, doc: RawConfig): Promis
   const { request, rollout } = deliveryJobSettings(doc);
   if (!request && !rollout) return [];
   const { onRequest, onRollout } = await generators(forge);
-  return [...(request ? [{ job: "request" as const, ...marked(onRequest(request)) }] : []), ...(rollout ? [{ job: "rollout" as const, ...marked(onRollout(rollout)) }] : [])];
-}
-
-/** The file with the line that says it is generated, which GitLab's root file needs to admit its pipelines (src/init/workflow.ts `includedGitlabFiles`). */
-function marked(f: { name: string; yaml: string }): { name: string; yaml: string } {
-  return (f.yaml.split("\n", 1)[0] ?? "").includes(GENERATED_MARKER) ? f : { ...f, yaml: `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci\n${f.yaml}` };
+  return [...(request ? [{ job: "request" as const, ...onRequest(request) }] : []), ...(rollout ? [{ job: "rollout" as const, ...onRollout(rollout) }] : [])];
 }
 
 interface Generators {

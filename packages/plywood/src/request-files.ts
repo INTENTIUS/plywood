@@ -61,16 +61,7 @@ export async function initFilesFor(root: string, app: string, tree: TreeFiles, e
     };
     const inApp = (path: string): boolean => path.startsWith(`${app}/`);
     const paths = [...pathsOf(tree)];
-    // chant's generators read the process's directory, so it is the copy while init runs.
-    const init = async () => {
-      const was = process.cwd();
-      process.chdir(copy);
-      try {
-        return await runInit({ bucketCheck: false, dryRun: false, yes: true }, EXIT, { cwd: copy, env: {}, out: () => {}, err: () => {} });
-      } finally {
-        process.chdir(was);
-      }
-    };
+    const init = () => runInit({ bucketCheck: false, dryRun: false, yes: true }, EXIT, { cwd: copy, env: {}, out: () => {}, err: () => {} });
 
     for (const path of paths) if (!inApp(path)) write(path);
     await init();

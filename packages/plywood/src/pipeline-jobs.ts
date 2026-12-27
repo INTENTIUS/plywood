@@ -224,7 +224,13 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
   const write = (name: string, yaml: string, said: string): void => {
     written.add(name);
     const path = join(outDir, name);
-    if (writeText(join(io.cwd, path), `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci\n${yaml}`)) io.err(`${PRODUCT} ci: ${said} at ${path.replace(/^\.\//, "")}`);
+    // The first line is chant's marker, read by code; the two after it are for the reader.
+    const header = [
+      `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`,
+      "# This file is yours, generated from plywood.yml.",
+      "# The next `plywood ci` rewrites the generated jobs, so change plywood.yml and keep jobs of your own in a file beside this one.",
+    ].join("\n");
+    if (writeText(join(io.cwd, path), `${header}\n${yaml}`))io.err(`${PRODUCT} ci: ${said} at ${path.replace(/^\.\//, "")}`);
   };
   const remove = (files: readonly string[], why: string): void => {
     for (const at of files) {

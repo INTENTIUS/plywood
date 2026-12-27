@@ -617,7 +617,16 @@ export function workflowPlan(
       // previews; an update of a review stack runs to its end.
       ...(forge === "forgejo" ? { concurrency: { cancelInProgress: !reviewStacks } } : {}),
     },
-    ...(member !== undefined ? { header: [`# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`] } : {}),
+    ...(member !== undefined
+      ? {
+          header: [
+            // chant's marker, read by code; the two lines after it are for the reader.
+            `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`,
+            "# This file is yours, generated from plywood.yml.",
+            "# The next `plywood ci` rewrites the generated jobs, so change plywood.yml and keep jobs of your own beside them.",
+          ],
+        }
+      : {}),
     ...(shape.waves ? { waves, applyStatus: true } : {}),
     ...(shape.locks ? { locks: shape.locks } : {}),
     // chant#4607, chant#4636, chant#5399: an update before merge asks apply.requires, merges after it under

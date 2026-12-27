@@ -39,7 +39,7 @@ rollouts:
     checks: [drift, apply]
 ```
 
-The next wave opens once the last one has been merged for a day. `drift` holds it while a drift issue is open for one of the wave's stacks. `apply` holds it while one of the wave's updates has failed. `soak: 24h` is the short form. `overrides` gives a package its own duration, such as `"acme/*": 1h`.
+The next wave opens once the last one has been merged for a day. The clock starts when the wave's last pull request merges. `drift` holds it while a drift issue is open for one of the wave's stacks. `apply` holds it while one of the wave's updates has failed. `soak: 24h` is the short form. `overrides` gives a package its own duration, such as `"acme/*": 1h`.
 
 A person with write access ends the wait with the comment `/plywood skip-soak` on the wave's pull request. The next run records who did.
 

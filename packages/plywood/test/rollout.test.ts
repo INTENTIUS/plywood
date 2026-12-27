@@ -144,6 +144,21 @@ describe("rollouts.watch and rollouts.soak", () => {
     forge.issues.pop();
     expect((await step(NOW + 2 * 86_400_000)).json.status).toBe("opened");
   }, 60_000);
+
+  it("counts the soak from the time the wave's pull request merged", async () => {
+    const r = infra("rollouts: { soak: 2d }\n");
+    const forge = fakeGitHub();
+    const step = (now: number) => run(r.dir, ["acme/bucket", "1.3.0", "--apply"], { ...forge, now: () => now });
+    await step(NOW);
+    r.git("fetch", "-q", "origin");
+    r.git("merge", "-q", "--no-edit", "origin/plywood/rollout/acme-bucket-1.3.0/wave-1");
+    r.git("push", "-q", "origin", "main");
+    // The pull request waits three days for its merge.
+    const merged = NOW + 3 * 86_400_000;
+    forge.merge(1, "success", new Date(merged).toISOString());
+    expect((await step(merged + 86_400_000)).json.status).toBe("soaking");
+    expect((await step(merged + 2 * 86_400_000)).json.status).toBe("opened");
+  }, 60_000);
 });
 
 describe("a package in several repositories", () => {

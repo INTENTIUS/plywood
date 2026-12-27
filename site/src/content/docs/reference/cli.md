@@ -59,7 +59,7 @@ Each one is a request on the workspace ledger and runs once a second person appr
 |---|---|
 | `plywood audit [approvals\|updates\|runs\|review-stacks] [--stack <s>] [--since <t>] [--where <f>=<v>]...` | prints the workspace ledger's rows |
 | `plywood audit record [--bucket <url>] [--since <t>]` | prints the `chant.audit/v1` lines of `audit.jsonl` in the reports bucket |
-| `plywood query "<sql>"` | runs SQL over the ledger's tables |
+| `plywood query --sql "<sql>"` | runs SQL over the ledger's tables |
 | `plywood estate [--bucket <url>] [--prefix <p>] [--fail-overdue]` | writes the estate page, with overdue drift checks and delivery metrics, and appends new ledger events to `audit.jsonl` in the reports bucket |
 | `plywood notify relay` | receives Approve clicks from Slack and Teams and records them |
 
@@ -129,6 +129,7 @@ A script that uses one of these runs as before, and plywood names the new one on
 | `--file` on `config check`, `config identities` and `forge check` | `--config` |
 | `--branch` on `config identities` and `forge check` | `--default-branch` |
 | `plywood approve review` | `plywood approve ephemeral` |
+| `plywood query "<sql>"` | `plywood query --sql "<sql>"` |
 
 ## JSON output
 

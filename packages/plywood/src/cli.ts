@@ -16,7 +16,7 @@
  */
 import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
 import { productDefault } from "@intentius/chant/product/defaults";
-import { dirname, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { findConfig } from "./config/index";
 import { configCheck } from "./config-check";
 import { EXIT, exitLines, type ExitTable } from "./exit-codes";
@@ -35,7 +35,7 @@ import { applyTelemetry } from "./telemetry";
 import { importSettings, init, type InitIo } from "./init";
 import { packages, release } from "./packages";
 import { rollout } from "./rollout";
-import { CHANT_PASSTHROUGH, check, ci, passthrough, preview, type StageIo } from "./stages";
+import { CHANT_PASSTHROUGH, check, ci, passthrough, preview, takeFlag, usage, type StageIo } from "./stages";
 import { tipById, tipLines, TIPS } from "./tips";
 import { approve, override, resume, up } from "./up";
 import { upgrade } from "./upgrade";
@@ -142,7 +142,7 @@ export function helpText(): string {
     "Ledger:",
     "  audit [approvals|updates|runs|review-stacks] [--stack <s>] [--since <t>] [--where <f>=<v>]...",
     "                                                      the workspace ledger's rows, as chant ledger reads them",
-    "  query \"<sql>\"                                      SQL over the ledger's tables (chant query)",
+    "  query --sql \"<sql>\"                                SQL over the ledger's tables (chant query)",
     "  audit-log unrecorded --audit-log aws[:<region>] --op pulumi-up --since <time>",
     "                                                      the cloud writes no recorded update made (chant's audit-log)",
     "  estate [--bucket <url>] [--prefix <p>] [--fail-overdue]",
@@ -234,8 +234,15 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const stageIo: StageIo = { out: io.out, err: io.err, cwd: process.cwd(), env: process.env };
   // plywood.yml's telemetry as chant's OTEL_* variables, before the first call into chant (plywood#20).
   if (verb !== "config" && verb !== "init" && verb !== "import" && verb !== "tips" && verb !== "upgrade" && verb !== "view") await applyTelemetry(stageIo.cwd, stageIo.env);
+  if (verb === "query") {
+    const flag = takeFlag(args.slice(1), "--sql");
+    if (flag.missing) return usage('--sql takes a statement, such as plywood query --sql "SELECT * FROM gates"', table, stageIo);
+    // The statement on its own is the earlier spelling. chant's query takes it there.
+    if (flag.value !== undefined) args.splice(1, args.length, flag.value, ...flag.rest);
+    else if (args.slice(1).some((a) => !a.startsWith("-"))) io.err(`${PRODUCT}: 'query "<sql>"' is now 'query --sql "<sql>"'`);
+  }
   const above = configAbove(args, stageIo.cwd);
-  if (above !== undefined) io.err(`${PRODUCT}: reading ${above}`);
+  if (above !== undefined) io.err(`${PRODUCT}: using ${relative(stageIo.cwd, above)}`);
   if (verb === "audit") return audit(args.slice(1), json, table, stageIo);
   if (verb === "config" && args[1] === "identities") return configIdentities(args.slice(2), json, table, stageIo);
   if (verb === "config") return config(args.slice(1), table, emit);
@@ -277,6 +284,7 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   if (verb === "templates") return templates(args.slice(1), json, table, stageIo);
   if (verb === "request") return request(args.slice(1), json, table, stageIo);
   if (verb === "rollout") return rollout(args.slice(1), json, table, stageIo);
+  if (verb === "query") return passthrough([...args, ...(json ? ["--json"] : [])], table, stageIo);
   if ((CHANT_PASSTHROUGH as readonly string[]).includes(verb)) return passthrough(argv, table, stageIo);
   if (verb === "tips") return tips(args[1], table, emit);
   const known = VERBS.find((v) => v.verb === verb);

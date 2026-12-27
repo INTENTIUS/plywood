@@ -51,7 +51,7 @@ describe("plywood CLI", () => {
       await main(argv, io).finally(() => process.chdir(was));
       return [...io.stderr, ...io.stdout];
     };
-    const line = `plywood: reading ${join(root, "plywood.yml")}`;
+    const line = "plywood: using ../plywood.yml";
     expect(await said(join(root, "infra"), "override")).toContain(line);
     expect(await said(root, "override")).not.toContain(line);
     // config check names the file in its answer.
@@ -128,6 +128,26 @@ describe("plywood CLI", () => {
     expect(jsonObject("move", 4, { status: "failed" })).toMatchObject({ exitCode: 4, status: "failed", run: { status: "moved" } });
     expect(jsonObject("control import", 0, { results: [{ entry: "a" }] })).toMatchObject({ status: "ok", results: [{ entry: "a" }], run: { results: { results: [{ entry: "a" }] } } });
     expect(() => jsonObject("ci", 0, { schema: "x" })).toThrow(/holds schema/);
+  });
+
+  it("runs the statement of query --sql, and reads one on its own as that, with one notice", async () => {
+    expect(helpText()).toContain('query --sql "<sql>"');
+    const calls: string[][] = [];
+    setChantProductForTests(fakeOf<ChantProduct>({ assertProductWords: (w) => w as never, ...CHANT_DEFAULTS, runChantInProcess: async (argv) => (calls.push(argv), 0) }));
+    const SQL = "SELECT * FROM gates";
+    try {
+      const now = capture();
+      expect(await main(["query", "--sql", SQL, "--member", "shop"], now)).toBe(0);
+      expect(now.stderr).toEqual([]);
+      const earlier = capture();
+      expect(await main(["query", SQL, "--member", "shop"], earlier)).toBe(0);
+      expect(earlier.stderr).toEqual([`plywood: 'query "<sql>"' is now 'query --sql "<sql>"'`]);
+      expect(await main(["query", "--json", "--sql", SQL], capture())).toBe(0);
+      expect(calls).toEqual([["query", SQL, "--member", "shop"], ["query", SQL, "--member", "shop"], ["query", SQL, "--json"]]);
+      expect(await main(["query", "--sql"], capture())).toBe(EXIT.failed);
+    } finally {
+      setChantProductForTests("reset");
+    }
   });
 
   it("lists resume in --help and runs chant run resume through plywood's words (plywood#26)", async () => {

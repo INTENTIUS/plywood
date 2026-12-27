@@ -36,7 +36,7 @@ import { replanJobChange, replanJobOf } from "./config/replan-job";
 import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
-import { locksWhenOn, previewLocksRefused } from "./config/locks";
+import { locksOf, previewLocksRefused } from "./config/locks";
 import { hasActions } from "./config/stacks";
 import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
@@ -283,7 +283,8 @@ export function readWavesSpec(cwd: string, name: string = OP_NAME): OpWavesSpec 
 export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown): { jobs: ChantCommand[]; applyBeforeMerge: boolean; fromRelease?: true; waves: boolean; locks?: "plan" } {
   const when = applyWhenOf(doc);
   const applyBeforeMerge = when === "pull-request";
-  const locks = locksWhenOn(doc, forge).when === "preview" ? ("plan" as const) : undefined;
+  // GitLab has no jobs that take locks at the preview, and `plywood ci` refuses the key there (previewLocksRefused).
+  const locks = forge !== "gitlab" && locksOf(doc).when === "preview" ? ("plan" as const) : undefined;
   // An update before merge applies the pull request's preview in one job, so nothing applies on merge.
   // From a release (plywood#192) a merge records its preview, and plywood promote runs the waves.
   const onMerge = when === "merge" && waves !== undefined;

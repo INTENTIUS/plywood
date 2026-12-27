@@ -35,7 +35,7 @@ describe("plywood.yml", () => {
     const config = parseConfig(text);
     expect(errors(text)).toEqual([]);
     expect(toChantSettings(config)).toEqual({
-      ci: { workflow: "trunk-curated", locks: "plan", policy: { path: "policy", packs: [{ dir: "policy/aws-guard" }] } },
+      ci: { workflow: "trunk-curated", locks: "apply", policy: { path: "policy", packs: [{ dir: "policy/aws-guard" }] } },
       members: [
         { name: "shop/dev", dir: "infra" },
         { name: "shop/prod-us", dir: "infra" },
@@ -55,7 +55,7 @@ describe("plywood.yml", () => {
 
   it("takes plywood's defaults with an empty file", () => {
     expect(toChantSettings(parseConfig(""))).toEqual({
-      ci: { workflow: "trunk-curated+apply-on-merge", locks: "plan" },
+      ci: { workflow: "trunk-curated+apply-on-merge", locks: "apply" },
       members: [],
       memberDefaults: {},
       pipeline: { gate: "on-destructive", approval: "ledger", excludeAuthor: true, engineSetup: DEFAULT_SETUP, image: publishedImage("pulumi") },
@@ -64,6 +64,8 @@ describe("plywood.yml", () => {
 
   it("maps locks.when up and locks.grain stack to ci.locks apply and ci.lockGrain target", () => {
     expect(toChantSettings(parseConfig("locks: { when: up, grain: stack }")).ci).toMatchObject({ locks: "apply", lockGrain: "target" });
+    // Written out, the default before stays in force.
+    expect(toChantSettings(parseConfig("locks: { when: preview }")).ci.locks).toBe("plan");
   });
 
   it("maps apply.when pull-request to apply-before-merge, with every requirement by default", () => {

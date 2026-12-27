@@ -173,8 +173,10 @@ describe("plywood check", () => {
 
 describe("plywood ci", () => {
   it("has a preview job, and lock jobs when locks are taken at preview", () => {
-    expect(pipelineShape({}, "github", undefined)).toEqual({ jobs: ["plan", "lock", "unlock"], applyBeforeMerge: false, waves: false, locks: "plan" });
+    expect(pipelineShape({}, "github", undefined)).toEqual({ jobs: ["plan"], applyBeforeMerge: false, waves: false });
     expect(pipelineShape({}, "gitlab", undefined)).toEqual({ jobs: ["plan"], applyBeforeMerge: false, waves: false });
+    // locks.when: preview, the default before, keeps the lock jobs and their comments.
+    for (const forge of ["github", "forgejo"] as const) expect(pipelineShape({ locks: { when: "preview" } }, forge, undefined)).toEqual({ jobs: ["plan", "lock", "unlock"], applyBeforeMerge: false, waves: false, locks: "plan" });
     expect(pipelineShape({ apply: { when: "pull-request" } }, "github", undefined).jobs).toContain("apply");
     expect(pipelineShape({ locks: { when: "up" } }, "github", {}).jobs).toEqual(["plan", "apply"]);
   });
@@ -188,17 +190,14 @@ describe("plywood ci", () => {
     const refused = configCheck(written.cwd);
     expect(refused.ok).toBe(false);
     expect(refused.lines.join("\n")).toContain("Set locks.when: up");
-    // With the key left out, the settings say when the locks are taken there.
-    const unset = configCheck(repo("forge: { kind: gitlab }\n"));
-    expect(unset.ok).toBe(true);
-    expect(unset.lines.join("\n")).toMatch(/locks\.when {3}up: GitLab runs no pipeline/);
-    expect(configCheck(repo("forge: { kind: github }\n")).lines.join("\n")).toMatch(/locks\.when {3}preview \(ci\.locks plan\)/);
+    for (const kind of ["gitlab", "github"]) expect(configCheck(repo(`forge: { kind: ${kind} }\n`)).lines.join("\n")).toMatch(/locks\.when {3}up \(ci\.locks apply\)/);
+    expect(configCheck(repo("forge: { kind: github }\nlocks: { when: preview }\n")).lines.join("\n")).toMatch(/locks\.when {3}preview \(ci\.locks plan\)/);
   });
 
   it("checks the words against productPipelineJobs, then has chant's product plan generator write the file", async () => {
     const chant = fakeChant();
     setChantProductForTests(chant.api);
-    const dir = repo();
+    const dir = repo("locks: { when: preview }\n");
     expect(await ci(["--forge", "forgejo"], false, EXIT, io(dir))).toBe(0);
     expect(chant.pipelines).toHaveLength(1);
     expect(chant.pipelines[0]!.options).toMatchObject({ locks: "plan", words: { commands: { preview: "plan", lock: "lock", unlock: "unlock" } } });

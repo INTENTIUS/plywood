@@ -64,7 +64,7 @@ import { applyRuntimeOf, wavesApplyOf } from "./config/apply";
 import { gateOf, involvedOf, previewOf, wavesApprovalOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { evidenceOf } from "./config/evidence";
-import { LOCK_GRAIN_OF, lockGrainFor, locksWhenOn, previewLocksRefused } from "./config/locks";
+import { LOCK_GRAIN_OF, lockGrainFor, previewLocksRefused } from "./config/locks";
 import { checkConfig, CONFIG_NAMES, loadConfig, parseConfig, type PlywoodConfig } from "./config/index";
 import { FORGES } from "./config/routing";
 import { planEnvironment, promotionOf, promotionTargets, stageGates, stageTargetsOf } from "./config/promotion";
@@ -428,8 +428,6 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(workflowText(root, forge.kind), doc)?.lines ?? []));
   const refusedLocks = previewLocksRefused(doc, forge.kind);
   if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
-  const noPreviewLocks = locksWhenOn(doc, forge.kind).why;
-  if (noPreviewLocks) notes.push(`locks are taken by an update while it runs, not at the preview: ${noPreviewLocks}`);
   const settings: ChantSettings = toChantSettings(config);
   // Review stacks (plywood#15, chant#4609): ci.prEnvironment's project/stack template and the step's reviewSuffix only on a lexicon that runs them end to end.
   const reviewSuffix = config.doc.review_stacks !== undefined ? reviewSuffixOf(settings.pipeline.reviewStackName) : undefined;

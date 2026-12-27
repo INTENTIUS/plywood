@@ -12,7 +12,7 @@ stacks:
 promotion: [dev, prod-us]
 gate: on-destructive
 apply: { when: release }
-locks: { when: preview }
+locks: { when: up }
 policy: { path: policy/, packs: [policy/aws-guard] }
 drift: { schedule: "0 6 * * *" }
 ```
@@ -41,7 +41,7 @@ drift: { schedule: "0 6 * * *" }
 | `apply.runtime.secrets` | `[FLY_API_TOKEN]` on `fly`, else none | the secrets that start a machine, by name; the jobs that start one are the only ones given them, each under its own name |
 | `apply.runtime.issuer` | none | with `fly` or `k8s`, the issuer of the machine's token: `https://oidc.fly.io/<organization>`, or the cluster's. `config identities` prints it and `forge check` compares it |
 | `apply.runtime.role` | none | with `aws`, the role the jobs that start a CodeBuild build take, by its ARN |
-| `locks.when` | `preview` | `preview`, from the first preview, or `up`, from an update before merge or a `/plywood lock` comment. On GitLab an update takes the locks while it runs, and `preview` is refused |
+| `locks.when` | `up` | `up`, when an update runs, or `preview`, at a pull request's first preview. `preview` adds the lock jobs, their `plywood/lock` status and the `/plywood lock` and `/plywood unlock` comments; on GitLab it is refused |
 | `locks.grain` | `resource` on plunge, `stack` on stock Pulumi | `resource` or `stack` |
 | `policy.path` | none | the directory of Rego rules: `deny_*` denies, `hold_*` waits for a person, `warn_*` is a note line |
 | `policy.engine` | `conftest` | `conftest` or `opa`, the result shape the rules' engine prints; a hold needs `opa` |

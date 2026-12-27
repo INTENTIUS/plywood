@@ -14,7 +14,7 @@ import { approvalOf, gateOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
 import { LATER_KEYS } from "./config/later";
-import { LOCK_GRAIN_OF, CI_LOCKS_OF, lockGrainFor, locksOf, locksWhenOn, previewLocksRefused } from "./config/locks";
+import { LOCK_GRAIN_OF, CI_LOCKS_OF, lockGrainFor, locksOf, previewLocksRefused } from "./config/locks";
 import { LOCK_GRAIN_WORDS } from "./words";
 import { chantPolicyOf, policyPacksOf } from "./config/policy";
 import { isObject, type RawConfig } from "./config/types";
@@ -56,14 +56,13 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
   const doc = config.doc;
   const engine = engineOf(doc);
   const locks = locksOf(doc);
-  const taken = locksWhenOn(doc, forge);
   const later = Object.keys(doc).filter((k) => k in LATER_KEYS);
   const settings = {
     engine: engine?.engine ?? null,
     applyWhen: applyWhenOf(doc),
     gate: gateOf(doc),
     approval: approvalOf(doc),
-    locksWhen: taken.when,
+    locksWhen: locks.when,
     lockGrain: lockGrainFor(doc, engine?.engine),
   };
   // plywood#192: the workflows `plywood ci` writes next would deliver otherwise than the committed ones.
@@ -74,7 +73,7 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
     `  apply.when   ${settings.applyWhen}${whyWhen(doc)}`,
     `  gate         ${settings.gate}`,
     `  approval     ${settings.approval}`,
-    `  locks.when   ${taken.why ? `${taken.when}: ${taken.why}` : `${taken.when} (ci.locks ${CI_LOCKS_OF[taken.when]})`}`,
+    `  locks.when   ${locks.when} (ci.locks ${CI_LOCKS_OF[locks.when]})`,
     `  locks.grain  ${locks.grain ? `${locks.grain} (ci.lockGrain ${LOCK_GRAIN_OF[locks.grain]})` : LOCK_GRAIN_WORDS.perEngine(engine?.engine)}`,
     `  policy       ${policyLine(doc)}`,
     ...(later.length ? [`  read as written, not yet passed to chant: ${later.join(", ")}`] : []),

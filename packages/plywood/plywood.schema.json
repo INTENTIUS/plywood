@@ -252,8 +252,8 @@
             "preview",
             "up"
           ],
-          "default": "preview",
-          "description": "preview, from the first preview, or up, from an update before merge or a /plywood lock comment."
+          "default": "up",
+          "description": "up, when an update runs, or preview, from the first preview. An update before merge holds them until the pull request merges or closes."
         },
         "grain": {
           "type": "string",

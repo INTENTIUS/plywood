@@ -28,7 +28,7 @@ import { DEFAULT_APPROVAL, DEFAULT_GATE, quorumOf, RULES_DEFAULT_APPROVAL } from
 import { DEFAULT_KEY_ENV } from "./config/agents";
 import { DEFAULT_DRIFT_RESPONSE } from "./config/drift";
 import { plywoodSchema } from "./config/index";
-import { DEFAULT_LOCKS_WHEN } from "./config/locks";
+import { defaultLocksWhen } from "./config/locks";
 import { templatesOf } from "./config/packages";
 import { NEW_REPLAN_JOB } from "./config/replan-job";
 import { main } from "./cli";
@@ -228,7 +228,7 @@ export const declaration: ProductDeclaration = {
     "apply.when": applyWhenOf(config),
     "apply.merge": "manual",
     "promote.approval": DEFAULT_PROMOTE_APPROVAL,
-    "locks.when": DEFAULT_LOCKS_WHEN,
+    "locks.when": defaultLocksWhen(),
     "policy.engine": "conftest",
     ...Object.fromEntries(Object.entries(CHANT_RESPOND_DEFAULTS).map(([k, v]) => [`respond.${k}`, v])),
     "respond.drift": DEFAULT_DRIFT_RESPONSE,

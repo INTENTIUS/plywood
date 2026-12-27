@@ -27,4 +27,4 @@ The update job runs the pull request's preview from its head in one job, under t
 
 `apply.requires` lists fewer of them. Merge once the update is done; nothing updates again on merge.
 
-The pull request holds its locks for its whole life, and lets go of them when it merges or closes.
+The pull request takes its locks when it updates, and lets go of them when it merges or closes. `locks.when: preview` takes them from its first preview.

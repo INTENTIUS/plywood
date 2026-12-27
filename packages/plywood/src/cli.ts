@@ -16,6 +16,8 @@
  */
 import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
 import { productDefault } from "@intentius/chant/product/defaults";
+import { dirname, resolve } from "node:path";
+import { findConfig } from "./config/index";
 import { configCheck } from "./config-check";
 import { EXIT, exitLines, type ExitTable } from "./exit-codes";
 import { action } from "./actions";
@@ -195,6 +197,18 @@ export function helpText(): string {
 // chant fills the names with the plan and apply stages' words, the two plywood sets.
 const OLDER_NAMES: readonly ProductNameAlias[] = productAliases(PRODUCT, PRODUCT_WORDS as unknown as Parameters<typeof productAliases>[1]).filter((a) => !a.name.startsWith("approve "));
 
+/** The commands that read no plywood.yml, or name the one they read themselves. */
+const NAMES_ITS_OWN_CONFIG: readonly string[] = ["init", "import", "config", "tips", "upgrade", "view", "mcp", "guard"];
+
+/** The config file a command reads from a directory above `cwd`, which the command says; undefined when it is in `cwd`, named with a flag, or not read. */
+function configAbove(args: readonly string[], cwd: string): string | undefined {
+  const verb = args[0]!;
+  const reads = VERBS.some((v) => v.verb === verb) || (CHANT_PASSTHROUGH as readonly string[]).includes(verb);
+  if (!reads || NAMES_ITS_OWN_CONFIG.includes(verb) || args.includes("--config")) return undefined;
+  const file = findConfig(cwd);
+  return file !== undefined && dirname(file) !== resolve(cwd) ? file : undefined;
+}
+
 /** Runs one command line (without the node and script arguments) and returns its exit code. */
 export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const table = EXIT;
@@ -220,6 +234,8 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const stageIo: StageIo = { out: io.out, err: io.err, cwd: process.cwd(), env: process.env };
   // plywood.yml's telemetry as chant's OTEL_* variables, before the first call into chant (plywood#20).
   if (verb !== "config" && verb !== "init" && verb !== "import" && verb !== "tips" && verb !== "upgrade" && verb !== "view") await applyTelemetry(stageIo.cwd, stageIo.env);
+  const above = configAbove(args, stageIo.cwd);
+  if (above !== undefined) io.err(`${PRODUCT}: reading ${above}`);
   if (verb === "audit") return audit(args.slice(1), json, table, stageIo);
   if (verb === "config" && args[1] === "identities") return configIdentities(args.slice(2), json, table, stageIo);
   if (verb === "config") return config(args.slice(1), table, emit);

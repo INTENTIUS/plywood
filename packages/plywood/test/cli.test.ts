@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { CHANT_DEFAULTS } from "./chant-defaults";
 import { join } from "node:path";
@@ -36,6 +36,26 @@ describe("plywood CLI", () => {
     const json = capture();
     expect(await main(["--json"], json)).toBe(1);
     expect(JSON.parse(json.stdout[0]!)).toMatchObject({ command: "help", ok: false, exitCode: 1 });
+  });
+
+  it("names the plywood.yml it reads from a directory above, and says nothing of one beside it", async () => {
+    // The process's own path, which a temp directory's may be a link to.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plywood-above-")));
+    mkdirSync(join(root, ".git"));
+    mkdirSync(join(root, "infra"));
+    writeFileSync(join(root, "plywood.yml"), "forge: github\n");
+    const was = process.cwd();
+    const said = async (dir: string, ...argv: string[]) => {
+      process.chdir(dir);
+      const io = capture();
+      await main(argv, io).finally(() => process.chdir(was));
+      return [...io.stderr, ...io.stdout];
+    };
+    const line = `plywood: reading ${join(root, "plywood.yml")}`;
+    expect(await said(join(root, "infra"), "override")).toContain(line);
+    expect(await said(root, "override")).not.toContain(line);
+    // config check names the file in its answer.
+    expect((await said(join(root, "infra"), "config", "check"))[0]!.split("\n")[0]).toBe(`${join(root, "plywood.yml")}: ok`);
   });
 
   it("lists each exit code of chant's table in --help", () => {

@@ -29,7 +29,7 @@ A reached limit or a failed model run leaves the diff in the comment with a note
 
 With `apply.when: pull-request` the update runs the pull request's code, so its job holds no model key. It hands a refused plan to two more jobs. `apply-model` checks nothing out and holds the key in one step. `apply-summary` writes the comment from the target branch's commit.
 
-`apply-model` runs in the job image and skips the pipeline's setup steps, so the image has to hold the model command. The default command runs through `npx`, which plywood's images and `node:22` carry, and downloads Claude Code from the npm registry. For a `command` of your own, set `image` to an image that holds it.
+`apply-model` runs in the job image and skips the pipeline's setup steps, so the image has to hold the model command. The default command starts Claude Code with `npx`. Both `node:22` and plywood's images carry it. For a `command` of your own, set `image` to an image that holds it.
 
 The description check asks a decide service. Name a `decide.backends` entry of `chant.config.ts` and its pinned model:
 

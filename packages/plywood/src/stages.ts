@@ -50,7 +50,7 @@ import { requireRefuses } from "./package-trust";
 import { waveMovedLine } from "./refusals";
 import { writeReviewJobs } from "./agents";
 import { AGENT_OP, chantAgentOptions, writeAgentJobs } from "./agent-jobs";
-import { agentOf } from "./config/agents";
+import { agentOf, modelKeysOptions } from "./config/agents";
 import { plywoodCommits, writeCommitJobs } from "./commit-jobs";
 import { commentAllowFor } from "./config/comment-allow";
 import { commitOf } from "./config/drift";
@@ -539,10 +539,13 @@ export function repositoryUses(doc: RawConfig, image: string | undefined): NonNu
   return { applyBeforeMerge: applyWhenOf(doc) === "pull-request", reviewStacks: doc.review_stacks !== undefined, ...(image ? { image } : {}) };
 }
 
-/** The jobs beside the waves of a plan that runs them on merge: the stale marking, and the job after each wave that posts `plywood/up` on the merged commit (chant#4987). */
-export function mergeJobsOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "staleNotes" | "applyStatus"> {
-  const { staleNotes, applyStatus } = plan.jobs.waves?.pipeline ?? {};
-  return { ...(staleNotes ? { staleNotes } : {}), ...(applyStatus ? { applyStatus } : {}) };
+/**
+ * The jobs beside the waves of a plan that runs them on merge: the stale marking, and the job after each wave that posts `plywood/up` on the merged commit (chant#4987).
+ * With them, on GitLab, the model keys the wave jobs unset.
+ */
+export function mergeJobsOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "staleNotes" | "applyStatus" | "modelKeys"> {
+  const { staleNotes, applyStatus, modelKeys } = plan.jobs.waves?.pipeline ?? {};
+  return { ...(staleNotes ? { staleNotes } : {}), ...(applyStatus ? { applyStatus } : {}), ...(modelKeys ? { modelKeys } : {}) };
 }
 
 /** On GitLab, the note poll's schedule, which the waves' resume job leaves to the poll. */
@@ -644,6 +647,8 @@ export function workflowPlan(
     ...(pipeline.evidence ? { evidence: pipeline.evidence, refGateStatus: true } : {}),
     // The check hooks run in a job of their own on every pull request; with evidence it signs each one that passed (chant#4964).
     checkJob: true,
+    // GitLab hands a CI/CD variable to every job, so chant has each job that runs the merge request's code unset the model keys.
+    ...modelKeysOptions(doc, forge),
     ...(opts.engine?.image ? { image: opts.engine.image } : {}),
     ...(opts.engine?.beforeScript?.length ? { beforeScript: opts.engine.beforeScript } : {}),
   };

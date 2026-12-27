@@ -75,6 +75,8 @@ export interface WavesEngine {
   recordPlans?: { cloud: CloudTradeSpec };
   /** On GitLab, the note poll's schedule, which starts no resume job, from productPipelineJobs. */
   noteSchedule?: { variable: string; value: string };
+  /** On GitLab, the CI/CD variables holding model keys, which each wave job unsets, from productPipelineJobs (src/config/agents.ts `modelKeysOptions`). */
+  modelKeys?: readonly string[];
 }
 
 /** The waves jobs' image and lines from plywood's pipeline settings, as the review and drift jobs take them. */
@@ -85,7 +87,7 @@ export function wavesEngine(pipeline: { image?: string; engineSetup?: string[]; 
 
 /** The spec file's text: the bare spec, or `{ waves, options }` when there is an image, a line or a runner identity to hand chant's generator. */
 export function wavesSpecText(spec: unknown, engine: WavesEngine = {}): string {
-  const options = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}), ...(engine.evidence ? { evidence: engine.evidence } : {}), ...(engine.agentFacts ? { agentFacts: engine.agentFacts } : {}), ...(engine.staleNotes ? { staleNotes: engine.staleNotes } : {}), ...(engine.applyStatus ? { applyStatus: engine.applyStatus } : {}), ...(engine.recordPlans ? { recordPlans: engine.recordPlans } : {}), ...(engine.noteSchedule ? { noteSchedule: engine.noteSchedule } : {}) };
+  const options = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}), ...(engine.evidence ? { evidence: engine.evidence } : {}), ...(engine.agentFacts ? { agentFacts: engine.agentFacts } : {}), ...(engine.staleNotes ? { staleNotes: engine.staleNotes } : {}), ...(engine.applyStatus ? { applyStatus: engine.applyStatus } : {}), ...(engine.recordPlans ? { recordPlans: engine.recordPlans } : {}), ...(engine.noteSchedule ? { noteSchedule: engine.noteSchedule } : {}), ...(engine.modelKeys?.length ? { modelKeys: engine.modelKeys } : {}) };
   return JSON.stringify(Object.keys(options).length ? { waves: spec, options } : spec, null, 2) + "\n";
 }
 

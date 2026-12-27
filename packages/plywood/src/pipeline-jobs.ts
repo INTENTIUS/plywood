@@ -27,7 +27,7 @@ import type { OpWavesSpec } from "@intentius/chant/op";
 import type { PipelineGenerateOptions } from "@intentius/chant/pipeline/generate";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
-import { agentOf } from "./config/agents";
+import { agentOf, modelKeysOptions } from "./config/agents";
 import { applyRuntimeOf, applyWhenOf, sharedProfileProblem } from "./config/apply";
 import { ciRiskOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
@@ -188,6 +188,7 @@ export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "sett
     ...(ciRiskOf(i.doc)?.questions ? { promoteReviewRead: {} } : {}),
     // The note poll's schedule starts no recheck and no control dispatch.
     ...(i.forge === "gitlab" ? { noteSchedule: { ...NOTE_SCHEDULE } } : {}),
+    ...modelKeysOptions(i.doc, i.forge),
   };
 }
 

@@ -25,7 +25,7 @@ import { dirname, join } from "node:path";
 import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
-import { agentOf, type AgentCaps, type AgentSettings } from "./config/agents";
+import { agentOf, modelKeysOptions, type AgentCaps, type AgentSettings } from "./config/agents";
 import { commentAllowFor } from "./config/comment-allow";
 import { CONFIG_NAMES, type RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
@@ -138,6 +138,7 @@ export function agentOpSpec(spec: ScheduledOpSpec, doc: RawConfig, forge: ForgeK
       ...ownOpsFile(forge, spec.name),
       ...(engine.beforeScript ? { beforeScript: engine.beforeScript } : {}),
       ...(engine.image ? { image: engine.image } : {}),
+      ...modelKeysOptions(doc, forge),
     },
   };
 }

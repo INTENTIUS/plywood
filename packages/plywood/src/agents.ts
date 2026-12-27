@@ -36,7 +36,7 @@ import { appRows, requestApp, templateRows, templatesCatalog, templatesContext }
 import { toChantSettings } from "./chant-config";
 import { type ChantProduct, type ForgeKind } from "./chant-product";
 import { configCheck } from "./config-check";
-import { reviewOf } from "./config/agents";
+import { modelKeysOptions, reviewOf } from "./config/agents";
 import { findConfig, loadConfig, type RawConfig } from "./config/index";
 import { stacksOf } from "./config/stacks";
 import { isObject } from "./config/types";
@@ -271,6 +271,7 @@ export function reviewOpSpec(doc: RawConfig, forge: ForgeKind = "github"): { ops
       ...ownOpsFile(forge, REVIEW_OP),
       ...(engine.beforeScript ? { beforeScript: engine.beforeScript } : {}),
       ...(engine.image ? { image: engine.image } : {}),
+      ...modelKeysOptions(doc, forge),
     },
   };
 }
@@ -301,7 +302,7 @@ export async function writeReviewJobs(chant: ChantProduct, forge: ForgeKind, doc
   const r = reviewOf(doc)!;
   const [from, reach] =
     forge === "gitlab"
-      ? ["CI/CD variable", "GitLab gives a CI/CD variable to every job, the preview jobs too; the review job unsets it before the pull request's code runs"]
+      ? ["CI/CD variable", "GitLab gives a CI/CD variable to every job; the review job, the preview jobs and the other jobs that run the pull request's code unset it first"]
       : ["secret", "No job that runs the pull request's code holds it"];
   io.err(`${PRODUCT} ci: the ${REVIEW_OP}-model job reads the model's key from the ${from} ${r.keyEnv}; set it. ${reach}`);
   if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab the note job runs on the default branch with CHANT_REVIEW_NOTES=1 from a pipeline schedule, and posts with a protected CHANT_FORGE_TOKEN`);

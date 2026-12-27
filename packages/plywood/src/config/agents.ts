@@ -196,6 +196,20 @@ export function waveSummaryOf(doc: RawConfig): ChantWaveSummary | undefined {
   };
 }
 
+/**
+ * chant's `modelKeys` for a generator of `forge`: the CI/CD variables holding
+ * the keys of the review, the agents and the refused-wave summary. Each GitLab
+ * job that runs a merge request's code unsets them first. GitHub and Forgejo
+ * hand a secret to the step that names it, so they get none.
+ */
+export function modelKeysOptions(doc: RawConfig, forge: "github" | "gitlab" | "forgejo" | undefined): { modelKeys?: string[] } {
+  if (forge !== "gitlab") return {};
+  const summary = waveSummaryOf(doc);
+  const keys = [reviewOf(doc)?.keyEnv, agentOf(doc)?.keyEnv, summary ? (summary.keyEnv ?? DEFAULT_KEY_ENV) : undefined];
+  const modelKeys = [...new Set(keys.filter((k): k is string => k !== undefined))];
+  return modelKeys.length > 0 ? { modelKeys } : {};
+}
+
 function waveRefusedCheck(doc: RawConfig, s: unknown): ConfigProblem[] {
   const out: ConfigProblem[] = [];
   if (!isObject(s)) return [error("agent.wave-refused", "is a mapping of command, key_secret, timeout, max_runs and max_cost_usd")];

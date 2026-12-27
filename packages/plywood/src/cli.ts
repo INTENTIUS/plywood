@@ -15,6 +15,7 @@
  * place of the text.
  */
 import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
+import { productDefault } from "@intentius/chant/product/defaults";
 import { configCheck } from "./config-check";
 import { EXIT, exitLines, type ExitTable } from "./exit-codes";
 import { action } from "./actions";
@@ -207,8 +208,10 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   };
 
   if (verb === undefined || verb === "--help" || verb === "-h" || verb === "help") {
-    emit("help", table.done, { verbs: VERBS }, helpText());
-    return table.done;
+    // Asked for, the help is the answer. With no command nothing was asked, and a script that lost its arguments must not pass.
+    const code = verb === undefined ? productDefault<number>("exit.no arguments", PRODUCT)! : table.done;
+    emit("help", code, { verbs: VERBS }, helpText());
+    return code;
   }
   if (verb === "--version" || verb === "-v") {
     emit("version", table.done, { version: VERSION, exitCodes: "chant" }, VERSION);

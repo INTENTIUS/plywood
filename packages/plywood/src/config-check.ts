@@ -3,10 +3,13 @@
  * prints each problem, and for a clean config the settings in force: the
  * engine plywood.yml names, when an update runs, the gate, the approval mode,
  * and when locks are taken at which grain, and whether the next `plywood ci`
- * changes how the repository delivers (src/delivery.ts). `--json` prints the chant
- * settings plywood would hand chant as well.
+ * changes how the repository delivers (src/delivery.ts), and one line for
+ * each default that moved for a setting the file leaves out. `--json` prints
+ * the chant settings plywood would hand chant as well.
  */
 import { dirname } from "node:path";
+import { resolveProductWords } from "@intentius/chant/ci-product-words";
+import { movedProductDefaults } from "@intentius/chant/product/defaults";
 import { toChantSettings } from "./chant-config";
 import { applyWhenOf } from "./config/apply";
 import { deliveryChange } from "./delivery";
@@ -22,7 +25,7 @@ import { detectForge, repoRoot } from "./init/detect";
 import type { ForgeKind } from "./chant-product";
 import { crossEnvironmentReads, sharedIdentities, sharedRunner } from "./sharing";
 import type { StackEdge } from "./stack-order";
-import { PRODUCT } from "./words";
+import { PRODUCT, PRODUCT_WORDS } from "./words";
 
 export interface ConfigCheckResult {
   ok: boolean;
@@ -67,6 +70,8 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
   };
   // plywood#192: the workflows `plywood ci` writes next would deliver otherwise than the committed ones.
   const change = deliveryChange(dirname(path), doc);
+  // chant's defaults that moved for a setting this file leaves out.
+  const moved = movedProductDefaults(vocabularyView(config), { words: resolveProductWords(PRODUCT_WORDS), ...(forge ? { forge } : {}) });
   lines.push(
     `${path}: ok`,
     `  engine       ${engine ? `${engine.engine} (${engine.because})` : "not set here; chant reads PULUMI_BACKEND_URL, then Pulumi.yaml"}`,
@@ -78,8 +83,15 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
     `  policy       ${policyLine(doc)}`,
     ...(later.length ? [`  read as written, not yet passed to chant: ${later.join(", ")}`] : []),
     ...(change ? [`the next '${PRODUCT} ci' changes how this repository delivers`, ...change.lines] : []),
+    ...moved.map((m) => m.notice),
   );
-  return { ok: true, lines, envelope: { file: path, problems, settings, ...(change ? { delivery: change } : {}), chant: toChantSettings(config) } };
+  return { ok: true, lines, envelope: { file: path, problems, settings, ...(change ? { delivery: change } : {}), ...(moved.length ? { moved } : {}), chant: toChantSettings(config) } };
+}
+
+/** plywood.yml in the vocabulary's spelling, which chant reads the settings a file leaves out by: `ephemeral` for the block's earlier name. */
+function vocabularyView(config: PlywoodConfig): RawConfig {
+  const { review_stacks, ...rest } = config.written ?? config.doc;
+  return review_stacks === undefined ? rest : { ephemeral: review_stacks, ...rest };
 }
 
 /** Why `apply.when` has its value where plywood.yml leaves it out. */

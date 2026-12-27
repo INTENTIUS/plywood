@@ -54,6 +54,16 @@ describe("plywood CLI", () => {
     const line = "plywood: using ../plywood.yml";
     expect(await said(join(root, "infra"), "override")).toContain(line);
     expect(await said(root, "override")).not.toContain(line);
+    for (const argv of [["promote"], ["query", "audit"], ["audit", "record"], ["forge", "check", "--forge", "none"], ["view", "--publish"]]) expect(await said(join(root, "infra"), ...argv), argv.join(" ")).toContain(line);
+    // These name the file themselves or read none.
+    for (const argv of [["tips"], ["config", "check"], ["config", "identities"], ["view", "--port"], ["guard"], ["estate", "--file"]]) expect(await said(join(root, "infra"), ...argv), argv.join(" ")).not.toContain(line);
+    // plywood.yml is read where both names are, and a file above a directory outside a repository is not.
+    writeFileSync(join(root, "plywood.yaml"), "forge: gitlab\n");
+    expect(await said(join(root, "infra"), "override")).toContain(line);
+    const stray = realpathSync(mkdtempSync(join(tmpdir(), "plywood-stray-")));
+    mkdirSync(join(stray, "infra"));
+    writeFileSync(join(stray, "plywood.yml"), "forge: github\n");
+    expect(await said(join(stray, "infra"), "override")).not.toContain(line);
     // config check names the file in its answer.
     expect((await said(join(root, "infra"), "config", "check"))[0]!.split("\n")[0]).toBe(`${join(root, "plywood.yml")}: ok`);
   });

@@ -8,8 +8,8 @@
  * they translate (stacks before engine, which fills each stack's engine;
  * images after routing, since it reads each stack's engine and the forge).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { findProductConfig, type FoundProductConfig } from "@intentius/chant/product/config-lookup";
 import { parseYAML } from "@intentius/chant/yaml";
 import { agents } from "./agents";
 import { apply } from "./apply";
@@ -71,20 +71,18 @@ export function knownKeys(): Set<string> {
 
 /**
  * The nearest plywood.yml from `dir` up to the repository root (the first
- * directory holding `.git`), as chant's pulumi lexicon searches.
+ * directory holding `.git`), as chant finds every CI product's: outside a
+ * repository only `dir` itself is looked in. `notice` is the line a command
+ * prints for a file above `dir`. A directory with both names reads
+ * plywood.yml, as it always has.
  */
+export function lookupConfig(dir: string): FoundProductConfig | undefined {
+  return findProductConfig(dir, { names: CONFIG_NAMES, product: "plywood", several: "first" });
+}
+
+/** {@link lookupConfig}'s file. */
 export function findConfig(dir: string): string | undefined {
-  let cur = resolve(dir);
-  for (let depth = 0; depth < 32; depth++) {
-    for (const name of CONFIG_NAMES) {
-      const file = join(cur, name);
-      if (existsSync(file)) return file;
-    }
-    const parent = dirname(cur);
-    if (existsSync(join(cur, ".git")) || parent === cur) return undefined;
-    cur = parent;
-  }
-  return undefined;
+  return lookupConfig(dir)?.path;
 }
 
 /** Parses plywood.yml text. An empty file is an empty config; a file that is not a mapping is refused. */

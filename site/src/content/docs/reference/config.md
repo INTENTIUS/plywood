@@ -3,7 +3,7 @@ title: 'Configuration'
 description: 'Each key of the config file, with its default value.'
 ---
 
-plywood reads the nearest `plywood.yml` (or `plywood.yaml`) in the working directory or a directory above it, stopping at the repository root. A command that reads one from a directory above names the file on stderr. `plywood config check` checks it and prints the settings in force, and `plywood.schema.json` in the package is its JSON schema.
+plywood reads the nearest `plywood.yml` (or `plywood.yaml`) in the working directory or a directory above it, stopping at the repository root. Outside a repository it reads the working directory's own. A command that reads one from a directory above names the file on stderr. `plywood config check` checks it and prints the settings in force, and `plywood.schema.json` in the package is its JSON schema.
 
 ```yaml
 stacks:

@@ -127,7 +127,7 @@ export async function readCatalog(registry: string, o: CatalogRead): Promise<Rel
 // ── packages.require ─────────────────────────────────────────────────────────
 
 /**
- * Every path plywood would find its config at from `start`, as `findConfig`
+ * Every path plywood would find its config at from `start`, as `lookupConfig`
  * looks: both names, in each directory up to the repository's root. A pull
  * request that renames, moves or deletes the file leaves the base's at one
  * of them.

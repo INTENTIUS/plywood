@@ -158,6 +158,16 @@ describe("the root file", () => {
     }
   }, 120_000);
 
+  it("keeps one order of the stages from init to ci, with the waves' control job and the agent's jobs", async () => {
+    const { dir, again } = await repo("control: github.com/acme/control\napply: { when: merge }\nagent: { comment: true, max_runs: 3 }\n");
+    await again("ci");
+    const file = join(dir, ".gitlab-ci.yml");
+    const before = readFileSync(file, "utf8");
+    expect(stagesOf(dir)).toEqual(expect.arrayContaining(["control", "ops"]));
+    await again("ci");
+    expect(readFileSync(file, "utf8")).toBe(before);
+  }, 120_000);
+
   it("gains the stages of a root that held the include alone", async () => {
     const { dir, again } = await repo(DRIFT);
     const file = join(dir, ".gitlab-ci.yml");

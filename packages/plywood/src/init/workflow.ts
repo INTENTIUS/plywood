@@ -133,6 +133,15 @@ export interface WriteWorkflowResult {
   error?: string;
 }
 
+/**
+ * `options` with the waves as they are written, their control job among them.
+ * chant reads the waves' stages from it for GitLab's root, whose list keeps
+ * the order it was first written in, so `init` and `ci` have to give the same.
+ */
+export function withWrittenWaves(options: WorkflowOptions, written: WorkflowOptions["waves"]): WorkflowOptions {
+  return options.waves !== undefined && written !== undefined ? { ...options, waves: written } : options;
+}
+
 /** A file GitLab's root includes by `local:`, by its path from the repository's root, or undefined when the repository has none there. */
 export function localInclude(root: string, path: string): string | undefined {
   const at = join(root, path);

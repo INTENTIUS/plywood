@@ -98,7 +98,7 @@ import {
   workspaceDeclaration,
   type InitStack,
 } from "./init/render";
-import { committedWorkflow, repositoryPipeline, writeWorkflow } from "./init/workflow";
+import { committedWorkflow, repositoryPipeline, withWrittenWaves, writeWorkflow } from "./init/workflow";
 import { reviewSuffixOf } from "./review-stacks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
 import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, mergeJobsOf, noteScheduleOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
@@ -731,7 +731,7 @@ async function workflowStep(
   if (opts.dryRun) return [...out, { file: output, status: "skipped", note: "--dry-run: chant's generator was not run" }];
   /** The pull request workflow; false when chant's generator refused it. */
   const pullRequest = async (): Promise<boolean> => {
-    const written = await writeWorkflow({ root, forge, env, output, options: plan.options });
+    const written = await writeWorkflow({ root, forge, env, output, options: withWrittenWaves(plan.options, waveJobs?.spec) });
     if (written.status === "failed") {
       out.push({ file: output, status: "failed", note: `chant's generator refused, and any file there before is as it was: ${written.error}` });
       return false;

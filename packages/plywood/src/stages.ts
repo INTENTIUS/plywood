@@ -43,7 +43,7 @@ import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
-import { committedWorkflow, repositoryPipeline, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
+import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
 import { unwrapWavesSpec, wavesEngine, writeWaveJobs } from "./waves-workflow";
 import { writeDriftJobs } from "./drift";
 import { requireRefuses } from "./package-trust";
@@ -480,7 +480,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       return table.done;
     };
     const pullRequest = async (): Promise<number> => {
-      const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });
+      const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: withWrittenWaves(plan.options, waveJobs?.spec) });
       const code = written.status === "failed" ? table.failed : table.done;
       if (!json && written.kept.length) io.err(`  kept your own: ${written.kept.join(", ")}`);
       if (written.root?.notice) io.err(written.root.notice);

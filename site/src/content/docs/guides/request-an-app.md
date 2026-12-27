@@ -69,16 +69,16 @@ In a repository that `plywood init` set up, the pull request also holds the file
 
 `--version` asks for one version; the newest active one is the default. `--app orders` adds an add-on to the app `orders`. `--inputs-file` reads the inputs from a JSON file and suits lists and maps.
 
-## Request from the forge
+## Start it from the forge
 
-With `templates` set, `npx plywood ci` writes a job that runs `plywood request`. A person starts it with a template and a name, and a form or a portal can start it through the forge's API.
+With `templates` set, `npx plywood ci` writes a job that does this on the forge. A person starts it with a template and a name, and a form or a portal can start it through the forge's API.
 
 | Forge | File | Start it with |
 |---|---|---|
 | GitHub, Forgejo | `plywood-request.yml` in the workflows directory | a dispatch with the inputs `template`, `version`, `name`, `inputs` and `app` |
 | GitLab | `plywood-request.gitlab-ci.yml` | a pipeline of the default branch with `CHANT_REQUEST_TEMPLATE`, `CHANT_REQUEST_NAME` and `CHANT_REQUEST_INPUTS` |
 
-`inputs` is one JSON object of the template's inputs. The pull request names the person who started the job.
+`inputs` is one JSON object of the template's inputs. The person who started the job is named in the description.
 
 The job runs from the default branch and holds no cloud identity, so `templates.registry` is an `https://` URL that serves the catalog. `packages.token_env` names the token for that URL.
 
@@ -88,7 +88,7 @@ templates:
   token_env: PLYWOOD_BOT_TOKEN
 ```
 
-`templates.token_env` names the secret with the token that pushes the branch and opens the pull request. Use a token of an app or a bot account that can write contents, pull requests and workflows. On GitHub and Forgejo the job's own token is the default. A pull request opened with it starts no workflow, so it gets its preview on the next push by a person. On GitLab the default is the CI/CD variable `GITLAB_TOKEN`: a project access token with the `api` and `write_repository` scopes. Scope it to the environment `plywood-request`.
+`templates.token_env` names the secret with the token that pushes the branch and opens the pull request. Use a token of an app or a bot account that can write contents, pull requests and workflows. On GitHub and Forgejo the job's own token is the default. That token starts no workflow, so the preview comes with the next push by a person. On GitLab the default is the CI/CD variable `GITLAB_TOKEN`: a project access token with the `api` and `write_repository` scopes. Scope it to the environment `plywood-request`.
 
 ## Secret inputs
 

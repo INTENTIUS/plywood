@@ -118,7 +118,7 @@ drift: { schedule: "0 6 * * *" }
 | `templates.registry` | `packages.registry` | the catalog that lists the [templates](/plywood/guides/request-an-app/) |
 | `templates.apps` | `apps/{name}` | where a requested app goes |
 | `templates.require` | `signed` | `signed` or `any`: the versions a request or an upgrade may name |
-| `templates.token_env` | the job's token; `GITLAB_TOKEN` on GitLab | the secret whose token the [request job](/plywood/guides/request-an-app/#request-from-the-forge) opens pull requests with |
+| `templates.token_env` | the job's token; `GITLAB_TOKEN` on GitLab | the secret whose token the [request job](/plywood/guides/request-an-app/#start-it-from-the-forge) opens pull requests with |
 | `rollouts.schedule` | off | the cron of the [rollout job](/plywood/guides/roll-out-a-package/#run-it-on-a-schedule), which `plywood ci` writes when this is set |
 | `rollouts.token_env` | the job's token; `GITLAB_TOKEN` on GitLab | the secret whose token the rollout job opens pull requests with |
 | `rollouts.watch` | none | the packages a newer release of which starts [a rollout](/plywood/guides/roll-out-a-package/), each a `package` with `follow` (default `patch` and `minor`) and `min_age` |

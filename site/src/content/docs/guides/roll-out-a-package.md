@@ -93,6 +93,6 @@ The [apps made from a template](/plywood/guides/request-an-app/) pin its version
 
 On your machine, git pushes to this repository with your own access.
 
-In the scheduled job, `rollouts.token_env` names the secret that holds the token. Use a token of an app or a bot account that can write contents and pull requests in each repository of the rollout. On GitHub and Forgejo the job's own token is the default. It reaches this repository alone, and a pull request opened with it starts no workflow. On GitLab the default is the CI/CD variable `GITLAB_TOKEN`, scoped to the environment `plywood-rollout`.
+In the scheduled job, `rollouts.token_env` names the secret that holds the token. Use a token of an app or a bot account that can write contents and pull requests in each repository of the rollout. The default on GitHub and Forgejo is the job's own token. It reaches this repository alone, and a pull request opened with it starts no workflow. GitLab's default is the CI/CD variable `GITLAB_TOKEN`, scoped to the environment `plywood-rollout`.
 
 The package manager that writes the lock file runs without this token, and without your cloud and Pulumi credentials. For a private registry, put its token in the package manager's own config, such as `~/.npmrc`.

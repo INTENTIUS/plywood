@@ -144,6 +144,7 @@ A repository that uses the packages names the catalog with `packages.registry`. 
 ```yaml
 packages:
   publish: s3://acme-packages/registry
+  list: { bucket: { path: ., source: github.com/acme/bucket } }
   attest: { key_secret: PACKAGE_KEY }
 ```
 
@@ -175,7 +176,7 @@ The certificates are checked against sigstore's trusted root, which you commit a
 - the publisher does not list that version, or has yanked it;
 - the signature is missing or does not match the key and the release.
 
-A package that no trusted publisher lists is left alone. The setting, the keys and the trusted root are read from the base commit, so the check holds when a pull request edits, renames or moves `plywood.yml`.
+A package that no trusted publisher lists is left alone. The setting and its keys are read from the base commit. The check therefore holds when a pull request edits or moves `plywood.yml`.
 
 The check covers the release's record in the catalog. The files your package manager installs are held by the hashes in your lock file.
 

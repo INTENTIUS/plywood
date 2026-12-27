@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { waveSummaryJobEnv } from "@intentius/chant/ci-respond-summary";
+import { parseYAML } from "@intentius/chant/yaml";
 import * as gateAudit from "@intentius/chant/lifecycle/gate-audit";
 import * as reportStore from "@intentius/chant/report-store";
 import { audit } from "../src/audit";
@@ -108,6 +109,22 @@ describe("respond.wave_refused: summary and agent.wave-refused", () => {
     expect(waveSummaryJobEnv("github", "summary", seen[0]!.waveSummary)).toMatchObject({ SUMMARY_KEY: "${{ secrets.SUMMARY_KEY }}", CHANT_WAVE_SUMMARY_MAX_RUNS: "4" });
     expect(waveSummaryJobEnv("github", "diff", seen[0]!.waveSummary)).toEqual({});
   });
+
+  it("keeps the key out of the update job before a merge, and gives it to apply-model", async () => {
+    const yml = `stacks:\n  shop/dev: {}\n${SUMMARY}agent:\n  wave-refused: { key_secret: SUMMARY_KEY }\napply: { when: pull-request }\n`;
+    const at = dir({ "plywood.yml": yml, "Pulumi.yaml": "name: shop\nruntime: yaml\n", "Pulumi.dev.yaml": "config: {}\n" });
+    const was = process.cwd();
+    process.chdir(at);
+    try {
+      expect(await ci(["--forge", "github"], false, EXIT, io(at).stageIo)).toBe(0);
+    } finally {
+      process.chdir(was);
+    }
+    const workflow = parseYAML(readFileSync(join(at, ".github/workflows/plywood.yml"), "utf8")) as { jobs: Record<string, unknown> };
+    expect(JSON.stringify(workflow.jobs.apply)).not.toContain("SUMMARY_KEY");
+    expect(JSON.stringify(workflow.jobs["apply-model"])).toContain("secrets.SUMMARY_KEY");
+    expect(JSON.stringify(workflow.jobs["apply-summary"])).toContain("components pr-post --refused");
+  }, 120_000);
 
   it("asks for no summary at the defaults, and for chant's own settings when only the mode is set", () => {
     expect(respondOptions(toChantSettings(parseConfig("respond:\n  wave_refused: diff\n")).pipeline, [])).not.toHaveProperty("waveSummary");

@@ -710,7 +710,8 @@ export function respondOptions(
   return {
     respond: responses,
     ...(decide ? { decide: { ...decide } } : {}),
-    // chant#5335: with `summary` the update jobs carry the model's settings and key; chant fills what is left out.
+    // chant#5335: with `summary` a wave job after the merge carries the model's settings and key, and before a merge
+    // `apply-model` does, apart from the job that runs the pull request's code. chant fills what is left out.
     ...(responses["wave-refused"] === "summary" ? { waveSummary: { ...(pipeline.waveSummary ?? {}) } } : {}),
   };
 }

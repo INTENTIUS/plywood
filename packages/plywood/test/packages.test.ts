@@ -9,8 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ReleaseCatalog } from "@intentius/chant/lifecycle/release-catalog";
 import { describe, expect, it } from "vitest";
-// chant ships its signing fake in the package and gives it no entry of its own.
-import { FAKE_FULCIO_URL, FAKE_GITHUB_ISSUER, FAKE_TSA_URL, githubClaims, sigstoreFake } from "../../../node_modules/@intentius/chant/dist/workspace/trust/keyless-fixture.js";
+import { FAKE_FULCIO_URL, FAKE_GITHUB_ISSUER, FAKE_TSA_URL, githubClaims, sigstoreFake } from "@intentius/chant/workspace/trust/keyless-fixture";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
 import { requireRefusals } from "../src/package-trust";

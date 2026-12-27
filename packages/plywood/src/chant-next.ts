@@ -26,9 +26,24 @@ export const GITLAB_READ_TOKEN = "CHANT_FORGE_TOKEN";
  */
 export function withWavePreview(spec: OpWavesSpec, forge: ForgeKind): OpWavesSpec {
   const next: OpWavesSpec = spec.approvals?.preview !== undefined ? spec : { ...spec, approvals: { ...spec.approvals, preview: true } };
-  if (forge === "gitlab" || next.approvals?.preview !== true) return next;
-  const waves = next.waves.map((w) => ({ ...w, variables: { [WAVE_TOKEN_VARIABLE]: "${{ github.token }}", ...w.variables } }));
-  return { ...next, waves };
+  return next.approvals?.preview === true ? withWaveToken(next, forge) : next;
+}
+
+/**
+ * Whether a `pull-request` wave of `spec` judges its approvals by who wrote
+ * the change: `approvals.involved`, or a rule that leaves the author out
+ * (chant's `opWavesReadPullRequest`). The wave reads the author from the forge.
+ */
+export function wavesReadAuthor(spec: Pick<OpWavesSpec, "waves" | "approvals">): boolean {
+  const { involved, quorum } = spec.approvals ?? {};
+  return spec.waves.some((w) => w.approval === "pull-request") && (involved !== undefined || (quorum ?? []).some((r) => "notAuthor" in r && r.notAuthor === true));
+}
+
+/** `spec` with the job's token on each wave, which reads the merged pull request. GitLab's jobs take theirs from the project's variable. */
+export function withWaveToken(spec: OpWavesSpec, forge: ForgeKind): OpWavesSpec {
+  if (forge === "gitlab") return spec;
+  const waves = spec.waves.map((w) => ({ ...w, variables: { [WAVE_TOKEN_VARIABLE]: "${{ github.token }}", ...w.variables } }));
+  return { ...spec, waves };
 }
 
 export type { Attribution as ChantAttribution, CiAuditModule as ChantAudit } from "@intentius/chant/product/api";

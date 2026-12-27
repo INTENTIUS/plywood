@@ -5,6 +5,8 @@ description: 'plywood/approval on the pull request says whether its approval cov
 
 With `apply: { when: merge, approval: pull-request }`, or `approval: pr-review`, an approval given on the pull request reaches the waves its merge runs. The `plywood/approval` status on the pull request shows how far it reaches. By default each wave asks at its own gate after the merge, and the status is `success`.
 
+With `apply.approval: pull-request` and an `approval` key, `approval_rules` and `approvals.involved.exclude` judge the pull request's approvals, so `count: 2` takes two people's approvals of its plans; with rules and no `approval` key, plywood uses `pr-review`.
+
 It is `pending` while some wave's plans at the head have no approval of the pull request's preview covering them. Once one approval covers them all it is `success` and names the approver. A branch rule that requires the status keeps the merge closed while it is `pending`.
 
 `plywood ci` writes the plans workflow that posts it (on GitLab, the `record-plans`, `record-plans-write` and `approval-status` jobs). On each push `record-plans` plans the head with a token that reads, logged in with the preview identity when `plywood.yml` sets `identity`. `record-plans-write` then checks out the base commit and records those plans. The status is read again on each push and review.

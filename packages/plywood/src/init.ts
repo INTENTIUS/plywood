@@ -73,7 +73,7 @@ import { replanDependentsOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
-import { GITLAB_READ_TOKEN, withWavePreview } from "./chant-next";
+import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
 import { jobRuntimeOf, recordPlansLogin, withJobSettings } from "./jobs";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
@@ -491,8 +491,10 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
 
   // The waves spec and the workflow come from chant's product pipeline.
   const chant = await chantProduct();
+  let readsAuthor = false;
   {
     let spec: OpWavesSpec | undefined = await wavesSpecStep(chant, stacks, doc, settings, detected.defaultBranch, waves, forge.kind);
+    readsAuthor = wavesReadAuthor(spec);
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
       const declared = declaration.doc ? { text: JSON.stringify(declaration.doc), file: DECLARATION_FILE } : readDeclarationText(root);
@@ -528,8 +530,9 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const required = evidenceOf(doc) ? (await import("@intentius/chant/ref-gate-rules")).REF_GATE_STATUS : `${PRODUCT}/preview`;
   todo.push(...todoLines(detected, doc, forge.kind, io.env, required));
   // With `preview: true` the waves apply what the pull request previewed, so the wave job reads the merged request: GitLab needs a token for that.
-  if (forge.kind === "gitlab" && stacks.length > 0 && previewOf(doc)) {
-    todo.push(`Add a ${GITLAB_READ_TOKEN} CI/CD variable (a project access token with the read_api scope, masked and protected) so a wave can read the merge request it applies; without it the wave refuses. With the api scope it also posts the ${PRODUCT}/up status`);
+  if (forge.kind === "gitlab" && stacks.length > 0 && (previewOf(doc) || readsAuthor)) {
+    const without = previewOf(doc) ? "without it the wave refuses" : "without it the merge request's approval does not count and each wave asks at its own gate";
+    todo.push(`Add a ${GITLAB_READ_TOKEN} CI/CD variable (a project access token with the read_api scope, masked and protected) so a wave can read the merge request it applies; ${without}. With the api scope it also posts the ${PRODUCT}/up status`);
   }
   const failed = files.find((f) => f.status === "failed");
   return {
@@ -676,7 +679,9 @@ async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], 
   });
   const named = chant.productWavesSpec(base, withMergeApproval<ProductWordsInput>(PRODUCT_WORDS, doc));
   // On unless plywood.yml says `preview: false` (plywood#56): a merged wave applies what its pull request previewed, or exits 4 (chant's approvals.preview).
-  return previewOf(doc) ? withWavePreview(named, forge) : named;
+  if (previewOf(doc)) return withWavePreview(named, forge);
+  // With no preview check, a wave still reads the merged pull request to leave its author out of the count.
+  return wavesReadAuthor(named) ? withWaveToken(named, forge) : named;
 }
 
 /**

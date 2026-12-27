@@ -65,6 +65,18 @@ describe.runIf(real !== undefined)("approvals.preview is off when plywood.yml sa
   }, 120_000);
 });
 
+describe.runIf(real !== undefined)("apply.approval: pull-request with rules that leave out the change's author", () => {
+  const rules = (notAuthor: boolean): string => `${NO_PREVIEW}approval: ledger\napply: { when: merge, approval: pull-request }\napproval_rules: { "*": { count: 2, not_author: ${notAuthor} } }\n`;
+
+  it.each(["github", "forgejo"] as const)("on %s, each wave has a token that reads the merged pull request, with no preview check", async (forge) => {
+    const waves = (await generated(forge, rules(true)))[`.${forge}/workflows/pulumi-up.yml`]!;
+    if (forge === "github") expect(waves).toMatch(/^permissions:\n(?:  .*\n)*  pull-requests: read\n/m);
+    for (const job of ["wave-1-dev", "wave-2-prod"]) expect(jobBlock(waves, job), job).toMatch(/GITHUB_TOKEN: '\${{ github\.token }}'/);
+    const counted = (await generated(forge, rules(false)))[`.${forge}/workflows/pulumi-up.yml`]!;
+    for (const job of ["wave-1-dev", "wave-2-prod"]) expect(jobBlock(counted, job), job).not.toMatch(/GITHUB_TOKEN:/);
+  }, 120_000);
+});
+
 describe.runIf(real !== undefined)("by default the waves workflows apply what the pull request previewed", () => {
   it("on GitHub: the waves file can read pull requests and each wave job has a token, and the plans workflow records plans", async () => {
     const files = await generated("github", PREVIEW);

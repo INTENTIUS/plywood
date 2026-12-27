@@ -21,7 +21,7 @@ afterEach(() => setChantProductForTests("reset"));
 
 const FORGES = ["github", "forgejo", "gitlab"] as const;
 type Forge = (typeof FORGES)[number];
-type Job = { steps?: Array<{ name?: string; run?: string; env?: Record<string, string> }>; script?: string[]; id_tokens?: Record<string, unknown>; permissions?: Record<string, string>; "enable-openid-connect"?: boolean };
+type Job = { needs?: string[]; steps?: Array<{ name?: string; run?: string; env?: Record<string, string> }>; script?: string[]; id_tokens?: Record<string, unknown>; permissions?: Record<string, string>; "enable-openid-connect"?: boolean };
 
 const ROLE = "arn:aws:iam::111111111111:role";
 const IDENTITY = `identity:\n  preview: { aws: "${ROLE}/preview" }\n  up: { aws: "${ROLE}/up" }\n`;
@@ -59,7 +59,8 @@ const roles = (job: Job | undefined): string[] => [...new Set([...JSON.stringify
 function noLogin(job: Job | undefined): void {
   expect(job).toBeDefined();
   expect(roles(job)).toEqual([]);
-  expect(JSON.stringify(job)).not.toMatch(/CHANT_CLOUD_TRADE"|"id-token"|id_tokens|enable-openid-connect/);
+  // A trade is the CHANT_CLOUD_TRADE variable or the script that reads it; a job's `unset` line names it too.
+  expect(JSON.stringify(job)).not.toMatch(/CHANT_CLOUD_TRADE":|CHANT_CLOUD_TRADE_VARS|"id-token"|id_tokens|enable-openid-connect/);
 }
 
 /** The job logs in first, and nothing after the login can request another token. */
@@ -76,9 +77,10 @@ function loginThenNoRequest(forge: Forge, job: Job): void {
   }
   const at = job.steps!.findIndex((s) => s.env?.CHANT_CLOUD_TRADE !== undefined);
   expect(at).toBeGreaterThanOrEqual(0);
-  const later = job.steps!.slice(at + 1).filter((s) => s.run !== undefined);
+  // chant's checkout in the plans job runs git alone, before any of the change's code.
+  const later = job.steps!.slice(at + 1).filter((s) => s.run !== undefined && s.name !== "Check out the pull request");
   expect(later.some((s) => s.run!.includes("plywood run wave"))).toBe(true);
-  for (const s of later) expect(s.run!.split("\n")[0], s.name).toMatch(/(^|; )unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL/);
+  for (const s of later) expect(s.run!.split("\n")[0], s.name).toMatch(/(^|; )unset [^;]*\bACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL\b/);
 }
 
 describe("the merge's jobs log in", () => {
@@ -120,7 +122,14 @@ describe("the job that records a pull request's plans logs in", () => {
     const job = jobs[forge === "gitlab" ? "pulumi-up-record-plans" : "record-plans"]!;
     expect(roles(job)).toEqual(["preview"]);
     loginThenNoRequest(forge, job);
-    if (forge === "github") expect(job.permissions).toEqual({ contents: "write", "id-token": "write" });
+    if (forge === "github") expect(job.permissions).toEqual({ contents: "read", "id-token": "write" });
+    // The record is written by a job of its own, at the base commit, with no identity.
+    const write = jobs[forge === "gitlab" ? "pulumi-up-record-plans-write" : "record-plans-write"]!;
+    noLogin(write);
+    expect(write.needs).toEqual([forge === "gitlab" ? "pulumi-up-record-plans" : "record-plans"]);
+    expect(JSON.stringify(write)).toContain(forge === "gitlab" ? "$CI_MERGE_REQUEST_DIFF_BASE_SHA" : "github.event.pull_request.base.sha");
+    expect(JSON.stringify(write)).toContain("--record-plans --from ");
+    if (forge === "github") expect(write.permissions).toEqual({ contents: "write" });
   }, 60_000);
 
   it.each(FORGES)("on %s, not at all where plywood.yml sets no identity", async (forge) => {

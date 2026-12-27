@@ -345,9 +345,16 @@ it.each(["github", "forgejo", "gitlab"] as const)("on %s, risk.questions gives a
   type Job = { permissions?: Record<string, string>; variables?: Record<string, string> };
   const jobsOf = (yaml: string) => Object.entries(((d) => d.jobs ?? d)(parseYAML(yaml) as Record<string, any>) as Record<string, Job>).filter(([name]) => /^(promote|recheck)-/.test(name));
   expect(jobsOf(asks.read("promote")).length).toBeGreaterThan(1);
-  if (forge !== "github") {
-    // Forgejo's job token reads pull requests with no permission named. GitLab's reads no notes, and the jobs there read with CHANT_FORGE_TOKEN, a CI/CD variable.
+  if (forge === "gitlab") {
+    // A GitLab job token reads no notes; the jobs read with CHANT_FORGE_TOKEN, a CI/CD variable every job has.
     expect(asks.read("promote")).toBe(plain.read("promote"));
+    return;
+  }
+  // The step that promotes is handed the job's own token, and Forgejo's takes no permission list.
+  const steps = (yaml: string) => jobsOf(yaml).map(([, job]) => (job as { steps: Array<{ env?: Record<string, string>; run?: string }> }).steps.filter((s) => s.run?.includes("components promote")).every((s) => s.env?.GITHUB_TOKEN === "${{ github.token }}"));
+  expect(steps(asks.read("promote"))).not.toContain(false);
+  if (forge === "forgejo") {
+    for (const [name, job] of jobsOf(asks.read("promote"))) expect(job.permissions, name).toBeUndefined();
     return;
   }
   for (const [name, job] of jobsOf(plain.read("promote"))) expect(job.permissions?.["pull-requests"], name).toBeUndefined();

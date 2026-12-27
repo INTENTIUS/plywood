@@ -101,6 +101,28 @@ describe("a repository whose merge updates its stacks", () => {
   }, 120_000);
 });
 
+describe("a root file a person added to", () => {
+  it("keeps their include and job, and names the stages of every file it includes", async () => {
+    const { dir, again } = await repo(`drift: { schedule: "0 6 * * *" }\nrollouts: { schedule: "0 * * * *" }\n`);
+    const file = join(dir, ".gitlab-ci.yml");
+    const text = readFileSync(file, "utf8");
+    const own = "include:\n  - local: ci/lint.yml\n  - project: acme/ci\n    file: /scan.yml\n";
+    writeFileSync(file, `${text.replace(/^stages:\n/m, `${own}\nstages:\n  - lint\n`)}\nlint:\n  stage: lint\n  script:\n    - npm run lint\n`);
+    const root = () => parseYAML(readFileSync(file, "utf8")) as { include: unknown; stages: string[]; lint?: unknown };
+    for (const command of [["ci"], ["init", "--yes", "--no-bucket-check"], ["ci"]]) {
+      await again(...command);
+      expect(root().include, command[0]).toEqual([{ local: "ci/lint.yml" }, { project: "acme/ci", file: "/scan.yml" }]);
+      expect(root().lint, command[0]).toEqual({ stage: "lint", script: ["npm run lint"] });
+      expect(root().stages, command[0]).toContain("lint");
+      // The root's stages replace each included file's own, so it names them all.
+      for (const f of readdirSync(dir).filter((n) => n.endsWith(".gitlab-ci.yml"))) {
+        const { stages = [] } = parseYAML(readFileSync(join(dir, f), "utf8")) as { stages?: string[] };
+        expect(root().stages, f).toEqual(expect.arrayContaining(stages));
+      }
+    }
+  }, 120_000);
+});
+
 describe("a repository with promotion", () => {
   it.each(["merge", "release"])("with apply.when: %s, admits the promote of each environment and the recheck", async (when) => {
     const { dir } = await repo(`promotion: [dev, prod]\napply: { when: ${when} }\nrecheck: { schedule: "0 * * * *" }\n`);

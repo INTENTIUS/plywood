@@ -479,7 +479,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const pullRequest = async (): Promise<number> => {
       const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: plan.options });
       const code = written.status === "failed" ? table.failed : table.done;
-      if (!json && written.kept.length) io.err(`  kept your own jobs: ${written.kept.join(", ")}`);
+      if (!json && written.kept.length) io.err(`  kept your own: ${written.kept.join(", ")}`);
       if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept }));
       if (code !== table.done) io.err(`${PRODUCT} ci: chant's generator wrote no ${output}, and any file there before is as it was: ${written.error}`);
       return code;

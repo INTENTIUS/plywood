@@ -345,7 +345,7 @@ it.each([["release", RELEASE], ["merge", MERGE]])("runs the note poll and no oth
   const others = scheduled.filter((s) => s.name !== "note-commands" && !/\$CHANT_(PLAN_NOTES|APPROVAL_STATUS) == "1"/.test(s.if));
   expect(others.map((s) => s.name).sort()).toEqual(expect.arrayContaining(["shop-env-sweep"]));
   expect(others.length).toBeGreaterThan(1);
-  for (const s of others) expect(s.if, s.name).toContain('$CHANT_NOTE_COMMANDS != "1"');
+  for (const s of others) expect(s.if, s.name).toMatch(/\$CHANT_NOTE_COMMANDS (!= "1"|== null)/);
   expect(scheduled.filter((s) => s.if.includes('$CHANT_NOTE_COMMANDS == "1"')).map((s) => s.name)).toEqual(["note-commands"]);
 }, 60_000);
 

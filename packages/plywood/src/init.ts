@@ -719,7 +719,7 @@ async function workflowStep(
       out.push({ file: output, status: "failed", note: `chant's generator refused, and any file there before is as it was: ${written.error}` });
       return false;
     }
-    const notes = [...(written.kept.length ? [`kept your own jobs: ${written.kept.join(", ")}`] : []), ...plan.notes];
+    const notes = [...(written.kept.length ? [`kept your own: ${written.kept.join(", ")}`] : []), ...plan.notes];
     out.push({ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) });
     return true;
   };

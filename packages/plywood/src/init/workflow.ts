@@ -104,7 +104,7 @@ export interface WriteWorkflowInput {
 export interface WriteWorkflowResult {
   file: string;
   status: "written" | "unchanged" | "failed";
-  /** The team's own jobs carried over from the old file. */
+  /** The team's own jobs carried over from the old file, and on GitLab its `include:`. */
   kept: string[];
   /** Why chant's generator wrote nothing. */
   error?: string;
@@ -137,7 +137,10 @@ export async function writeWorkflow(input: WriteWorkflowInput): Promise<WriteWor
   try {
     const bin = input.options.words.bin;
     const options = input.forge === "gitlab" ? { ...input.options, includedFiles: includedGitlabFiles(input.root, file) } : input.options;
-    ({ text, kept } = keepOwnJobs(previous, await renderWorkflow(input.forge, input.env, options), input.forge, { bins: bin ? [bin] : [PRODUCT] }));
+    const own = keepOwnJobs(previous, await renderWorkflow(input.forge, input.env, options), input.forge, { bins: bin ? [bin] : [PRODUCT] });
+    text = own.text;
+    // The stages chant puts in belong to the kept jobs and files, so the include alone is named.
+    kept = [...own.kept, ...own.keys.filter((k) => k === "include").map((k) => `${k}:`)];
   } catch (e) {
     return { file, status: "failed", kept: [], error: (e as Error).message };
   }

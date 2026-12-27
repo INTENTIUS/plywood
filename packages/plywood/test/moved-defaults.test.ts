@@ -53,6 +53,7 @@ describe("the defaults that moved", () => {
     expect(check("forge: gitlab\npromotion: [dev, prod]\n").notices).toEqual([BARE]);
     expect(check("forge: gitlab\n").notices).toEqual([APPROVAL, BARE]);
     expect(check("forge: github\napply: { when: pull-request }\n").notices).toEqual([LOCKS, BARE]);
+    expect(check("forge: gitlab\nidentity: { preview: { aws: 'arn:aws:iam::111111111111:role/p' }, up: { aws: 'arn:aws:iam::111111111111:role/u' } }\napply: { when: pull-request }\n").notices).toEqual([expect.stringContaining("the plan of an apply before merge"), BARE]);
     // The block's earlier name counts as the block.
     expect(check("forge: github\nreview_stacks: { template: shop/dev, ttl: 72h }\n").notices).toEqual([LOCKS, IDENTITY, APPROVAL, BARE]);
   });

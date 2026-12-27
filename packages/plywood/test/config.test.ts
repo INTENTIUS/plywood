@@ -75,6 +75,12 @@ describe("plywood.yml", () => {
     expect(errors("apply: { when: merge, requires: [approved] }")[0].key).toBe("apply.requires");
   });
 
+  it("takes apply.approval for the waves of a merge, per-wave or pull-request", () => {
+    for (const approval of ["per-wave", "pull-request"]) expect(errors(`apply: { when: merge, approval: ${approval} }`)).toEqual([]);
+    expect(errors("apply: { when: merge, approval: promotion }")[0].key).toBe("apply.approval");
+    expect(errors("apply: { when: pull-request, approval: per-wave }")[0].key).toBe("apply.approval");
+  });
+
   it("gives each stack on a plunge+ backend the plunge engine", () => {
     const s = toChantSettings(parseConfig("stacks:\n  shop/dev:\n    backend: plunge+file:///tmp/state\n  shop/prod: { dir: infra }\n"));
     expect(s.members).toEqual([

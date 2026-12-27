@@ -68,7 +68,6 @@ export const PRODUCT_WORDS = Object.freeze({
   op: OP_NAME,
   prGate: PR_GATE,
   gateName: "wave-{k}",
-  approval: "pull-request",
   bin: BIN,
   notify: NOTIFY_WORDS,
 } satisfies ProductWordsInput);

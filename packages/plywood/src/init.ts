@@ -60,7 +60,7 @@ import { toChantSettings, type ChantSettings } from "./chant-config";
 import { identityClouds, pulumiCloudOf } from "./config/identity";
 import { cleanPath, packsForStack, policyPacksOf, policyProvidersOf, stepPolicyPacksOf } from "./config/policy";
 import { providersPackConfig, providersPackFiles, providersRego, PROVIDERS_PACK_CONFIG, PROVIDERS_PACK_DIR, PROVIDERS_REGO_FILE } from "./policy-presets";
-import { applyRuntimeOf, wavesApplyOf } from "./config/apply";
+import { applyRuntimeOf, wavesApplyOf, withMergeApproval } from "./config/apply";
 import { gateOf, involvedOf, previewOf, wavesApprovalOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { evidenceOf } from "./config/evidence";
@@ -105,7 +105,7 @@ import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, mergeJobsOf, noteSc
 import { orderLines, orderWaves, stackOrder } from "./stack-order";
 import { IMPORT_SOURCES, importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
-import { OP_NAME, PRODUCT, PRODUCT_WORDS } from "./words";
+import { OP_NAME, PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
 /** init's io: the stage io, and a question asked of the person running it (absent when nobody can answer). */
@@ -674,7 +674,7 @@ async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], 
     ...wavesApplyOf(doc),
     ...(involvedOf(doc) ? { involved: involvedOf(doc)! } : {}),
   });
-  const named = chant.productWavesSpec(base, PRODUCT_WORDS);
+  const named = chant.productWavesSpec(base, withMergeApproval<ProductWordsInput>(PRODUCT_WORDS, doc));
   // On unless plywood.yml says `preview: false` (plywood#56): a merged wave applies what its pull request previewed, or exits 4 (chant's approvals.preview).
   return previewOf(doc) ? withWavePreview(named, forge) : named;
 }

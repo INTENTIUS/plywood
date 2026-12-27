@@ -30,6 +30,7 @@
  */
 import type { OpWavesInvolved } from "@intentius/chant/op";
 import { opWavesInvolvedProblems } from "@intentius/chant/op/op-waves";
+import { mergeApprovalOf } from "./apply";
 import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantApprovalSource, ChantGatePolicy, ChantQuorumNode, ChantQuorumRule } from "../chant-config";
 
@@ -117,11 +118,14 @@ export function approvalSet(v: unknown): v is ChantApprovalSource {
  * The approval the merge's waves name for themselves: `pr-review` when
  * `approval_rules` are set and `approval` is not, as a stage with rules
  * takes, so the merged pull request's reviews prove the approvers a rule
- * asks for (a rule carries `notAuthor` unless it says otherwise). Otherwise none, and the waves
- * take the pull request's approval (chant's `pull-request`).
+ * asks for (a rule carries `notAuthor` unless it says otherwise). A written
+ * `approval` is each wave's own under per-wave coverage. Under
+ * `apply.approval: pull-request` it is none, and chant gives each wave the
+ * pull request's approval. None is chant's default, the ledger.
  */
 export function wavesApprovalOf(doc: RawConfig): ChantApprovalSource | undefined {
-  return doc.approval_rules !== undefined && !approvalSet(doc.approval) ? RULES_DEFAULT_APPROVAL : undefined;
+  if (!approvalSet(doc.approval)) return doc.approval_rules !== undefined ? RULES_DEFAULT_APPROVAL : undefined;
+  return mergeApprovalOf(doc) === "per-wave" && doc.approval !== DEFAULT_APPROVAL ? doc.approval : undefined;
 }
 
 /** `approval`, else `pr-review` when `approval_rules` are set, else `ledger`. */

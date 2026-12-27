@@ -156,7 +156,7 @@ for (const forge of ["github", "forgejo", "gitlab"] as const) {
         [["shop/prod", { env: "prod", component: "shop" }, { dir: ".", stack: "prod", member: "shop" }]],
       ]);
       // A promote plans again, so neither the pull request's recorded plans nor its approval stand in for the wave's.
-      expect(spec.defaults?.approvals).not.toHaveProperty("preview");
+      expect(spec.defaults?.approvals).toBeUndefined();
       for (const w of spec.stages.flatMap((s) => s.waves!)) {
         expect(w).not.toHaveProperty("approval");
         expect(w).not.toHaveProperty("variables");
@@ -166,6 +166,11 @@ for (const forge of ["github", "forgejo", "gitlab"] as const) {
       await r.init(`${RELEASE}promote: { approval: promotion }\nrelease: { first: 1.0.0, label: auto }\n`);
       expect(r.spec().promote).toEqual({ through: "waves", first: true, approval: "promotion" });
       expect(r.read("release")).toContain("release cut auto --first 1.0.0 --yes");
+
+      // promote.approval: pull-request names the pull request's gate itself.
+      await r.init(`${RELEASE}promote: { approval: pull-request }\n`);
+      expect(r.spec().promote).toEqual({ through: "waves", first: true, approval: "pull-request" });
+      expect(r.spec().defaults?.approvals).toEqual({ pullRequest: { gate: "up" } });
     }, 60_000);
 
     it("changes from merge to release and back, each time removing the files the other mode wrote", async () => {

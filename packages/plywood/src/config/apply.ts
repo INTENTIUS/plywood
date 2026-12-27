@@ -19,6 +19,10 @@
  * squash or rebase (the forge's default when absent). A refused merge
  * leaves the update recorded and says why on the pull request.
  *
+ * With `when: merge`, `approval` is the waves one approval covers: per-wave,
+ * where each wave waits for an approval of its own plan, or pull-request,
+ * where the pull request's approval covers every wave whose plan it showed.
+ *
  * With `when: merge`, `resume` is the minutes between runs of the job that
  * starts a stopped wave again once its approval is on the ledger (chant's
  * `resume`, #3683), and `point` is the workspace decision point each wave's
@@ -38,6 +42,7 @@
  * update before the merge refuses the key: it runs in the pull request's job.
  */
 import { cloudIdentityGroups, type CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
+import { productDefault } from "@intentius/chant/product/defaults";
 import { globMatches } from "./images";
 import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantCiWorkflow } from "../chant-config";
@@ -51,6 +56,10 @@ export const APPLY_WHEN_WITHOUT_PROMOTION: ApplyWhen = "merge";
 
 /** What an open pull request needs before `/plywood up`: an approval of its head, a forge that says it can merge, a head containing the default branch, and every check passed. */
 export const APPLY_REQUIRES = ["approved", "mergeable", "undiverged", "checks"] as const;
+
+/** With `when: merge`, the waves one approval covers: each wave's own plan, or every wave whose plan the pull request's approval covers. */
+export const MERGE_APPROVALS = ["per-wave", "pull-request"] as const;
+export type MergeApproval = (typeof MERGE_APPROVALS)[number];
 
 export const APPLY_MERGE = ["manual", "auto"] as const;
 export const MERGE_METHODS = ["merge", "squash", "rebase"] as const;
@@ -197,6 +206,17 @@ export function applyWhenOf(doc: RawConfig): ApplyWhen {
   return APPLY_WHEN.find((w) => w === a.when) ?? (doc.promotion === undefined ? APPLY_WHEN_WITHOUT_PROMOTION : DEFAULT_APPLY_WHEN);
 }
 
+/** The waves one approval of a merged pull request covers: `apply.approval`, else chant's default for every CI product, which is each wave's own. */
+export function mergeApprovalOf(doc: RawConfig): MergeApproval {
+  const a = isObject(doc.apply) ? doc.apply : {};
+  return MERGE_APPROVALS.find((v) => v === a.approval) ?? productDefault<MergeApproval>("stage.merge approval coverage", "plywood")!;
+}
+
+/** `words` with the coverage `doc` asks for, which chant's waves spec and preview note read. */
+export function withMergeApproval<W extends { approval?: MergeApproval }>(words: W, doc: RawConfig): W {
+  return applyWhenOf(doc) === "merge" && mergeApprovalOf(doc) === "pull-request" ? { ...words, approval: "pull-request" } : words;
+}
+
 /** The checks apply.requires lists, in plywood.yml's order; all four when it lists none. */
 export function applyRequiresOf(doc: RawConfig): string[] {
   const a = isObject(doc.apply) ? doc.apply : {};
@@ -218,6 +238,7 @@ export const apply: ConfigGroup = {
           uniqueItems: true,
           description: "What an open pull request needs before /plywood up updates it. All four when absent. Only with when: pull-request.",
         },
+        approval: { type: "string", enum: [...MERGE_APPROVALS], default: mergeApprovalOf({}), description: "The waves one approval of a merged pull request covers: per-wave, each wave's own plan, or pull-request, every wave whose plan the pull request's approval covers. Only with when: merge." },
         merge: { type: "string", enum: [...APPLY_MERGE], default: "manual", description: "auto merges the pull request once its update before merge applied. Only with when: pull-request." },
         merge_token_env: { type: "string", description: "The variable holding the token the merge uses: a secret on GitHub and Forgejo, a protected variable on GitLab. Needed with merge: auto." },
         merge_method: { type: "string", enum: [...MERGE_METHODS], description: "merge, squash or rebase. The forge's default when absent." },
@@ -250,9 +271,10 @@ export const apply: ConfigGroup = {
     if (!isObject(doc.apply)) return [error("apply", "must be a mapping")];
     const a = doc.apply;
     const out: ConfigProblem[] = [
-      ...onlyKeys(a, ["when", "requires", "merge", "merge_token_env", "merge_method", "resume", "point", "runtime"], "apply"),
+      ...onlyKeys(a, ["when", "requires", "approval", "merge", "merge_token_env", "merge_method", "resume", "point", "runtime"], "apply"),
       ...runtimeProblems(doc, a.runtime),
       ...oneOf(a.when, APPLY_WHEN, "apply.when"),
+      ...oneOf(a.approval, MERGE_APPROVALS, "apply.approval"),
       ...oneOf(a.merge, APPLY_MERGE, "apply.merge"),
       ...oneOf(a.merge_method, MERGE_METHODS, "apply.merge_method"),
     ];
@@ -268,7 +290,7 @@ export const apply: ConfigGroup = {
       if (typeof a.point !== "string" || !POINT_NAME.test(a.point)) out.push(error("apply.point", "names a decision point the workspace declares: lowercase letters, digits and hyphens, starting with a letter"));
       else if (doc.approval_rules !== undefined || doc.approval !== undefined) out.push(error("apply.point", `takes its deciders and quorum from the point, so drop ${doc.approval !== undefined ? "approval" : "approval_rules"}`));
     }
-    for (const key of ["resume", "point"] as const) if (a[key] !== undefined && applyWhenOf(doc) !== "merge") out.push(error(`apply.${key}`, "is for the waves a merge runs; set apply.when: merge, or drop it"));
+    for (const key of ["approval", "resume", "point"] as const) if (a[key] !== undefined && applyWhenOf(doc) !== "merge") out.push(error(`apply.${key}`, "is for the waves a merge runs; set apply.when: merge, or drop it"));
     if (a.requires !== undefined) {
       if (!Array.isArray(a.requires)) out.push(error("apply.requires", `must be a list of ${APPLY_REQUIRES.join(", ")}`));
       else {

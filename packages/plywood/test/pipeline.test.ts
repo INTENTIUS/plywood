@@ -441,7 +441,8 @@ describe("the merge's waves under approval rules", () => {
     const r = await initAndCheck('approval: ledger\napproval_rules: { "shop/*": { count: 2 } }\n');
     // chant's waves generator refuses the rule too, so init names the waves workflow as failed.
     expect(r.init.files).toContainEqual(expect.objectContaining({ file: ".github/workflows", status: "failed" }));
-    expect(r.waves.map((w) => w.approval)).toEqual(r.waves.map(() => "pull-request"));
+    // The ledger is chant's default, so no wave names it.
+    expect(r.waves.map((w) => w.approval)).toEqual(r.waves.map(() => undefined));
     expect(r.said).toContain("nothing can prove one");
     expect(r.code).toBe(EXIT.failed);
   }, 120_000);

@@ -3,6 +3,7 @@ import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { productWavesSpec } from "@intentius/chant/ci-product";
 import { setChantProductForTests, type ChantProduct, type ProductPipelineOptions } from "../src/chant-product";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
@@ -52,7 +53,7 @@ function fakeChant(code = 0) {
       }
       return code;
     },
-    productWavesSpec: (spec) => ({ ...spec, gateName: "wave-{k}", approvals: { ...((spec.approvals as object) ?? {}), pullRequest: { gate: "up" } } }),
+    productWavesSpec,
   });
   return { api, calls, pipelines };
 }
@@ -194,11 +195,12 @@ describe("golden files", () => {
       branches: ["main"],
       step: { kind: "pulumi-up" },
       // approvals.preview is on unless plywood.yml says `preview: false` (plywood#56), with the wave token it needs.
-      approvals: { pullRequest: { gate: "up" }, preview: true },
+      approvals: { preview: true },
+      // No approval: each wave waits for one of its own plan on the ledger.
       waves: [
-        { name: "dev", gate: "on-destructive", approval: "pull-request", runs: [{ target: "shop/dev", input: { dir: "infra", stack: "dev", member: "shop" } }], variables: TOKEN },
-        { name: "staging", gate: "on-destructive", approval: "pull-request", runs: [{ target: "shop/staging", input: { dir: "infra", stack: "staging", member: "shop" } }], variables: TOKEN },
-        { name: "prod", gate: "on-destructive", approval: "pull-request", runs: [{ target: "shop/prod", input: { dir: "infra", stack: "prod", member: "shop" } }], variables: TOKEN },
+        { name: "dev", gate: "on-destructive", runs: [{ target: "shop/dev", input: { dir: "infra", stack: "dev", member: "shop" } }], variables: TOKEN },
+        { name: "staging", gate: "on-destructive", runs: [{ target: "shop/staging", input: { dir: "infra", stack: "staging", member: "shop" } }], variables: TOKEN },
+        { name: "prod", gate: "on-destructive", runs: [{ target: "shop/prod", input: { dir: "infra", stack: "prod", member: "shop" } }], variables: TOKEN },
       ],
     });
     expect(JSON.parse(readFileSync(join(root, "chant.workspace.json"), "utf8"))).toEqual({
@@ -225,8 +227,8 @@ describe("golden files", () => {
     const root = repo("git@github.com:acme/shop.git", { ...ONE_PROJECT, "plywood.yml": "preview: false\n" });
     const r = await runInit(OPTS, EXIT, io(root));
     expect(r.ok).toBe(true);
-    const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"))) as { approvals: object; waves: Array<{ variables?: object }> };
-    expect(spec.approvals).toEqual({ pullRequest: { gate: "up" } });
+    const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"))) as { approvals?: object; waves: Array<{ variables?: object }> };
+    expect(spec.approvals).toBeUndefined();
     expect(spec.waves.map((w) => w.variables)).toEqual([undefined, undefined, undefined]);
   });
 
@@ -262,6 +264,20 @@ describe("golden files", () => {
       expect(chant.calls.map((c) => c.argv[0])).not.toContain("build");
       expect(chant.pipelines[0]!.waves).toMatchObject({ name: "pulumi-up" });
     }
+  });
+
+  it.each<[string, string, string | undefined, object]>([
+    ["the pull request's approval under apply.approval: pull-request, as before the key", "apply: { when: merge, approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
+    ["the approval plywood.yml names under per-wave", "approval: sealed\n", "sealed", { preview: true }],
+    ["the pull request's approval where approval is named too", "approval: sealed\napply: { approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
+  ])("gives each wave %s", async (_what, yml, approval, approvals) => {
+    setChantProductForTests(fakeChant().api);
+    const root = repo("git@github.com:acme/shop.git", ONE_PROJECT);
+    writeFileSync(join(root, "plywood.yml"), yml);
+    expect((await runInit(OPTS, EXIT, io(root))).ok).toBe(true);
+    const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"))) as { waves: Array<{ approval?: string }>; approvals?: unknown };
+    expect(spec.waves.map((w) => w.approval)).toEqual([approval, approval, approval]);
+    expect(spec.approvals).toEqual(approvals);
   });
 
   it("refuses a written locks.when: preview on GitLab and writes nothing, and takes the default there", async () => {

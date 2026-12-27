@@ -40,7 +40,7 @@ import { isObject, type RawConfig } from "./config/types";
 import type { ChantGatePolicy } from "./chant-config";
 import { slug } from "./init/detect";
 import { WAVE_TOKEN_VARIABLE } from "./chant-next";
-import { BIN, PRODUCT } from "./words";
+import { BIN, PR_GATE, PRODUCT } from "./words";
 
 /** The file chant reads, beside chant.config.ts. */
 export const PIPELINE_FILE = ".chant/pipeline.ts";
@@ -207,6 +207,9 @@ export function pipelineInput(i: PipelineInputs): PipelineConfigInput {
   const replan = replanDependentsOf(doc.replan_dependents);
   const fromRelease = applyWhenOf(doc) === "release";
   const approval = promoteApprovalSetting(doc);
+  const defaults = pipelineDefaults(i.spec, fromRelease);
+  // promote.approval: pull-request reads the pull request's gate, which the merge's own waves name only under apply.approval.
+  if (fromRelease && approval === "pull-request") defaults.approvals = { ...defaults.approvals, pullRequest: { gate: PR_GATE } };
   return {
     name: PIPELINE_NAME,
     promotion,
@@ -217,7 +220,7 @@ export function pipelineInput(i: PipelineInputs): PipelineConfigInput {
     waves: fromRelease ? Object.fromEntries(Object.entries(i.waves).map(([env, w]) => [env, w.map(releasedWave)])) : i.waves,
     // chant refuses a canary wave with no wave after it or no check to soak on, so there its stacks still update first, unmarked.
     canary: "where-it-holds",
-    defaults: pipelineDefaults(i.spec, fromRelease),
+    defaults,
     // The risk score the first stage's waves make, which a promote into a later stage reads (chant#5387).
     ...(isObject(doc.risk) && typeof doc.risk.approve_above === "number" ? { risk: { approve_above: doc.risk.approve_above } } : {}),
     ...(replan ? { replanDependents: replan } : {}),

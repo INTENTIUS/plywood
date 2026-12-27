@@ -29,11 +29,11 @@ import type { OpWavesSpec } from "@intentius/chant/op";
 import type { CiResponses, ControlTarget } from "@intentius/chant/product/api";
 import { chantProduct, type ChantProduct, type ForgeKind, type ProductPipelineJobs, type ProductPipelineOptions } from "./chant-product";
 import { toChantSettings, type ChantWaveSummary } from "./chant-config";
-import { approvalOf } from "./config/approval";
+import { approvalOf, wavesApprovalOf } from "./config/approval";
 import { configCheck } from "./config-check";
 import { deliveryChange } from "./delivery";
 import { replanJobChange, replanJobOf } from "./config/replan-job";
-import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf } from "./config/apply";
+import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf, mergeApprovalOf, withMergeApproval } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
 import { locksOf, previewLocksRefused } from "./config/locks";
@@ -120,14 +120,16 @@ export function passthrough(argv: string[], table: ExitTable, io: StageIo): Prom
 /**
  * `words` as the preview note says them: with `apply.when: release` at `cwd`
  * a merge updates nothing, and chant's `release` apply mode says so in place
- * of the waves a merge runs. A repository with no readable plywood.yml keeps
- * the words as they are.
+ * of the waves a merge runs. On merge it says which waves an approval covers
+ * (`apply.approval`). A repository with no readable plywood.yml keeps the
+ * words as they are.
  */
 function deliveryWords(cwd: string, words: ProductWordsInput): ProductWordsInput {
   const path = findConfig(cwd);
   if (!path) return words;
   try {
-    return applyWhenOf(loadConfig(path).doc) === "release" ? { ...words, applyMode: "release" } : words;
+    const { doc } = loadConfig(path);
+    return applyWhenOf(doc) === "release" ? { ...words, applyMode: "release" } : withMergeApproval(words, doc);
   } catch {
     return words;
   }
@@ -342,6 +344,11 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     } catch (e) {
       return usage(`.chant/op-waves/${OP_NAME}.spec.json: ${(e as Error).message}`, table, io);
     }
+    // A spec an earlier plywood wrote names the pull request's approval on each wave, which chant keeps.
+    if (waves !== undefined && mergeApprovalOf(config.doc) === "per-wave" && waves.waves.some((w) => w.approval === "pull-request")) {
+      waves = perWaveApproval(waves, wavesApprovalOf(config.doc));
+      if (applyWhenOf(config.doc) === "merge") io.err(`${PRODUCT} ci: each wave waits for an approval of its own plan now, and the committed waves took the pull request's; set apply.approval: pull-request to keep that`);
+    }
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
       waves = withDeclarationHooks(waves, readDeclarationText(io.cwd), io.cwd, STACK_NAMES);
@@ -495,6 +502,21 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
   });
 }
 
+/** `spec` with each wave that took the pull request's approval on `approval`, or on chant's default, the ledger. */
+function perWaveApproval(spec: OpWavesSpec, approval: ReturnType<typeof wavesApprovalOf>): OpWavesSpec {
+  const { approvals, ...rest } = spec;
+  const { pullRequest: _gate, ...kept } = approvals ?? {};
+  return {
+    ...rest,
+    ...(Object.keys(kept).length ? { approvals: kept } : {}),
+    waves: spec.waves.map((w) => {
+      if (w.approval !== "pull-request") return w;
+      const { approval: _pullRequest, ...wave } = w;
+      return approval ? { ...wave, approval } : wave;
+    }),
+  };
+}
+
 /** How chant matches a hook's `targets` against a wave's stacks: by the component's name, `shop-dev` for `shop/dev`. */
 export const STACK_NAMES = Object.freeze({ nameOf: (stack: string): string => componentName({ key: stack }) });
 
@@ -558,7 +580,7 @@ export function workflowPlan(
   const polled = forge === "gitlab" ? agentOf(doc) : undefined;
   const pollsAgent = polled?.comment === true;
   const jobsWanted: ChantCommand[] = [...shape.jobs, ...(actionJob ? ["action" as const] : []), ...(pollsAgent ? ["agent" as const] : [])];
-  const words = wordsForJobs(jobsWanted);
+  const words = withMergeApproval(wordsForJobs(jobsWanted), doc);
   const requires = shape.applyBeforeMerge ? requiredChecks(chant, doc) : undefined;
   const facts = shape.applyBeforeMerge ? applyFailedFacts(pipeline.agent) : undefined;
   const reviewStacks = doc.review_stacks !== undefined;

@@ -246,7 +246,7 @@ export interface WavesSpecInput {
   riskApproveAbove?: number;
   /** `replan_dependents`: the stacks whose dependents are previewed again after an update (chant#5345). */
   replanDependents?: string[];
-  /** The approval each wave names (src/config/approval.ts `wavesApprovalOf`); without it chant gives each wave the pull request's. */
+  /** The approval each wave names (src/config/approval.ts `wavesApprovalOf`); without it the ledger, or the pull request's under `apply.approval: pull-request`. */
   approval?: GateApprovalSource;
   /** `apply.resume`: the schedule of the job that starts an approved wave again (chant#3683). */
   resume?: { schedule: string };

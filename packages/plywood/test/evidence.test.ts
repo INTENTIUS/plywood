@@ -90,7 +90,8 @@ describe("plywood.yml evidence: the config", () => {
     const plain = await text("gate: always\n");
     expect(plain).not.toMatch(/ci evidence sign|chant\/ref-gate/);
     const jobs = (parseYAML(plain) as { jobs: Record<string, { if: string; permissions: unknown }> }).jobs;
-    expect(jobs["check"]).toMatchObject({ if: "github.event_name == 'pull_request' && github.event.action != 'closed'", permissions: { contents: "read" } });
+    // With locks taken at up nothing runs when a pull request closes, so the job needs no condition on it.
+    expect(jobs["check"]).toMatchObject({ if: "github.event_name == 'pull_request'", permissions: { contents: "read" } });
     expect(JSON.stringify(jobs["check"])).toContain('plywood ci check --base');
     expect(JSON.stringify(jobs["check"])).not.toContain("secrets.");
     const keyed = await text("evidence: { runner_key_secret: RUNNER_PEM }\n");

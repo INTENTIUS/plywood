@@ -319,7 +319,23 @@ describe("wave jobs in the generated workflow", () => {
     const workflow = readFileSync(join(dir, ".github/workflows/pulumi-up.yml"), "utf8");
     expect(workflow).toContain("run: npx --no-install plywood run wave --spec");
     expect(workflow).not.toContain("run: chant run wave");
-    expect(unwrapWavesSpec(JSON.parse(readFileSync(join(dir, WAVES_SPEC_FILE), "utf8")))).toMatchObject({ approvals: { pullRequest: { gate: "up" } } });
+    const spec = (): Record<string, any> => unwrapWavesSpec(JSON.parse(readFileSync(join(dir, WAVES_SPEC_FILE), "utf8"))) as never;
+    expect(spec().approvals).toBeUndefined();
+    expect(spec().waves.map((w: { approval?: string }) => w.approval)).toEqual([undefined, undefined]);
+
+    // apply.approval: pull-request has the waves take the pull request's approval, as they did before the key.
+    writeFileSync(join(dir, "plywood.yml"), "apply: { when: merge, approval: pull-request }\n");
+    expect(await ci(["--forge", "github"], false, EXIT, io(dir))).toBe(0);
+    expect(spec().approvals).toEqual({ pullRequest: { gate: "up" } });
+    expect(spec().waves.map((w: { approval?: string }) => w.approval)).toEqual(["pull-request", "pull-request"]);
+
+    // Without the key the next ci moves a committed spec to each wave's own approval, and says how to keep it.
+    writeFileSync(join(dir, "plywood.yml"), "apply: { when: merge }\n");
+    const o = io(dir);
+    expect(await ci(["--forge", "github"], false, EXIT, o)).toBe(0);
+    expect(spec().approvals).toBeUndefined();
+    expect(spec().waves.map((w: { approval?: string }) => w.approval)).toEqual([undefined, undefined]);
+    expect(o.stderr.join("\n")).toContain("set apply.approval: pull-request to keep that");
   });
 });
 

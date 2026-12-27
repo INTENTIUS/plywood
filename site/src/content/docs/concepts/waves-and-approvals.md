@@ -31,4 +31,6 @@ With `approvals.preview` in the spec, a merged wave also compares its fresh dige
 
 After each wave a job of its own posts the `plywood/up` status on the merged commit. The status passes once the last wave has updated. It fails when a stack failed. The job runs at the default branch's commit and holds `statuses: write` and no cloud identity. On GitLab it posts with `CHANT_FORGE_TOKEN`, which then needs the `api` scope. A pipeline whose token lacks it goes on without the status.
 
-The pull request's approval carries over to each wave whose plans it covers. Any other wave waits at its own gate. Its job prints the `plywood approve wave-<k>` line for its digest. `gate` decides which waves ask at all. A failed stack holds only the stacks that depend on it, through chant's [failed member blocks](https://intentius.io/chant/guide/failed-member-blocks/).
+A wave whose gate asks waits for an approval of its own plan, and its job prints the `plywood approve wave-<k>` line for the digest. `gate` decides which waves ask at all.
+
+With `apply: { when: merge, approval: pull-request }` the pull request's approval carries over to each wave whose plans it covers, and any other wave waits at its own gate. A failed stack holds only the stacks that depend on it, through chant's [failed member blocks](https://intentius.io/chant/guide/failed-member-blocks/).

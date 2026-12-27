@@ -3,7 +3,22 @@ title: 'Waves and approvals'
 description: 'The way stacks form waves, and the digest each gate binds.'
 ---
 
-`plywood.yml` lists waves in order. The first is the canary. `plywood ci` writes them to `.chant/op-waves/pulumi-up.spec.json`, which the update jobs read at base. After merge, plywood switches on chant's [gated waves](https://intentius.io/chant/guide/op-waves/):
+`plywood.yml` lists waves in order. The first is the canary. Stacks update in waves wherever the update runs, through chant's [gated waves](https://intentius.io/chant/guide/op-waves/).
+
+## From a release
+
+By default a merge cuts a release, and `plywood promote` runs the waves of each environment from it:
+
+1. The environment's gate asks for an approval of the release's digest, unless its `gate` is `never`.
+2. The promote takes the waves in order and previews the release's program in each.
+3. A wave whose gate asks waits at `plywood-<env>-wave-<k>` for an approval of that preview's digest.
+4. The approved wave updates, and the next one starts. A wave whose preview moved since its approval stops the promote with exit 4, which names both digests.
+
+The approval on the pull request covers the preview its note shows. A promote asks at its own gates, and [`promote.approval`](/plywood/guides/deliver-by-release/#choose-the-reach-of-an-approval) sets how far one approval reaches.
+
+## On merge
+
+With `apply: { when: merge }`, or with no `promotion`, the merge runs the waves. `plywood ci` writes them to `.chant/op-waves/pulumi-up.spec.json`, which the update jobs read at base:
 
 1. Each wave previews its stacks against the merged program.
 2. The gate compares that preview's digest with the approved one.
@@ -14,4 +29,8 @@ With `approvals.preview` in the spec, a merged wave also compares its fresh dige
 
 `plywood init` sets `approvals.preview` and gives each wave job the token it needs, and a repository that sets `preview: false` in `plywood.yml` leaves the comparison out of its waves spec.
 
-The pull request's approval carries over to each wave whose plans it covers. Any other wave waits at its own gate. Its job prints the `plywood approve wave-<k>` line for its digest. `gate` decides which waves ask at all. A failed stack holds only the stacks that depend on it, through chant's [failed member blocks](https://intentius.io/chant/guide/failed-member-blocks/).
+After each wave a job of its own posts the `plywood/up` status on the merged commit. The status passes once the last wave has updated. It fails when a stack failed. The job runs at the default branch's commit and holds `statuses: write` and no cloud identity. On GitLab it posts with `CHANT_FORGE_TOKEN`, which then needs the `api` scope. A pipeline whose token lacks it goes on without the status.
+
+A wave whose gate asks waits for an approval of its own plan, and its job prints the `plywood approve wave-<k>` line for the digest. `gate` decides which waves ask at all.
+
+With `apply: { when: merge, approval: pull-request }` the pull request's approval carries over to each wave whose plans it covers, and any other wave waits at its own gate. A failed stack holds only the stacks that depend on it, through chant's [failed member blocks](https://intentius.io/chant/guide/failed-member-blocks/).

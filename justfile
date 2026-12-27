@@ -106,11 +106,17 @@ images platform="" checksums="" set="debian": build
       done
     done
 
-# Render .github/workflows/ci.yml from ci/ci.ts and publish.yml from
+# Compare the chant pins with terragucci's (scripts/same-chant.mjs): its main
+# branch on GitHub, or `just same-chant --peer <dir>` for a checkout.
+same-chant *args:
+    node scripts/same-chant.mjs {{args}}
+
+# Render .github/workflows/ci.yml from ci/ci.ts, same-chant.yml from same-chant/ci.ts and publish.yml from
 # chant.config.ts's release block (chant release workflow). CI fails when a
 # committed file differs from the render.
 ci:
     npx chant build ci -o .github/workflows/ci.yml --format yaml
+    npx chant build same-chant -o .github/workflows/same-chant.yml --format yaml
     npx chant release workflow --forge github
 
 # The tutorial bench (stack/): a local Forgejo with a runner and the floci AWS

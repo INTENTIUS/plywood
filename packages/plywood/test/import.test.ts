@@ -1,11 +1,11 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
 import { IMPORT_SOURCES, IMPORTERS, importLines, parseFrom, sourceOfFile, type ImportSource } from "../src/import/index";
-import { parseInitArgs, runInit } from "../src/init";
+import { parseImportArgs, parseInitArgs, runInit } from "../src/init";
 import { findPulumiProjects, stacksOf, type Detected } from "../src/init/detect";
 import { plywoodYml } from "../src/init/render";
 
@@ -65,9 +65,29 @@ describe("importers", () => {
     expect(why["operationContext.environmentVariables"]).toContain("AWS_REGION, LOG_LEVEL");
     expect(why["operationContext.oidc.aws"]).toContain("identity.stacks.shop/prod.up.aws: arn:aws:iam::000000000000:role/deploy");
   });
+
+  it("lists a flow's whole-phase hook, and a file that is no settings", () => {
+    const root = mkdtempSync(join(tmpdir(), "plywood-from-"));
+    writeFileSync(join(root, "env0.yml"), "deploy:\n  onSuccess:\n    - echo done\n");
+    expect(IMPORTERS.env0(root, detectedAt(root), []).unsupported.map((u) => u.setting)).toEqual(["deploy.onSuccess"]);
+    expect(IMPORTERS.spacelift(root, detectedAt(root), ["missing.yml"]).unsupported).toEqual([{ file: "missing.yml", setting: "(file)", why: "is not in the repository" }]);
+  });
 });
 
-describe("--from", () => {
+describe("plywood import", () => {
+  it("takes a source, a source and its files, or a file, with init's flags anywhere", () => {
+    const from = (args: string[]) => (parseImportArgs(args) as { from?: unknown }).from;
+    expect(from(["spacelift"])).toEqual({ source: "spacelift", files: [] });
+    expect(from(["--env", "dev", "deployments", "a/Pulumi.dev.deploy.yaml", "--yes", "a/Pulumi.prod.deploy.yaml"])).toEqual({ source: "deployments", files: ["a/Pulumi.dev.deploy.yaml", "a/Pulumi.prod.deploy.yaml"] });
+    expect(from([".github/workflows/pulumi.yml", "--dry-run"])).toEqual({ source: "pulumi-actions", files: [".github/workflows/pulumi.yml"] });
+    expect(parseImportArgs(["--env", "dev", "env0"])).toMatchObject({ env: "dev", from: { source: "env0" } });
+    expect(parseImportArgs([])).toEqual({ error: expect.stringContaining("import takes a source") });
+    expect(parseImportArgs(["ci.yml"])).toEqual({ error: expect.stringContaining("plywood import <source> ci.yml") });
+    expect(parseImportArgs(["ci.yml", "b.yml"])).toEqual({ error: expect.stringContaining("before its files") });
+  });
+});
+
+describe("a source and its files", () => {
   it("takes a source, a source with files, or a file", () => {
     expect(parseFrom("spacelift")).toEqual({ source: "spacelift", files: [] });
     expect(parseFrom("deployments=infra/Pulumi.prod.deploy.yaml,infra/Pulumi.dev.deploy.json")).toEqual({ source: "deployments", files: ["infra/Pulumi.prod.deploy.yaml", "infra/Pulumi.dev.deploy.json"] });

@@ -33,9 +33,9 @@ The plugins land in the image's Pulumi home, `/opt/plywood/pulumi-home`, so a jo
 image:
   name: ghcr.io/acme/pulumi-ci@sha256:3f1c...
   plugins: [aws@7.4.0]
-image_base: chainguard
+  base: chainguard
 ```
 
-`image_base` is `debian` when absent. With `image` it does not choose plywood's image; it picks the lines a job runs to install an engine release the image does not carry. On Chainguard those lines download with Node, since the image has no curl. They then link the engine into `/opt/plywood/bin`. That directory is first on the image's PATH and the image's user can write it. Leave it out when the image is built on the Debian set.
+`image.base` is `debian` when absent. With `image.name` it does not choose plywood's image; it picks the lines a job runs to install an engine release the image does not carry. On Chainguard those lines download with Node, since the image has no curl. They then link the engine into `/opt/plywood/bin`. That directory is first on the image's PATH and the image's user can write it. Leave it out when the image is built on the Debian set.
 
 `image` also takes the reference alone. Pin the image by digest, since `plywood config check` warns about a tag. [Versions and pins](/plywood/reference/versions-and-pins/).

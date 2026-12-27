@@ -23,8 +23,10 @@
  */
 import type { JsonSchema } from "./types";
 import { error, isObject, warning, type ConfigGroup, type ConfigProblem } from "./types";
+import { applyMergeOf, applyRuntimeOf, applyWhenOf, ONE_UP_IDENTITY, sharedProfileProblem, startSecrets } from "./apply";
+import { chantIdentityOf } from "./identity";
 import { globMatches } from "./images";
-import { isForgeEnvironmentEntry, isStageEntry } from "./promotion";
+import { isForgeEnvironmentEntry, isStageEntry, listedPromotionStacks, planEnvironment, promotionOf, promotionTargets, stageTargetsOf } from "./promotion";
 import { STAGE_ENTRY_SCHEMA } from "./stage";
 
 /** A variable name, as every forge reads one. */
@@ -114,6 +116,18 @@ export function jobSettingsOf(doc: Record<string, unknown>): JobSettings {
   };
 }
 
+/** `apply.runtime.profile` against the up identities of the stacks plywood.yml lists; the ones `plywood init` finds are checked as their jobs are written. */
+function runtimeProfileProblem(doc: Record<string, unknown>): string | undefined {
+  const runtime = applyRuntimeOf(doc);
+  const cloud = runtime && chantIdentityOf(doc)?.cloud;
+  if (!cloud) return undefined;
+  const listed = listedPromotionStacks(doc);
+  const promotion = promotionOf(doc);
+  if (!promotion) return sharedProfileProblem(cloud, { [planEnvironment(doc)]: listed.map((s) => s.key) }, runtime, applyWhenOf(doc) === "pull-request" ? ONE_UP_IDENTITY : undefined);
+  const { components } = promotionTargets(promotion, listed, stageTargetsOf(doc));
+  return sharedProfileProblem(cloud, Object.fromEntries(promotion.map((env) => [env, components.flatMap((c) => c.byEnvironment[env] ?? [])])), runtime);
+}
+
 export const jobs: ConfigGroup = {
   name: "jobs",
   keys: ["env", "pass", "parallelism", "forge_environments", "environments"],
@@ -169,6 +183,16 @@ export const jobs: ConfigGroup = {
           if (isObject(doc.env) && k in doc.env) out.push(error(`pass.${k}`, `${k} is under env too; a variable is a value or a passed secret, not both`));
         }
     }
+    // Whoever starts a machine can use its identity, so no other job is given a start secret.
+    const start = startSecrets(applyRuntimeOf(doc));
+    for (const name of start) out.push(...(RESERVED_VARIABLES.includes(name) ? [error("apply.runtime.secrets", `${name} is a name the jobs set or drop themselves; use another secret`)] : []));
+    const passed = start.filter((name) => Object.values(passedSecrets(doc.pass)).includes(name));
+    if (passed.length) out.push(error("apply.runtime.secrets", `${passed.join(", ")} ${passed.length === 1 ? "is" : "are"} under pass too, which gives every preview job the token that starts the machine; name it in one place, here`));
+    // Two of the jobs of an update before merge run the pull request's program with the passed secrets, and the merge token is the last job's alone.
+    const merge = applyMergeOf(doc)?.tokenEnv;
+    if (merge !== undefined && Object.entries(passedSecrets(doc.pass)).some((names) => names.includes(merge))) out.push(error("pass", `gives ${merge}, apply.merge_token_env's token, to the jobs that run a pull request's program; drop it from pass, and the job that merges is given it`));
+    const shared = runtimeProfileProblem(doc);
+    if (shared) out.push(error("apply.runtime.profile", shared));
     if (doc.parallelism !== undefined && !(typeof doc.parallelism === "number" && Number.isInteger(doc.parallelism) && doc.parallelism >= 1)) {
       out.push(error("parallelism", "must be a whole number of 1 or more"));
     }
@@ -178,7 +202,7 @@ export const jobs: ConfigGroup = {
     const globs = forgeEnvironmentEntries(doc);
     if (globs.length > 0) {
       const forge = isObject(doc.forge) ? doc.forge.kind : undefined;
-      if (forge === "forgejo") out.push(error(globs[0]!.key.split(".")[0]!, "Forgejo has no deployment environments; leave forge_environments out, or give forge.kind github or gitlab"));
+      if (forge === "forgejo") out.push(error(globs[0]!.key.split(".")[0]!, "Forgejo has no deployment environments; leave forge_environments out, or give forge github or gitlab"));
       const listed = isObject(doc.stacks) ? Object.keys(doc.stacks) : [];
       for (const { key, glob, value: e } of globs) {
         const named = typeof e === "string" ? e : isObject(e) ? e.name : undefined;

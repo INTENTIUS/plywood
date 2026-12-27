@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { productWavesSpec } from "@intentius/chant/ci-product";
+import { parseYAML } from "@intentius/chant/yaml";
 import { setChantProductForTests, type ChantProduct, type ProductPipelineOptions } from "../src/chant-product";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
@@ -15,67 +17,28 @@ import { componentsFile, plywoodYml, wavesOf, wavesSpec, workspaceDeclaration } 
 import { template } from "../src/templates";
 import { PRODUCT_WORDS } from "../src/words";
 import { setupPrompt } from "../../../site/src/prompts";
+import { workflowPlan } from "../src/stages";
 import { unwrapWavesSpec } from "../src/waves-workflow";
 import { imageFor, imageReference } from "../src/images";
 import { publishedImage } from "./published-image";
-
-const GENERATED = [
-  "name: plywood",
-  "on:",
-  "  pull_request: {}",
-  "jobs:",
-  "  plan:",
-  "    runs-on: ubuntu-latest",
-  "    steps:",
-  "      - run: npx --no-install plywood components pr-plan --gate up",
-  "  post:",
-  "    runs-on: ubuntu-latest",
-  "    steps:",
-  "      - run: npx --no-install plywood components pr-post",
-  "",
-].join("\n");
-
-const GENERATED_GITLAB = [
-  "stages: [plan]",
-  "plan:",
-  "  script:",
-  "    - npx --no-install plywood components pr-plan --gate up",
-  "",
-].join("\n");
+import { fakeOf } from "./fake-of";
+import type { BucketCheckModule, BucketTarget } from "@intentius/chant/product/api";
 
 /** The repository the fake chant's relative paths resolve against, as process.cwd() does for the real one. */
 let fakeRoot = "";
 
 /**
- * A fake chant: its build writes GENERATED (or the GitLab file) to
- * --output, its op-waves generator writes one waves workflow naming the
- * spec, and its productWavesSpec and productPipelineJobs fill the names.
+ * A fake chant: its op-waves generator writes one waves workflow naming the
+ * spec. The jobs and the pull request workflow are chant's own.
  */
-/** Writes `generated` to the build's --output as chant's build does, keeping the old file's own jobs with --keep-own-jobs. */
-function writeAsChant(argv: string[], generated: string): void {
-  const file = argv[argv.indexOf("--output") + 1]!;
-  const previous = existsSync(file) ? readFileSync(file, "utf8") : undefined;
-  const forge = argv.includes("gitlab") || file.endsWith(".gitlab-ci.yml") ? "gitlab" : "github";
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, argv.includes("--keep-own-jobs") ? keepOwnJobs(previous, generated, forge, { bins: [PRODUCT_WORDS.bin] }).text : generated);
-}
-
 function fakeChant(code = 0) {
   const calls: Array<{ argv: string[] }> = [];
   const pipelines: ProductPipelineOptions[] = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
-    productPipelineJobs: (_forge, _env, options) => {
+    productPipelineJobs: (forge, env, options) => {
       pipelines.push(options);
-      const words = options.words as typeof PRODUCT_WORDS;
-      const spec = options.waves as Record<string, unknown> | undefined;
-      return {
-        words: { ...words, stages: { ...words.stages } },
-        plan: { jobName: "plan", command: "npx --no-install plywood components pr-plan --gate up" },
-        post: { command: "npx --no-install plywood components pr-post" },
-        comments: {},
-        ...(spec ? { waves: { spec, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [{ command: ["npx", "--no-install", "plywood", "run", "wave"] }] } } : {}),
-      };
+      return productPipelineJobs(forge, env, options);
     },
     approveLine: () => "",
     ...CHANT_DEFAULTS,
@@ -89,11 +52,10 @@ function fakeChant(code = 0) {
         writeFileSync(file, `# chant run --generate --spec ${spec}\njobs: {}\n`);
         return code;
       }
-      if (code === 0 && out >= 0) writeAsChant(argv, argv.includes("gitlab") ? GENERATED_GITLAB : GENERATED);
       return code;
     },
-    productWavesSpec: (spec) => ({ ...spec, gateName: "wave-{k}", approvals: { ...((spec.approvals as object) ?? {}), pullRequest: { gate: "up" } } }),
-  };
+    productWavesSpec,
+  });
   return { api, calls, pipelines };
 }
 
@@ -103,7 +65,10 @@ function io(cwd: string, env: NodeJS.ProcessEnv = {}): InitIo & { stdout: string
   return { stdout, stderr, cwd, env, out: (s) => stdout.push(s), err: (s) => stderr.push(s) };
 }
 
-const OPTS: InitOptions = { env: "production", bucketCheck: true, dryRun: false, yes: true };
+/** Updates on merge, chosen by name: the files each stack's wave is read from. */
+const OPTS: InitOptions = { preset: "merge", env: "production", bucketCheck: true, dryRun: false, yes: true };
+/** What `plywood init --yes` runs with. */
+const DEFAULTS: InitOptions = { bucketCheck: false, dryRun: false, yes: true };
 
 function write(root: string, files: Record<string, string>): void {
   for (const [rel, text] of Object.entries(files)) {
@@ -165,7 +130,7 @@ describe("detection", () => {
     expect(forgeOfRemote("https://gitlab.com/acme/shop.git")).toEqual({ kind: "gitlab", because: "origin is on gitlab.com" });
     expect(forgeOfRemote("ssh://git@gitlab.acme.internal:2222/acme/shop.git")).toMatchObject({ kind: "gitlab", url: "https://gitlab.acme.internal" });
     expect(forgeOfRemote("https://codeberg.org/acme/shop.git")?.kind).toBe("forgejo");
-    expect(forgeOfRemote("http://forgejo.localhost:3000/acme/shop.git")).toMatchObject({ kind: "forgejo", url: "https://forgejo.localhost" });
+    expect(forgeOfRemote("http://forgejo.localhost:3000/acme/shop.git")).toMatchObject({ kind: "forgejo", url: "http://forgejo.localhost:3000" });
     expect(forgeOfRemote("https://git.example.com/acme/shop.git")).toBeUndefined();
   });
 
@@ -205,7 +170,7 @@ describe("the pins init writes", () => {
 });
 
 describe("golden files", () => {
-  it("one project with three stacks: an empty plywood.yml, a wave per environment, a component per stack", async () => {
+  it("--preset merge on one project with three stacks: a plywood.yml that says so, a wave per environment, a component per stack", async () => {
     const chant = fakeChant();
     setChantProductForTests(chant.api);
     const root = repo("git@github.com:acme/shop.git", ONE_PROJECT);
@@ -216,7 +181,7 @@ describe("golden files", () => {
       { name: "staging", stacks: ["shop/staging"] },
       { name: "prod", stacks: ["shop/prod"] },
     ]);
-    expect(readFileSync(join(root, "plywood.yml"), "utf8")).toBe(plywoodYml({}));
+    expect(readFileSync(join(root, "plywood.yml"), "utf8")).toBe(plywoodYml({ apply: { when: "merge" }, replan_job: "replan" }));
     expect(checkConfig(parseConfig(readFileSync(join(root, "plywood.yml"), "utf8"))).filter((p) => p.severity === "error")).toEqual([]);
     // plywood#22: the file carries the waves jobs' install lines for chant's generator beside the spec.
     const file = JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"));
@@ -231,7 +196,8 @@ describe("golden files", () => {
       branches: ["main"],
       step: { kind: "pulumi-up" },
       // approvals.preview is on unless plywood.yml says `preview: false` (plywood#56), with the wave token it needs.
-      approvals: { pullRequest: { gate: "up" }, preview: true },
+      approvals: { preview: true },
+      // No approval: each wave waits for one of its own plan on the ledger.
       waves: [
         { name: "dev", gate: "on-destructive", runs: [{ target: "shop/dev", input: { dir: "infra", stack: "dev", member: "shop" } }], variables: TOKEN },
         { name: "staging", gate: "on-destructive", runs: [{ target: "shop/staging", input: { dir: "infra", stack: "staging", member: "shop" } }], variables: TOKEN },
@@ -242,8 +208,8 @@ describe("golden files", () => {
       name: expect.any(String),
       schema: 1,
       members: [{ name: "shop", dir: "infra", kind: "pulumi" }],
-      pins: [{ package: "@intentius/chant-lexicon-pulumi", version: "0.124.104" }],
-      ci: { workflow: "trunk-curated+apply-on-merge", locks: "plan" },
+      pins: [{ package: "@intentius/chant-lexicon-pulumi", version: "0.125.1" }],
+      ci: { workflow: "trunk-curated+apply-on-merge", locks: "apply" },
     });
     const components = readFileSync(join(root, "plywood.component.ts"), "utf8");
     expect(components).toContain('export const shop_dev = {"name":"shop-dev","dependsOn":[],"deploy":[{"phase":"up","steps":[{"kind":"pulumi-up","dir":"infra","stack":"dev","member":"shop"}]}]};');
@@ -262,8 +228,8 @@ describe("golden files", () => {
     const root = repo("git@github.com:acme/shop.git", { ...ONE_PROJECT, "plywood.yml": "preview: false\n" });
     const r = await runInit(OPTS, EXIT, io(root));
     expect(r.ok).toBe(true);
-    const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"))) as { approvals: object; waves: Array<{ variables?: object }> };
-    expect(spec.approvals).toEqual({ pullRequest: { gate: "up" } });
+    const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"))) as { approvals?: object; waves: Array<{ variables?: object }> };
+    expect(spec.approvals).toBeUndefined();
     expect(spec.waves.map((w) => w.variables)).toEqual([undefined, undefined, undefined]);
   });
 
@@ -285,7 +251,7 @@ describe("golden files", () => {
   it("writes the pipeline for the forge origin names", async () => {
     for (const [remote, file, forge] of [
       ["git@github.com:acme/shop.git", ".github/workflows/plywood.yml", "github"],
-      ["https://gitlab.com/acme/shop.git", ".gitlab-ci.yml", "gitlab"],
+      ["https://gitlab.com/acme/shop.git", ".gitlab/plywood.yml", "gitlab"],
       ["https://codeberg.org/acme/shop.git", ".forgejo/workflows/plywood.yml", "forgejo"],
     ] as const) {
       const chant = fakeChant();
@@ -294,13 +260,37 @@ describe("golden files", () => {
       const r = await runInit(OPTS, EXIT, io(root));
       expect(r.forge.kind).toBe(forge);
       expect(r.files.find((f) => f.file === file)?.status).toBe("written");
-      // The pipeline is chant's generator output: plywood holds no job YAML. chant's build adds Forgejo's run group (chant#4771, plywood#51).
-      expect(readFileSync(join(root, file), "utf8")).toBe(forge === "gitlab" ? GENERATED_GITLAB : GENERATED);
-      expect(chant.calls[0]!.argv.join(" ")).toContain("--run-group pull-request");
-      expect(chant.calls[0]!.argv.slice(0, 6)).toEqual(["build", root, "--components", "--generate", forge, "--pr-loop"]);
-      expect(chant.calls[0]!.argv).toContain("--before-script");
+      // The pipeline is chant's generator output: plywood holds no job YAML.
+      expect(readFileSync(join(root, file), "utf8")).toContain("npx --no-install plywood preview --output .chant/pr --no-status --env production");
+      expect(chant.calls.map((c) => c.argv[0])).not.toContain("build");
       expect(chant.pipelines[0]!.waves).toMatchObject({ name: "pulumi-up" });
     }
+  });
+
+  it.each<[string, string, string | undefined, object]>([
+    ["the pull request's approval under apply.approval: pull-request, as before the key", "apply: { when: merge, approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
+    ["the approval plywood.yml names under per-wave", "approval: sealed\n", "sealed", { preview: true }],
+    ["the pull request's approval where approval is named too", "approval: sealed\napply: { approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
+  ])("gives each wave %s", async (_what, yml, approval, approvals) => {
+    setChantProductForTests(fakeChant().api);
+    const root = repo("git@github.com:acme/shop.git", ONE_PROJECT);
+    writeFileSync(join(root, "plywood.yml"), yml);
+    expect((await runInit(OPTS, EXIT, io(root))).ok).toBe(true);
+    const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"))) as { waves: Array<{ approval?: string }>; approvals?: unknown };
+    expect(spec.waves.map((w) => w.approval)).toEqual([approval, approval, approval]);
+    expect(spec.approvals).toEqual(approvals);
+  });
+
+  it("refuses a written locks.when: preview on GitLab and writes nothing, and takes the default there", async () => {
+    setChantProductForTests(fakeChant().api);
+    const written = repo("https://gitlab.com/acme/shop.git", ONE_PROJECT);
+    writeFileSync(join(written, "plywood.yml"), "locks: { when: preview }\n");
+    const refused = await runInit(OPTS, EXIT, io(written));
+    expect(refused.ok).toBe(false);
+    expect(refused.notes.join("\n")).toContain("plywood.yml: locks.when is preview and the forge is GitLab");
+    for (const f of [".gitlab-ci.yml", ".gitlab/plywood.yml"]) expect(existsSync(join(written, f)), f).toBe(false);
+    const unset = await runInit(OPTS, EXIT, io(repo("https://gitlab.com/acme/shop.git", ONE_PROJECT)));
+    expect(unset.ok).toBe(true);
   });
 
   it("writes the forge and a self-hosted URL only when the remote does not settle them", async () => {
@@ -325,6 +315,88 @@ describe("golden files", () => {
     const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(root, ".chant/op-waves/pulumi-up.spec.json"), "utf8"))) as { waves: Array<{ gate: string }> };
     expect(spec.waves.every((w: { gate: string }) => w.gate === "always")).toBe(true);
   });
+});
+
+describe("a new repository's delivery (plywood#192)", () => {
+  /** init on the installed chant, whose generators resolve the repository they run in. */
+  async function init(files: Record<string, string>, opts: Partial<InitOptions> = {}, remote = "git@github.com:acme/shop.git") {
+    setChantProductForTests("reset");
+    const root = repo(remote, files);
+    const out = io(root);
+    const was = process.cwd();
+    process.chdir(root);
+    const r = await runInit({ ...DEFAULTS, ...opts }, EXIT, out).finally(() => process.chdir(was));
+    const yml = existsSync(join(root, "plywood.yml")) ? readFileSync(join(root, "plywood.yml"), "utf8") : undefined;
+    return { root, r, yml, doc: yml === undefined ? undefined : parseConfig(yml).doc, notes: r.notes.join("\n"), has: (f: string) => existsSync(join(root, f)) };
+  }
+
+  it.each([
+    ["github", "git@github.com:acme/shop.git", ".github/workflows/", ".yml"],
+    ["forgejo", "https://codeberg.org/acme/shop.git", ".forgejo/workflows/", ".yml"],
+    ["gitlab", "https://gitlab.com/acme/shop.git", "", ".gitlab-ci.yml"],
+  ])("is by release on %s: init writes the order it read, the release and promote workflows, and no wave on merge", async (_forge, remote, dir, ext) => {
+    const { root, r, yml, notes, has } = await init(ONE_PROJECT, {}, remote);
+    expect(r.ok, notes).toBe(true);
+    expect(yml).toBe(plywoodYml({ apply: { when: "release" }, promotion: ["dev", "staging", "prod"], replan_job: "replan" }));
+    expect(notes).toContain("promotion is dev, staging, prod, the order init read from the stacks' names");
+    expect([has(`${dir}plywood-release${ext}`), has(`${dir}plywood-promote${ext}`), has(`${dir}plywood-dev${ext}`), has(`${dir}pulumi-up${ext}`)]).toEqual([true, true, false, false]);
+    expect(readFileSync(join(root, `${dir}plywood-promote${ext}`), "utf8")).toContain("promote-dev:");
+    // A second run keeps every file.
+    const was = process.cwd();
+    process.chdir(root);
+    const again = await runInit(DEFAULTS, EXIT, io(root)).finally(() => process.chdir(was));
+    expect(again.files.filter((f) => f.status === "written")).toEqual([]);
+  }, 60_000);
+
+  it("takes each region as an environment where a project has two stacks of one, and gates every wave under approve-all", async () => {
+    const { yml, doc } = await init({ ...ONE_PROJECT, "infra/Pulumi.prod.yaml": "", "infra/Pulumi.prod-us.yaml": "", "infra/Pulumi.prod-eu.yaml": "" }, { preset: "approve-all" });
+    expect(doc?.promotion, yml).toEqual(["dev", "staging", "prod", "prod-eu", "prod-us"]);
+    expect(doc).toMatchObject({ apply: { when: "release" }, gate: "always" });
+  }, 60_000);
+
+  it.each<[string, Record<string, string>, string]>([
+    ["one environment", { "Pulumi.yaml": "name: shop\nruntime: yaml\n", "Pulumi.prod.yaml": "" }, "prod is the only environment, and a release moves through at least two"],
+    ["a name with no place in the order", { "Pulumi.yaml": "name: shop\nruntime: yaml\n", "Pulumi.dev.yaml": "", "Pulumi.blue.yaml": "" }, "the name blue does not say which environment comes first"],
+    ["a project with no stack in an environment", { ...TWO_PROJECTS, "app/stacks/Pulumi.qa.yaml": "" }, "a merge updates the stacks"],
+  ])("stays on merge with %s, and says why", async (_case, files, why) => {
+    const { r, yml, notes, has } = await init(files);
+    expect(r.ok, notes).toBe(true);
+    expect(yml).toBe(plywoodYml({ replan_job: "replan" }));
+    expect(notes).toContain(why);
+    expect(notes).toContain("list the environments in order under promotion");
+    expect(has(".github/workflows/pulumi-up.yml")).toBe(true);
+    // Asked for by name, a release has to have its environments.
+    const asked = await init(files, { preset: "release" });
+    expect([asked.r.ok, asked.yml]).toEqual([false, undefined]);
+    expect(asked.notes).toContain("--preset release:");
+  }, 60_000);
+
+  it.each([["merge", "merge", true], ["before-merge", "pull-request", false]] as const)("is the one --preset %s names", async (preset, when, waves) => {
+    const { r, yml, has } = await init(ONE_PROJECT, { preset });
+    expect(r.ok).toBe(true);
+    expect(yml).toBe(plywoodYml({ apply: { when }, replan_job: "replan" }));
+    expect([has(".github/workflows/pulumi-up.yml"), has(".github/workflows/plywood-release.yml")]).toEqual([waves, false]);
+  }, 60_000);
+
+  it("refuses an --env other than the first environment, before it writes a file", async () => {
+    const { r, yml, notes } = await init(ONE_PROJECT, { env: "production" });
+    expect([r.ok, yml]).toEqual([false, undefined]);
+    expect(notes).toContain("--env production: updates come from a release, and the pull request jobs plan in dev");
+  });
+
+  it("keeps the delivery an import reads", async () => {
+    const step = (branch: string, on: string) => `on:\n  ${on}\njobs:\n  up:\n    steps:\n${["dev", "prod"].map((s) => `      - uses: pulumi/actions@v6\n        with: { command: up, stack-name: ${s}, work-dir: infra }\n`).join("")}`.replace("BRANCH", branch);
+    const files = (text: string) => ({ "infra/Pulumi.yaml": "name: shop\nruntime: yaml\n", "infra/Pulumi.dev.yaml": "", "infra/Pulumi.prod.yaml": "", ".github/workflows/up.yml": text });
+    const from = { from: { source: "pulumi-actions" as const, files: [] } };
+    const before = await init(files(step("", "pull_request: {}")), from);
+    expect(before.doc?.apply).toEqual({ when: "pull-request" });
+    expect(before.doc).not.toHaveProperty("promotion");
+    const main = await init(files(step("main", "push: { branches: [BRANCH] }")), from);
+    expect(main.doc).toMatchObject({ apply: { when: "release" }, promotion: ["dev", "prod"], branches: { main: ["shop/dev", "shop/prod"] } });
+    const other = await init(files(step("live", "push: { branches: [BRANCH] }")), from);
+    expect(other.doc).not.toHaveProperty("promotion");
+    expect(other.notes).toContain("the imported settings have stacks that update from live, and a release is cut from main");
+  }, 60_000);
 });
 
 describe("a second run", () => {
@@ -369,24 +441,24 @@ describe("a second run", () => {
     });
   });
 
-  it("puts the old workflow back when chant's generator fails", async () => {
-    setChantProductForTests(fakeChant(1).api);
+  it("leaves the old workflow as it was when chant refuses the jobs", async () => {
+    setChantProductForTests({ ...fakeChant().api, productPipelineJobs: () => { throw new Error("no such job"); } });
     const root = repo("git@github.com:acme/shop.git", { ...ONE_PROJECT, ".github/workflows/plywood.yml": "old: true\n" });
     const r = await runInit(OPTS, EXIT, io(root));
     expect(r.ok).toBe(false);
     expect(r.exitCode).toBe(1);
+    expect(r.files.find((f) => f.file === ".github/workflows/plywood.yml")).toMatchObject({ status: "failed", note: "no such job" });
     expect(readFileSync(join(root, ".github/workflows/plywood.yml"), "utf8")).toBe("old: true\n");
   });
 });
 
 describe("own jobs", () => {
-  it("asks chant's build to keep them (chant#4769) and names the ones it kept", async () => {
+  const options = () => workflowPlan(fakeChant().api, {}, "gitlab", "production", undefined).options;
+
+  it("keeps the team's jobs (chant#4769), names them, and drops plywood's own from before", async () => {
     const root = mkdtempSync(join(tmpdir(), "plywood-own-"));
     const previous = [
       "stages: [plan, test]",
-      "plan:",
-      "  script:",
-      "    - npx --no-install plywood components pr-plan",
       "old-plywood-job:",
       "  script:",
       "    - npx --no-install plywood ci run plan",
@@ -397,12 +469,41 @@ describe("own jobs", () => {
       "",
     ].join("\n");
     writeFileSync(join(root, ".gitlab-ci.yml"), previous);
-    const calls: string[][] = [];
-    const chant = { runChantInProcess: async (argv: string[]) => (calls.push(argv), writeAsChant(argv, GENERATED_GITLAB), 0) };
-    const r = await writeWorkflow(chant, { root, forge: "gitlab", output: ".gitlab-ci.yml", argv: ["build", "."], words: PRODUCT_WORDS });
-    expect(calls[0]).toContain("--keep-own-jobs");
-    expect(r.kept).toEqual(["unit-tests"]);
-    expect(readFileSync(join(root, ".gitlab-ci.yml"), "utf8")).toBe(`${GENERATED_GITLAB}${OWN_JOBS_LINE}\nunit-tests:\n  stage: test\n  script:\n    - npm test\n`);
+    const r = await writeWorkflow({ root, forge: "gitlab", env: "production", output: ".gitlab-ci.yml", options: options() });
+    expect(r).toMatchObject({ status: "written", kept: ["unit-tests"] });
+    const text = readFileSync(join(root, ".gitlab-ci.yml"), "utf8");
+    expect(text.endsWith(`${OWN_JOBS_LINE}\nunit-tests:\n  stage: test\n  script:\n    - npm test\n`)).toBe(true);
+    expect(text).not.toContain("old-plywood-job");
+    expect(await writeWorkflow({ root, forge: "gitlab", env: "production", output: ".gitlab-ci.yml", options: options() })).toMatchObject({ status: "unchanged", kept: ["unit-tests"] });
+  });
+
+  it("leaves the file as it was, with the reason, when chant's generator refuses", async () => {
+    const root = mkdtempSync(join(tmpdir(), "plywood-own-"));
+    writeFileSync(join(root, ".gitlab-ci.yml"), "old: true\n");
+    for (const output of [".gitlab-ci.yml", ".gitlab/plywood.yml"]) {
+      const r = await writeWorkflow({ root, forge: "gitlab", env: "production", output, options: { ...options(), locks: "plan" } });
+      expect(r.status).toBe("failed");
+      expect(r.error).toBeTruthy();
+      expect(readFileSync(join(root, ".gitlab-ci.yml"), "utf8")).toBe("old: true\n");
+    }
+  });
+
+  it("adds its include to a person's root and changes no other line, and refuses a root whose stages leave plywood's out", async () => {
+    const root = mkdtempSync(join(tmpdir(), "plywood-own-"));
+    const file = join(root, ".gitlab-ci.yml");
+    const write = () => writeWorkflow({ root, forge: "gitlab", env: "production", output: ".gitlab/plywood.yml", options: options() });
+    writeFileSync(file, "stages: [test]\nunit-tests:\n  stage: test\n  script: [npm test]\n");
+    const refused = await write();
+    expect(refused).toMatchObject({ status: "failed", error: expect.stringContaining(".gitlab-ci.yml lists its own stages") });
+    expect(existsSync(join(root, ".gitlab/plywood.yml"))).toBe(false);
+    const own = "# Ours.\nunit-tests:\n  script: [npm test]\n";
+    writeFileSync(file, own);
+    expect(await write()).toMatchObject({ status: "written", kept: [], root: { file: ".gitlab-ci.yml", status: "written" } });
+    const now = readFileSync(file, "utf8");
+    expect(now.replace(/\n# The stages of every included file\.[^\n]*\n#[^\n]*\nstages:\n(?: +- \S+\n)+/, "")).toBe(own.replace("unit-tests", "include:\n  - local: .gitlab/plywood.yml\n\nunit-tests"));
+    // Its own job names no stage, which GitLab reads as test.
+    expect((parseYAML(now) as { stages: string[] }).stages).toEqual(expect.arrayContaining(["plan", "plan-note", "test"]));
+    expect(await write()).toMatchObject({ status: "unchanged", root: { status: "unchanged" } });
   });
 });
 
@@ -436,8 +537,8 @@ describe("the bucket check", () => {
 
   it("prints the fix for a bucket with no noncurrent-version rule", async () => {
     setChantProductForTests(fakeChant().api);
-    const asked: Array<{ target: Record<string, unknown>; namespaces?: readonly string[] }> = [];
-    setBucketCheckForTests({ checkBucket: async (target, o) => (asked.push({ target, namespaces: o?.namespaces }), report) });
+    const asked: Array<{ target: BucketTarget; namespaces?: readonly string[] }> = [];
+    setBucketCheckForTests(fakeOf<BucketCheckModule>({ checkBucket: async (target, o) => (asked.push({ target, namespaces: o?.namespaces }), report) }));
     const root = repo("git@github.com:acme/shop.git", {
       ...ONE_PROJECT,
       "infra/Pulumi.yaml": "name: shop\nruntime: nodejs\nbackend:\n  url: s3://state/shop?region=us-east-1&endpoint=http://localhost:4566\n",
@@ -456,7 +557,7 @@ describe("the bucket check", () => {
 describe("flags, templates and pure parts", () => {
   it("parses init's flags", () => {
     expect(parseInitArgs(["--gate", "destroy", "--engine", "plunge"])).toMatchObject({ gate: "on-destructive", engine: "plunge", bucketCheck: true });
-    expect(parseInitArgs(["--preset", "nope"])).toEqual({ error: expect.stringContaining("not one of merge, before-merge, approve-all") });
+    expect(parseInitArgs(["--preset", "nope"])).toEqual({ error: expect.stringContaining("not one of release, merge, before-merge, approve-all") });
     expect(parseInitArgs(["--from", "x.yml"])).toEqual({ error: expect.stringContaining("its path names none") });
     expect(parseInitArgs(["--from", ".github/workflows/pulumi.yml"])).toMatchObject({ from: { source: "pulumi-actions", files: [".github/workflows/pulumi.yml"] } });
     expect(parseInitArgs(["--print-prompt"])).toEqual({ printPrompt: true });

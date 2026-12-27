@@ -8,6 +8,7 @@
  * Under `environments.<name>`, beside `targets` (src/config/promotion.ts):
  *
  *   gate, approval, approval_rules     the stage's own gate, in place of the top-level ones
+ *   hooks.<when>                       commands the stage's waves run at a moment
  *   forge_environment                  the forge deployment environment of its jobs
  *   hold, freeze                       a manual hold, and freeze windows
  *   urgent.role                        the role whose proven approval passes the gate on promote --urgent
@@ -27,14 +28,18 @@
  *   risk.approve_above, risk.questions the change risk the preview scores
  *   replan_dependents                  for every stage, and the waves on merge
  *   release.cut, release.label         the release the merge cuts
+ *   release.first                      the version an auto label starts at
+ *   promote.approval                   what an approval covers under apply.when: release
  *   recheck.schedule                   when a promotion a soak holds is tried again
  *   config_sets.<set>                  shared config and secret sets
  *
  * The canary is `waves.canary` (src/config/stacks.ts): its wave is the
  * first of each stage, marked `canary`. Every key is off until set.
  */
+import type { OpWaveHookMoment } from "@intentius/chant/product/api";
 import type { ChantCiSettings } from "../chant-config";
 import { APPROVALS, GATES, approvalRulesProblems } from "./approval";
+import { applyWhenOf } from "./apply";
 import { error, isObject, oneOf, onlyKeys, stringList, type ConfigGroup, type ConfigProblem, type JsonSchema, type RawConfig } from "./types";
 
 /** The keys of a stage entry under `environments.<name>`. */
@@ -43,6 +48,7 @@ export const STAGE_ENTRY_KEYS = [
   "gate",
   "approval",
   "approval_rules",
+  "hooks",
   "forge_environment",
   "hold",
   "freeze",
@@ -63,13 +69,29 @@ export const STAGE_ENTRY_KEYS = [
   "imports",
 ] as const;
 
+/** The moments of `environments.<name>.hooks.<when>`: chant's wave hook moments (`OP_WAVE_HOOK_MOMENTS`), as its vocabulary spells them. */
+export const STAGE_HOOK_MOMENTS = ["before-observe", "before-plan", "after-plan", "after-gate", "before-apply", "after-apply"] as const satisfies readonly OpWaveHookMoment[];
+/** The keys of one stage hook, which chant's `pipelineFromConfig` reads. */
+export const STAGE_HOOK_KEYS = ["command", "name", "on_failure", "per_run", "targets"] as const;
+/** What a hook's non-zero exit does: stop the stage, or hold the wave for an approval. */
+export const HOOK_ON_FAILURE = ["fail", "approve"] as const;
+/** The moments with no gate left to hold, where chant refuses `on_failure: approve`. */
+const PAST_THE_GATE: readonly string[] = ["after-gate", "after-apply"];
+
 export const ON_VERIFY_FAIL = ["hold", "rollback"] as const;
 export const QUEUES = ["replace"] as const;
+/** What an approval of a promotion covers (chant `PromoteApproval`). plywood writes the key only when plywood.yml sets it. */
+export const PROMOTE_APPROVALS = ["per-wave", "pull-request", "promotion"] as const;
+export type PromoteApprovalSetting = (typeof PROMOTE_APPROVALS)[number];
+/** What chant holds a promotion to when plywood.yml sets no `promote.approval`: a wave whose plan moved since its approval exits 4. */
+export const DEFAULT_PROMOTE_APPROVAL: PromoteApprovalSetting = "per-wave";
 export const SOAK_CHECK_KINDS = ["http", "prometheus", "cloudwatch-alarm", "command", "health", "drift", "apply", "policy"] as const;
 export const SOAK_ON_FAIL = ["restart", "hold"] as const;
 const SECRET_STORES = ["forge_secret", "aws_secrets_manager", "gcp_secret_manager", "azure_key_vault"] as const;
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const CRON_FIELDS = 5;
+/** A release version as chant's `--first` takes it. */
+const RELEASE_VERSION = /^v?[0-9]+\.[0-9]+\.[0-9]+$/;
 
 /** chant's words for a secret's place, from plywood.yml's snake_case (`EnvironmentSecretRef`). */
 const SECRET_WORDS: Readonly<Record<string, string>> = { forge_secret: "forgeSecret", aws_secrets_manager: "awsSecretsManager", gcp_secret_manager: "gcpSecretManager", azure_key_vault: "azureKeyVault", json_key: "jsonKey" };
@@ -111,6 +133,19 @@ const soakCheck: JsonSchema = {
   description: "One soak check: its kind, with that kind's settings beside it, and on_fail.",
 };
 
+const stageHook: JsonSchema = {
+  type: "object",
+  required: ["command"],
+  additionalProperties: false,
+  properties: {
+    command: { type: "array", minItems: 1, items: { type: "string" }, description: "The argv, run from the repository's root." },
+    name: { type: "string", description: "The hook's name in the log and the note; the command when absent." },
+    on_failure: { type: "string", enum: [...HOOK_ON_FAILURE], default: "fail", description: "fail stops the stage; approve holds the wave at its gate for an approval." },
+    per_run: { type: "boolean", default: false, description: "Run the command once for each stack." },
+    targets: { type: "array", items: { type: "string" }, description: "The stacks it runs for, as globs of project/stack. Default every stack." },
+  },
+};
+
 /** The schema of a stage entry, `environments.<name>` under promotion. */
 export const STAGE_ENTRY_SCHEMA: JsonSchema = {
   type: "object",
@@ -124,6 +159,12 @@ export const STAGE_ENTRY_SCHEMA: JsonSchema = {
     gate: { type: "string", enum: [...GATES], description: "When the stage's waves wait for an approval, in place of gate." },
     approval: { type: "string", enum: [...APPROVALS], description: "Which approvals of the stage count, in place of approval." },
     approval_rules: { ...rulesSchema, description: "The stage's approval rules, in place of approval_rules." },
+    hooks: {
+      type: "object",
+      additionalProperties: false,
+      description: "Commands the stage's waves run at a moment, after the ones ci.hooks in chant.workspace.json names.",
+      properties: Object.fromEntries(STAGE_HOOK_MOMENTS.map((m) => [m, { type: "array", items: stageHook }])),
+    },
     forge_environment: {
       description: "The forge deployment environment of the stage's jobs: a name, or a map with name and url.",
       anyOf: [{ type: "string" }, { type: "object", required: ["name"], additionalProperties: false, properties: { name: { type: "string" }, url: { type: "string" } } }],
@@ -250,12 +291,38 @@ function soakChecksProblems(checks: unknown, key: string): ConfigProblem[] {
   });
 }
 
+/** The problems of a stage entry's `hooks`. */
+function hooksProblems(hooks: unknown, key: string): ConfigProblem[] {
+  if (hooks === undefined) return [];
+  if (!isObject(hooks)) return [error(key, `maps a moment (${STAGE_HOOK_MOMENTS.join(", ")}) to its commands`)];
+  const out: ConfigProblem[] = [...onlyKeys(hooks, STAGE_HOOK_MOMENTS, key)];
+  for (const when of STAGE_HOOK_MOMENTS) {
+    const list = hooks[when];
+    if (list === undefined) continue;
+    if (!Array.isArray(list)) {
+      out.push(error(`${key}.${when}`, "is a list of hooks, each a map with command"));
+      continue;
+    }
+    list.forEach((h, i) => {
+      const at = `${key}.${when}[${i}]`;
+      if (!isObject(h)) return void out.push(error(at, "is a map with command"));
+      out.push(...onlyKeys(h, STAGE_HOOK_KEYS, at), ...oneOf(h.on_failure, HOOK_ON_FAILURE, `${at}.on_failure`), ...stringList(h.targets, `${at}.targets`));
+      if (!Array.isArray(h.command) || h.command.length === 0 || h.command.some((a) => typeof a !== "string")) out.push(error(`${at}.command`, "is a list of arguments, such as [./scripts/smoke.sh]"));
+      if (h.name !== undefined && typeof h.name !== "string") out.push(error(`${at}.name`, "must be a string"));
+      if (h.per_run !== undefined && typeof h.per_run !== "boolean") out.push(error(`${at}.per_run`, "is true or false"));
+      if (h.on_failure === "approve" && PAST_THE_GATE.includes(when)) out.push(error(`${at}.on_failure`, `is approve at ${when}, once the gate has decided; use it at a moment before the gate`));
+    });
+  }
+  return out;
+}
+
 /** The problems of one stage entry's stage keys (not `targets`, which src/config/promotion.ts checks). */
 export function stageEntryProblems(env: string, e: Record<string, unknown>, doc: RawConfig, promotion: readonly string[]): ConfigProblem[] {
   const key = `environments.${env}`;
   const sets = isObject(doc.config_sets) ? Object.keys(doc.config_sets) : [];
   const out: ConfigProblem[] = [...onlyKeys(e, STAGE_ENTRY_KEYS, key), ...oneOf(e.gate, GATES, `${key}.gate`), ...oneOf(e.approval, APPROVALS, `${key}.approval`)];
   if (e.approval_rules !== undefined) out.push(...approvalRulesProblems(e.approval_rules, `${key}.approval_rules`));
+  out.push(...hooksProblems(e.hooks, `${key}.hooks`));
   if (e.hold !== undefined && typeof e.hold !== "boolean") {
     if (!isObject(e.hold)) out.push(error(`${key}.hold`, "is true, or a map with reason, until and description"));
     else out.push(...onlyKeys(e.hold, ["reason", "until", "description"], `${key}.hold`));
@@ -337,6 +404,12 @@ export function environmentSetsOf(doc: RawConfig): NonNullable<ChantCiSettings["
   return { environments, ...(Object.keys(configSets).length ? { configSets } : {}) } as NonNullable<ChantCiSettings["environmentSets"]>;
 }
 
+/** `promote.approval`, or undefined when plywood.yml sets none and chant holds the promotion to {@link DEFAULT_PROMOTE_APPROVAL}. */
+export function promoteApprovalSetting(doc: RawConfig): PromoteApprovalSetting | undefined {
+  const p = isObject(doc.promote) ? doc.promote : {};
+  return PROMOTE_APPROVALS.find((a) => a === p.approval);
+}
+
 /** `replan_dependents` at the top level: the stacks whose dependents are previewed again, or undefined. */
 export function replanDependentsOf(v: unknown): string[] | undefined {
   return Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === "string") ? [...(v as string[])] : undefined;
@@ -344,7 +417,7 @@ export function replanDependentsOf(v: unknown): string[] | undefined {
 
 export const stage: ConfigGroup = {
   name: "stage",
-  keys: ["risk", "replan_dependents", "release", "recheck", "config_sets"],
+  keys: ["risk", "replan_dependents", "release", "promote", "recheck", "config_sets"],
   schema: {
     risk: {
       type: "object",
@@ -372,10 +445,24 @@ export const stage: ConfigGroup = {
     release: {
       type: "object",
       additionalProperties: false,
-      description: "The release the merge cuts once the first environment of promotion updated.",
+      description: "The release a merge cuts: once the first environment of promotion updated, or with apply.when: release once the merge commit's checks passed.",
       properties: {
-        cut: { type: "boolean", default: true, description: "Cut a release once the first stage updated. On when plywood writes a pipeline." },
+        cut: { type: "boolean", default: true, description: "Cut a release on merge. On when plywood writes a pipeline." },
         label: { type: "string", default: "auto", description: "The release's label, or auto for the next version." },
+        first: { type: "string", pattern: RELEASE_VERSION.source, description: "The version of the first release, as major.minor.patch. 0.1.0 when absent and the label is auto." },
+      },
+    },
+    promote: {
+      type: "object",
+      additionalProperties: false,
+      description: "How a release is approved into an environment. Only with apply.when: release.",
+      properties: {
+        approval: {
+          type: "string",
+          enum: [...PROMOTE_APPROVALS],
+          default: DEFAULT_PROMOTE_APPROVAL,
+          description: "What one approval covers: the plan of one wave, the plans the pull request showed, or the plans of every wave of the promotion. A plan that moved since its approval stops the promote with exit 4.",
+        },
       },
     },
     recheck: {
@@ -413,9 +500,17 @@ export const stage: ConfigGroup = {
     if (doc.release !== undefined) {
       if (!isObject(doc.release)) out.push(error("release", "is a map with cut and label"));
       else {
-        out.push(...onlyKeys(doc.release, ["cut", "label"], "release"));
+        out.push(...onlyKeys(doc.release, ["cut", "label", "first"], "release"));
         if (doc.release.cut !== undefined && typeof doc.release.cut !== "boolean") out.push(error("release.cut", "is true or false"));
         if (doc.release.label !== undefined && (typeof doc.release.label !== "string" || doc.release.label === "")) out.push(error("release.label", "is a label, or auto"));
+        if (doc.release.first !== undefined && (typeof doc.release.first !== "string" || !RELEASE_VERSION.test(doc.release.first))) out.push(error("release.first", "is a version such as 0.1.0 or v1.0.0"));
+      }
+    }
+    if (doc.promote !== undefined) {
+      if (!isObject(doc.promote)) out.push(error("promote", "is a map with approval"));
+      else {
+        out.push(...onlyKeys(doc.promote, ["approval"], "promote"), ...oneOf(doc.promote.approval, PROMOTE_APPROVALS, "promote.approval"));
+        if (applyWhenOf(doc) !== "release") out.push(error("promote", "says what an approval of a release covers; set apply.when: release, or drop it"));
       }
     }
     if (doc.recheck !== undefined) {
@@ -432,7 +527,7 @@ export const stage: ConfigGroup = {
         }
       }
     }
-    const pipelineKeys = (["release", "recheck"] as const).filter((k) => doc[k] !== undefined);
+    const pipelineKeys = (["release", "promote", "recheck"] as const).filter((k) => doc[k] !== undefined);
     if (pipelineKeys.length && doc.promotion === undefined) out.push(error(pipelineKeys[0]!, "sets how the pipeline promotes a release, and plywood.yml has no promotion; list the environments in order under promotion"));
     return out;
   },

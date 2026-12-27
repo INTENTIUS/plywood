@@ -1,33 +1,53 @@
 ---
-title: 'Canary, then waves'
-description: 'The dev stack updates first, then staging, then both prod stacks, each wave under the approval of the pull request''s preview.'
+title: 'Promote the release'
+description: 'The merge cuts a release, and plywood promote carries it into each environment.'
 ---
 
-`plywood init` put the stacks in three waves in `.chant/op-waves/pulumi-up.spec.json`:
+Merge the pull request. The `plywood release` workflow waits for the merge commit's checks and cuts the next release, `0.1.1`. A promote updates the stacks from it.
 
-| Wave | Gate | Stacks |
-|---|---|---|
-| 1, `dev` | `wave-1` | `shop/dev`, the canary |
-| 2, `staging` | `wave-2` | `shop/staging` |
-| 3, `prod` | `wave-3` | `shop/prod-us`, `shop/prod-eu` |
+## Into dev
 
-Approve the pull request's preview as `tutor`, then merge:
+Start the promote from the clone, with the bench's settings in your shell:
 
 ```sh
-npx plywood approve up --plan jcs1-sha256:71d2...
+git switch main && git pull --tags
+npx plywood promote --to dev --release 0.1.1
 ```
 
-`plywood approve up` finds the pull request from the digest. It records the approval twice: under the pull request's op, `pr-<n>`, and under `pulumi-up`, the op the waves read after the merge. After the merge, the waves job runs the waves in order. Each wave previews its stacks on the merged commit, and when the approved preview covers those plans the wave updates under it. The job log says so for each wave:
+The `plywood promote` workflow on Forgejo's Actions page runs the same command. It asks for the stage and the release.
+
+Under `gate: always` the promote waits twice. Each time it exits 3 and prints the line to run. The environment's gate asks first, for the release's digest:
 
 ```text
-wave 1 (dev) applies under the pull request's approval of jcs1-sha256:71d2... at up, which covers its plans
+Approve it with: plywood approve dev --plan jcs1-sha256:b526...
 ```
 
-A wave whose plans the approval does not cover waits at its own gate, and the job prints the line that approves it, such as `plywood approve wave-2 --plan <digest>`. A later wave never starts before the one ahead of it finishes.
+Approve it as `tutor` and run the same promote again. It previews `shop/dev` and waits at the wave's gate, for the digest of that preview:
 
-Check the result on floci, from the clone with the bench's settings in your shell:
+```text
+approve : plywood approve plywood-dev-wave-1 --plan jcs1-sha256:88c2...
+```
+
+Approve that one too. The third run updates the stack:
+
+```text
+wave 1 (dev) of plywood-dev: applied shop/dev
+Promoted release 0.1.1 into dev through 1 wave(s) of plywood-dev
+```
+
+## On to production
+
+Run the same steps for `staging`, `prod-eu` and `prod-us`. A promote into `prod-eu` before `staging` has the release is refused:
+
+```text
+release 0.1.1 has not applied in "staging"
+```
+
+Check the result on floci, from the same shell:
 
 ```sh
 url=$(pulumi stack output eventsQueueUrl --stack prod-us)
 aws sqs get-queue-attributes --queue-url "$url" --attribute-names MessageRetentionPeriod
 ```
+
+An environment with several stacks updates them in waves, the canary first. [Waves and approvals](/plywood/concepts/waves-and-approvals/).

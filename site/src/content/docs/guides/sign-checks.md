@@ -25,7 +25,7 @@ Each wave job that decides a wave signs `plan:<wave>` once the wave is planned, 
 
 `plywood check` runs chant's check stage. In a job with `CHANT_RUNNER_IDENTITY=oidc` or `CHANT_RUNNER_KEY` set, each check hook that passed gets evidence under the hook's name, such as `pre-commit`.
 
-With the key, the pull request workflow signs too. Its note job signs `plan:<member>` and `policy:<member>` for the pull request's commit, where `<member>` is the workspace member at the repository's root (`shop` for a project named `shop`). Another job runs the hooks through `chant ci check` on that commit and signs each one that passed under its name. A ref gate job then reads the evidence against the rule for the default branch and sets the `chant/ref-gate` status on the pull request.
+With the key, the pull request workflow signs too. Its note job signs `plan:<member>` and `policy:<member>` for the pull request's commit, where `<member>` is the workspace member at the repository's root (`shop` for a project named `shop`). The `check` job runs the hooks on that commit, and a job after it signs each one that passed under its name. A ref gate job then reads the evidence against the rule for the default branch and sets the `chant/ref-gate` status on the pull request.
 
 ## The trust file
 

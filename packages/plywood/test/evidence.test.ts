@@ -4,6 +4,7 @@
  * productPipelineJobs call and in the waves spec's options, and `plywood
  * init` writes `.chant/trust.json` from it. Without the key nothing changes.
  */
+import { fakeOf } from "./fake-of";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,11 +16,15 @@ import { checkConfig, parseConfig } from "../src/config/index";
 import { evidenceOf } from "../src/config/evidence";
 import { EXIT } from "../src/exit-codes";
 import { runInit, type InitOptions } from "../src/init";
-import { repoName, repositoryOfRemote } from "../src/init/detect";
-import { refGateChecks, TRUST_FILE, trustText } from "../src/init/trust";
+import { repoName } from "../src/init/detect";
+import { remoteRepoPath } from "@intentius/chant/forge-remote";
+import { parseYAML } from "@intentius/chant/yaml";
+import { trustText } from "@intentius/chant/product/trust-plan";
+import { refGateChecks, TRUST_FILE, trustPlanInput } from "../src/init/trust";
 import { workflowPlan } from "../src/stages";
 import { wavesEngine, wavesSpecText } from "../src/waves-workflow";
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { renderWorkflow } from "../src/init/workflow";
+import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import { PRODUCT_WORDS } from "../src/words";
 
 afterEach(() => setChantProductForTests("reset"));
@@ -69,22 +74,41 @@ describe("plywood.yml evidence: the config", () => {
       assertProductWords: (w: unknown) => w,
       productPipelineJobs: (_f: string, _e: string, options: ProductPipelineOptions) => {
         seen.push(options);
-        return { words: { ...PRODUCT_WORDS, prGate: "up" }, plan: { jobName: "plan", command: "plan" }, post: { command: "post" }, comments: {} };
+        return productPipelineJobs(_f as "github", _e, options);
       },
     } as unknown as ChantProduct;
     workflowPlan(chant, parseConfig("gate: always\n").doc, "github", "production", undefined);
     workflowPlan(chant, parseConfig("evidence: { runner_key_secret: RUNNER_PEM }\n").doc, "github", "production", undefined);
     expect("evidence" in seen[0]!).toBe(false);
-    expect("checkJob" in seen[0]! || "refGateStatus" in seen[0]!).toBe(false);
+    expect(seen[0]!.checkJob).toBe(true);
+    expect("refGateStatus" in seen[0]!).toBe(false);
     expect(seen[1]!).toMatchObject({ evidence: { runnerKeySecret: "RUNNER_PEM" }, checkJob: true, refGateStatus: true });
   });
 
-  it("chant build --pr-loop gets the runner identity, the check job and the ref gate's status job only with the key (chant#4964)", () => {
-    const argv = (yml: string) => workflowPlan(fakeChant(() => tmpdir()), parseConfig(yml).doc, "github", "production", undefined).argv;
-    const plain = argv("gate: always\n");
-    for (const flag of ["--check-job", "--ref-gate-status", "--evidence-identity", "--evidence-runner-key-secret"]) expect(plain).not.toContain(flag);
-    expect(argv("evidence: { runner_key_secret: RUNNER_PEM }\n").slice(plain.length)).toEqual(["--evidence-runner-key-secret", "RUNNER_PEM", "--check-job", "--ref-gate-status"]);
-    expect(argv("evidence: { identity: oidc, audience: chant }\n").slice(plain.length)).toEqual(["--evidence-identity", "oidc", "--evidence-audience", "chant", "--check-job", "--ref-gate-status"]);
+  it("the workflow runs the check job on every pull request, and signs its checks and sets the ref gate's status only with the key (chant#4964)", async () => {
+    const text = (yml: string) => renderWorkflow("github", "production", workflowPlan(fakeChant(() => tmpdir()), parseConfig(yml).doc, "github", "production", undefined).options);
+    const plain = await text("gate: always\n");
+    expect(plain).not.toMatch(/ci evidence sign|chant\/ref-gate/);
+    const jobs = (parseYAML(plain) as { jobs: Record<string, { if: string; permissions: unknown }> }).jobs;
+    // With locks taken at up nothing runs when a pull request closes, so the job needs no condition on it.
+    expect(jobs["check"]).toMatchObject({ if: "github.event_name == 'pull_request'", permissions: { contents: "read" } });
+    expect(JSON.stringify(jobs["check"])).toContain('plywood ci check --base');
+    expect(JSON.stringify(jobs["check"])).not.toContain("secrets.");
+    const keyed = await text("evidence: { runner_key_secret: RUNNER_PEM }\n");
+    expect(keyed).toMatch(/ci evidence sign/);
+    expect(keyed).toMatch(/ci check/);
+    expect(keyed).toContain("secrets.RUNNER_PEM");
+    expect(await text("evidence: { identity: oidc, audience: chant }\n")).toContain("CHANT_RUNNER_IDENTITY");
+  });
+
+  it("a project at the repository's root posts and signs under its member, the name its update reads (chant#4964)", async () => {
+    const plan = workflowPlan(fakeChant(() => tmpdir()), parseConfig("evidence: { identity: oidc }\nstacks: { shop/dev: {} }\nreview_stacks: { template: shop/dev }\n").doc, "github", "production", undefined, { repository: { options: {}, member: "shop" } });
+    const lines = (await renderWorkflow("github", "production", plan.options)).split("\n");
+    for (const line of [/plywood preview .*--output/, / components pr-post /, / components pr-env (up|post|down|sweep) /, / ci evidence sign .*--from-report \.chant\/pr /]) {
+      const found = lines.filter((l) => line.test(l));
+      expect(found.length, String(line)).toBeGreaterThan(0);
+      for (const l of found) expect(l.match(/ --member shop/g), l).toHaveLength(1);
+    }
   });
 
   it("the ref gate's rule names the check hooks, plan and policy, and no hook that takes local evidence", () => {
@@ -97,14 +121,14 @@ describe("plywood.yml evidence: the config", () => {
 
 describe("plywood init's .chant/trust.json", () => {
   it("reads the repository path from the origin remote", () => {
-    expect(repositoryOfRemote("git@github.com:acme/shop.git")).toBe("acme/shop");
-    expect(repositoryOfRemote("https://gitlab.acme.internal/infra/team/shop.git")).toBe("infra/team/shop");
-    expect(repositoryOfRemote("ssh://git@codeberg.org:22/acme/shop")).toBe("acme/shop");
-    expect(repositoryOfRemote("/srv/git/shop.git")).toBeUndefined();
+    expect(remoteRepoPath("git@github.com:acme/shop.git")).toBe("acme/shop");
+    expect(remoteRepoPath("https://gitlab.acme.internal/infra/team/shop.git")).toBe("infra/team/shop");
+    expect(remoteRepoPath("ssh://git@codeberg.org:22/acme/shop")).toBe("acme/shop");
+    expect(remoteRepoPath("/srv/git/shop.git")).toBeUndefined();
   });
 
   it("on GitLab the identity is the CI config on the default branch of a self-hosted server", () => {
-    const { text } = trustText(undefined, { forge: "gitlab", repository: "infra/shop", server: "https://gitlab.acme.internal", branch: "main", evidence: { chant: { identity: "oidc" }, local: false }, hooks: [] });
+    const { text } = trustText(undefined, trustPlanInput({ forge: "gitlab", repository: "infra/shop", server: "https://gitlab.acme.internal", branch: "main", evidence: { chant: { identity: "oidc" }, local: false }, hooks: [] }));
     const t = JSON.parse(text);
     expect(t.keyless.identities).toEqual([{ principal: "ci", class: "runner", issuer: "https://gitlab.acme.internal", subject: "https://gitlab.acme.internal/infra/shop//.gitlab-ci.yml@refs/heads/main" }]);
     // The ref gate's rule is chant's (refGateInitPlan, chant#4913).
@@ -113,30 +137,21 @@ describe("plywood init's .chant/trust.json", () => {
 
   it("keeps what a file already there says: its identities, its local checks and its rule for the branch", () => {
     const existing = JSON.stringify({ schema: 1, local: { checks: [{ check: "lint", from: ["agent"] }] }, refs: [{ ref: "refs/heads/main", checks: [{ check: "lint", command: "npm run lint" }] }] });
-    const once = trustText(existing, { forge: "github", repository: "acme/shop", branch: "main", evidence: { chant: { identity: "oidc" }, local: true }, hooks: ["pre-commit", "lint"] }).text;
+    const once = trustText(existing, trustPlanInput({ forge: "github", repository: "acme/shop", branch: "main", evidence: { chant: { identity: "oidc" }, local: true }, hooks: ["pre-commit", "lint"] })).text;
     const t = JSON.parse(once);
     expect(t.local.checks).toEqual([{ check: "lint", from: ["agent"] }, { check: "pre-commit" }]);
     expect(t.refs).toEqual([{ ref: "refs/heads/main", checks: [{ check: "lint", command: "npm run lint" }] }]);
     // Run again: the same file.
-    expect(trustText(once, { forge: "github", repository: "acme/shop", branch: "main", evidence: { chant: { identity: "oidc" }, local: true }, hooks: ["pre-commit", "lint"] }).text).toBe(once);
+    expect(trustText(once, trustPlanInput({ forge: "github", repository: "acme/shop", branch: "main", evidence: { chant: { identity: "oidc" }, local: true }, hooks: ["pre-commit", "lint"] })).text).toBe(once);
   });
 });
 
 /** A fake chant whose generators write a file, so init runs every step without the real build. */
 function fakeChant(root: () => string): ChantProduct {
-  return {
+  return fakeOf<ChantProduct>({
     ...CHANT_DEFAULTS,
     assertProductWords: (w) => w as never,
-    productPipelineJobs: (_forge, _env, options) => {
-      const spec = options.waves as Record<string, unknown> | undefined;
-      return {
-        words: { ...(options.words as typeof PRODUCT_WORDS), prGate: "up" },
-        plan: { jobName: "plan", command: "plan" },
-        post: { command: "post" },
-        comments: {},
-        ...(spec ? { waves: { spec, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [{ command: ["plywood", "run", "wave"] }] } } : {}),
-      } as never;
-    },
+    productPipelineJobs,
     approveLine: () => "",
     productWavesSpec: (spec) => ({ ...spec, gateName: "wave-{k}" }),
     runChantInProcess: async (argv) => {
@@ -146,7 +161,7 @@ function fakeChant(root: () => string): ChantProduct {
       writeFileSync(file, argv[0] === "run" ? `# chant run --generate --spec ${argv[argv.indexOf("--spec") + 1]}\njobs: {}\n` : "jobs: {}\n");
       return 0;
     },
-  } as ChantProduct;
+  });
 }
 
 /** A git repository with one project of two stacks, `origin` and `files`: chant's ref gate init needs a real checkout. */
@@ -164,7 +179,7 @@ function repo(origin: string, files: Record<string, string>): string {
   return dir;
 }
 
-const OPTS: InitOptions = { env: "production", bucketCheck: false, dryRun: false, yes: true };
+const OPTS: InitOptions = { preset: "merge", env: "production", bucketCheck: false, dryRun: false, yes: true };
 const PRE_COMMIT = { ".pre-commit-config.yaml": "repos: []\n" };
 
 async function initIn(dir: string, opts: Partial<InitOptions> = {}) {
@@ -286,7 +301,7 @@ async function generated(forge: "github" | "forgejo" | "gitlab", yml: string | u
 /** The waves workflow files chant writes for the spec. */
 const WAVES_FILE = /pulumi-up(\.gitlab-ci)?\.ya?ml$/;
 /** The pull request workflow, by forge. */
-const PR_FILE = { github: ".github/workflows/plywood.yml", gitlab: ".gitlab-ci.yml", forgejo: ".forgejo/workflows/plywood.yml" } as const;
+const PR_FILE = { github: ".github/workflows/plywood.yml", gitlab: ".gitlab/plywood.yml", forgejo: ".forgejo/workflows/plywood.yml" } as const;
 /** The files the key may change: plywood.yml itself, the waves spec, the waves workflows, the pull request workflow, chant's record of the files it generated, and the trust file. */
 const KEYED = (f: string) => f === "plywood.yml" || f === TRUST_FILE || f === ".chant/generated.json" || f.startsWith(".chant/op-waves/") || WAVES_FILE.test(f) || (Object.values(PR_FILE) as string[]).includes(f);
 
@@ -317,7 +332,9 @@ describe.runIf(real !== undefined)("the pipelines chant generates with plywood.y
       expect(plain[PR_FILE[forge]]).not.toContain("workspace ref-gate status");
       expect(plain[PR_FILE[forge]]).not.toContain("ci evidence sign");
       expect(Object.keys(keyed).filter((f) => !KEYED(f)).sort()).toEqual(Object.keys(plain).filter((f) => !KEYED(f)).sort());
-      for (const f of Object.keys(plain).filter((f) => !KEYED(f))) expect(keyed[f], f).toBe(plain[f]);
+      // GitLab's root lists the stages of the files it includes, and the key adds two to them.
+      const stages = (text: string) => text.split("\n").filter((l) => !/^  - (evidence|ref-gate)$/.test(l)).join("\n");
+      for (const f of Object.keys(plain).filter((f) => !KEYED(f))) expect(f === ".gitlab-ci.yml" ? stages(keyed[f]!) : keyed[f], f).toBe(plain[f]);
     }, 120_000);
   }
 

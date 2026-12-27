@@ -1,7 +1,7 @@
 /**
  * `plywood init`: sets plywood up from what the repository already has.
  *
- *   plywood init [--preset merge|before-merge|approve-all]
+ *   plywood init [--preset release|merge|before-merge|approve-all]
  *                [--gate always|on-destructive|never] [--engine pulumi|plunge]
  *                [--forge github|gitlab|forgejo] [--env <env>]
  *                [--no-bucket-check] [--dry-run] [--yes] [--json]
@@ -13,7 +13,9 @@
  * (src/init/detect.ts). Then it writes, each only when its content changes:
  *
  *   plywood.yml           only what detection could not settle, and the
- *                         preset's keys; a plywood.yml already there is kept
+ *                         preset's keys; by default `apply.when: release` with
+ *                         the `promotion` the stacks' names show (plywood#192);
+ *                         a plywood.yml already there is kept
  *   chant.workspace.json  a member of chant's pulumi kind per project (the
  *                         picture `chant workspace graph` and behold read),
  *                         the pulumi lexicon's pin, and plywood.yml's ci keys
@@ -42,11 +44,15 @@
  * run and when a wave waits.
  *
  * The steps are separate functions so `--engine plunge` (src/init/engine.ts)
- * and `--from <workflow>` add a step rather than change one.
+ * and `plywood import <source>` add a step rather than change one.
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { planFile, writePlannedFiles } from "@intentius/chant/planned-files";
+import { remoteRepoPath } from "@intentius/chant/forge-remote";
 import { emitYAMLEntry } from "@intentius/chant/yaml";
+import { readDeclarationText, withDeclarationHooks } from "@intentius/chant/components/product-hooks";
+import type { OpWavesSpec } from "@intentius/chant/op";
+import type { PulumiCostHold } from "@intentius/chant-lexicon-pulumi/cost-hold";
 import { join, posix, relative, sep } from "node:path";
 import { dependencies as PLYWOOD_DEPENDENCIES } from "../package.json";
 import { chantProduct, type ChantProduct, type ForgeKind } from "./chant-product";
@@ -54,10 +60,11 @@ import { toChantSettings, type ChantSettings } from "./chant-config";
 import { identityClouds, pulumiCloudOf } from "./config/identity";
 import { cleanPath, packsForStack, policyPacksOf, policyProvidersOf, stepPolicyPacksOf } from "./config/policy";
 import { providersPackConfig, providersPackFiles, providersRego, PROVIDERS_PACK_CONFIG, PROVIDERS_PACK_DIR, PROVIDERS_REGO_FILE } from "./policy-presets";
-import { gateOf, previewOf, wavesApprovalOf } from "./config/approval";
+import { applyRuntimeOf, wavesApplyOf, withMergeApproval } from "./config/apply";
+import { gateOf, involvedOf, previewOf, wavesApprovalOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { evidenceOf } from "./config/evidence";
-import { LOCK_GRAIN_OF, lockGrainFor } from "./config/locks";
+import { LOCK_GRAIN_OF, lockGrainFor, previewLocksRefused } from "./config/locks";
 import { checkConfig, CONFIG_NAMES, loadConfig, parseConfig, type PlywoodConfig } from "./config/index";
 import { FORGES } from "./config/routing";
 import { planEnvironment, promotionOf, promotionTargets, stageGates, stageTargetsOf } from "./config/promotion";
@@ -65,14 +72,17 @@ import { stacksOf as configuredStacks } from "./config/stacks";
 import { replanDependentsOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
-import { chantBuildFlags, chantPipelineOptions } from "./images";
-import { GITLAB_READ_TOKEN, withWavePreview } from "./chant-next";
-import { prJobsFor, withJobSettings } from "./jobs";
+import { chantPipelineOptions } from "./images";
+import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
+import { recordPlansLogin, wavesRuntimeOf, withJobSettings } from "./jobs";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
-import { detect, originUrl, repoName, repositoryOfRemote, slug, type Detected } from "./init/detect";
+import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
+import { detectedPromotion } from "./init/promotion";
+import { deliveryChange } from "./delivery";
+import { NEW_REPLAN_JOB, replanJobChange } from "./config/replan-job";
 import { engineStep, INIT_ENGINES, type InitEngine } from "./init/engine";
-import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type PresetName } from "./init/presets";
+import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type Preset, type PresetName } from "./init/presets";
 import {
   chantConfigTs,
   chantConfigWrittenByPlywood,
@@ -88,15 +98,15 @@ import {
   workspaceDeclaration,
   type InitStack,
 } from "./init/render";
-import { writeWorkflow } from "./init/workflow";
+import { committedWorkflow, repositoryPipeline, withWrittenWaves, writeWorkflow } from "./init/workflow";
 import { reviewSuffixOf } from "./review-stacks";
-import { readDeclarationText, withDeclarationHooks } from "./stage-hooks";
 import { UP_OP_FILE, upOpFile, WAVES_OUTPUT_DIR, wavesEngine, wavesSpecText, writeWaveJobs } from "./waves-workflow";
-import { takeFlag, WORKFLOW_FILE, workflowPlan, writtenNotes, type StageIo } from "./stages";
+import { takeFlag, repositoryUses, STACK_NAMES, recordJobOf, mergeJobsOf, noteScheduleOf, WORKFLOW_FILE, workflowPlan, type StageIo } from "./stages";
 import { orderLines, orderWaves, stackOrder } from "./stack-order";
-import { importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
+import { IMPORT_SOURCES, importLines, mergeKeys, parseFrom, runImport, type FromFlag, type ImportResult } from "./import/index";
 import { template } from "./templates";
-import { OP_NAME, PRODUCT, PRODUCT_WORDS } from "./words";
+import { OP_NAME, PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
+import { jsonLine } from "./envelope";
 
 /** init's io: the stage io, and a question asked of the person running it (absent when nobody can answer). */
 export interface InitIo extends StageIo {
@@ -113,7 +123,7 @@ export interface InitOptions {
   bucketCheck: boolean;
   dryRun: boolean;
   yes: boolean;
-  /** `--from`: the pipeline to read settings from (plywood#21). */
+  /** `plywood import`: the pipeline to read settings from (plywood#21). */
   from?: FromFlag;
 }
 
@@ -137,7 +147,7 @@ export interface InitResult {
   buckets: BucketReport[];
   /** Each `plunge+` stack's adopt preview (src/init/adopt.ts). */
   adopt: AdoptPreview[];
-  /** What `--from` read, and each setting it could not carry. */
+  /** What `plywood import` read, and each setting it could not carry. */
   imported?: ImportResult;
 }
 
@@ -203,6 +213,25 @@ export function parseInitArgs(args: string[]): InitOptions | { error: string } |
   };
 }
 
+/** init's flags whose next argument is a value. */
+const INIT_VALUED: readonly string[] = ["--preset", "--gate", "--engine", "--forge", "--env"];
+
+/** Parses `import`'s arguments: a source and its files, or one file whose path names its source, and init's flags. */
+export function parseImportArgs(args: string[]): ReturnType<typeof parseInitArgs> {
+  const named: string[] = [];
+  const flags: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (!a.startsWith("-")) named.push(a);
+    else if (INIT_VALUED.includes(a) && args[i + 1] !== undefined) flags.push(a, args[++i]!);
+    else flags.push(a);
+  }
+  const [source, ...files] = named;
+  if (source === undefined) return { error: `import takes a source and its files: ${PRODUCT} import <${IMPORT_SOURCES.join("|")}> [<file>...]` };
+  if (files.length > 0 && !(IMPORT_SOURCES as readonly string[]).includes(source)) return { error: `import takes one of ${IMPORT_SOURCES.join(", ")} before its files, not '${source}'` };
+  return parseInitArgs([...flags, "--from", files.length > 0 ? `${source}=${files.join(",")}` : source]);
+}
+
 /** `text` at `root/rel`, planned with chant's `planFile` and written with `writePlannedFiles` unless dry run (chant#4966). */
 function put(root: string, rel: string, text: string, dryRun: boolean, note?: string): InitFile {
   const plan = planFile(join(root, rel), text);
@@ -216,11 +245,38 @@ function existingConfig(root: string): string | undefined {
 }
 
 /**
+ * How a new plywood.yml delivers: the preset's `apply`, with the `promotion`
+ * a release moves through. An import keeps its own say: a pipeline that
+ * updated before merge, or from more than one branch, goes on that way.
+ * Where the stacks' names give no order, neither key is written, so the
+ * merge updates them, and a note says why; `--preset release` given by name is refused instead.
+ */
+function deliveryKeys(detected: Detected, opts: InitOptions, preset: Preset, from: RawConfig): { keys: RawConfig; note?: string } | { error: string } {
+  if (from.apply !== undefined) return { keys: {} };
+  const { apply } = preset.keys;
+  if (!isObject(apply) || apply.when !== "release") return { keys: { apply } };
+  const branches = isObject(from.branches) ? Object.keys(from.branches) : [];
+  const found = branches.some((b) => b !== detected.defaultBranch) ? { why: `the imported settings have stacks that update from ${branches.join(", ")}, and a release is cut from ${detected.defaultBranch}` } : detectedPromotion(detected.stacks);
+  if ("why" in found) {
+    const ask = "list the environments in order under promotion in plywood.yml";
+    if (opts.preset === "release") return { error: `--preset release: ${found.why}; ${ask} and run '${PRODUCT} init', or pass --preset merge` };
+    return { keys: {}, note: `a merge updates the stacks: ${found.why}. To update from a release, ${ask} and run '${PRODUCT} init' again` };
+  }
+  const { promotion } = found;
+  const [first] = promotion;
+  if (opts.env !== undefined && opts.env !== first) return { error: `--env ${opts.env}: updates come from a release, and the pull request jobs plan in ${first}, the first environment of promotion; leave --env out, or pass --preset merge` };
+  return {
+    keys: { apply, promotion },
+    note: `promotion is ${promotion.join(", ")}, the order init read from the stacks' names; a merge cuts a release, and '${PRODUCT} promote --to ${first}' updates ${first} from it. Change the order in plywood.yml, or set apply: { when: merge } to update ${first} on merge`,
+  };
+}
+
+/**
  * The keys of a new plywood.yml: the preset's, the gate and engine flags,
  * the forge when the remote does not settle it (or names a self-hosted one),
  * and a backend the jobs cannot read from the repository.
  */
-export async function newConfigKeys(detected: Detected, opts: InitOptions, io: InitIo): Promise<{ keys: RawConfig; notes: string[]; forge: { kind: ForgeKind; because: string } }> {
+export async function newConfigKeys(detected: Detected, opts: InitOptions, io: InitIo, from: RawConfig = {}): Promise<{ keys: RawConfig; notes: string[]; forge: { kind: ForgeKind; because: string }; error?: string }> {
   const notes: string[] = [];
   let presetName = opts.preset;
   if (!presetName && io.ask && !opts.yes) {
@@ -228,7 +284,11 @@ export async function newConfigKeys(detected: Detected, opts: InitOptions, io: I
     presetName = (await io.ask("Preset", PRESET_NAMES, DEFAULT_PRESET)) as PresetName;
   }
   const preset = presetByName(presetName ?? DEFAULT_PRESET)!;
-  const keys: RawConfig = structuredClone(preset.keys);
+  const { apply: _apply, ...rest } = structuredClone(preset.keys);
+  const delivery = deliveryKeys(detected, opts, preset, from);
+  const keys: RawConfig = { ...("keys" in delivery ? structuredClone(delivery.keys) : {}), ...rest };
+  const refused = "error" in delivery ? delivery.error : undefined;
+  if ("note" in delivery && delivery.note) notes.push(delivery.note);
   if (opts.gate) keys.gate = opts.gate;
   const engine = engineStep({ engine: opts.engine, detected, env: io.env });
   Object.assign(keys, engine.keys);
@@ -255,7 +315,7 @@ export async function newConfigKeys(detected: Detected, opts: InitOptions, io: I
     keys.backend = fromEnv;
     notes.push(`backend ${fromEnv} came from PULUMI_BACKEND_URL; it is in plywood.yml so the jobs use it too`);
   }
-  return { keys, notes, forge };
+  return { keys, notes, forge, ...(refused !== undefined ? { error: refused } : {}) };
 }
 
 /**
@@ -323,9 +383,9 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const todo: string[] = [];
   const buckets: BucketReport[] = [];
   const adopt: AdoptPreview[] = [];
-  // --from: the other pipeline's settings, read from the repository's files (plywood#21).
+  // plywood import: the other pipeline's settings, read from the repository's files (plywood#21).
   const imported = opts.from ? runImport(root, detected, opts.from) : undefined;
-  if (imported && imported.files.length === 0) notes.push(`--from ${imported.source} found no file to read${imported.notes.length ? `: ${imported.notes.join("; ")}` : ""}`);
+  if (imported && imported.files.length === 0) notes.push(`import ${imported.source} found no file to read${imported.notes.length ? `: ${imported.notes.join("; ")}` : ""}`);
   const fail = (message: string, forge = { kind: "github" as ForgeKind, because: "" }): InitResult => ({
     ok: false, exitCode: table.failed, files, stacks: [], waves: [], forge, todo, notes: [...notes, message], buckets, adopt, ...(imported ? { imported } : {}),
   });
@@ -345,14 +405,17 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     }
     files.push({ file: kept, status: "kept" });
     const onPlunge = opts.engine === "plunge" && engineOf(config.doc)?.engine === "plunge";
-    const ignored = [opts.preset && "--preset", opts.gate && "--gate", opts.engine && !onPlunge && "--engine", imported && "--from"].filter(Boolean);
+    const ignored = [opts.preset && "--preset", opts.gate && "--gate", opts.engine && !onPlunge && "--engine", imported && "the imported settings"].filter(Boolean);
     if (ignored.length) notes.push(`${kept} is kept as it is, so ${ignored.join(", ")} changed nothing; set the keys there`);
     if (opts.engine === "plunge" && !onPlunge) notes.push(...keptPlungeLines(kept, detected, io.env));
     forge = forgeFor(config.doc, detected, opts);
   } else {
-    const made = await newConfigKeys(detected, opts, io);
+    const made = await newConfigKeys(detected, opts, io, imported?.keys);
     notes.push(...made.notes);
     forge = made.forge;
+    if (made.error !== undefined) return fail(made.error, forge);
+    // A workflow already here may have required checks by the earlier job names, so it keeps them (src/config/replan-job.ts).
+    if (!replanJobChange(committedWorkflow(root, forge.kind), { replan_job: NEW_REPLAN_JOB })) made.keys.replan_job = NEW_REPLAN_JOB;
     const text = plywoodYml(imported ? mergeKeys(made.keys, imported.keys) : made.keys);
     config = parseConfig(text, "plywood.yml");
     const problems = checkConfig(config).filter((p) => p.severity === "error");
@@ -362,6 +425,9 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const problems = checkConfig(config).filter((p) => p.severity === "error");
   if (problems.length) return fail(problems.map((p) => `${kept}: ${p.key} ${p.message}`).join("\n"), forge);
   const doc = config.doc;
+  notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(committedWorkflow(root, forge.kind), doc)?.lines ?? []));
+  const refusedLocks = previewLocksRefused(doc, forge.kind);
+  if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
   const settings: ChantSettings = toChantSettings(config);
   // Review stacks (plywood#15, chant#4609): ci.prEnvironment's project/stack template and the step's reviewSuffix only on a lexicon that runs them end to end.
   const reviewSuffix = config.doc.review_stacks !== undefined ? reviewSuffixOf(settings.pipeline.reviewStackName) : undefined;
@@ -374,7 +440,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     return fail(`--env ${opts.env}: the pull request jobs plan in ${promotion[0]}, the first environment of promotion, and a promote carries the release on; leave --env out`, forge);
   }
   // Under promotion the merge updates the first environment's stacks; plywood promote carries a release to the rest.
-  const firstStacks = promoted ? new Set(promoted.projects.map((p) => p.byEnv[promotion![0]!]).filter((k): k is string => k !== undefined)) : undefined;
+  const firstStacks = promoted ? new Set(promoted.components.map((p) => p.byEnvironment[promotion![0]!]).filter((k): k is string => k !== undefined)) : undefined;
   const merged = firstStacks ? stacks.filter((s) => firstStacks.has(s.key)) : stacks;
   // The merge's waves: the canary first, each wave cut by StackReferences and waves.after (plywood#18).
   const order = await stackOrder(root, merged, settings.pipeline.after);
@@ -395,12 +461,16 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     ];
     files.push({ file: CHANT_CONFIG_FILE, status: "kept", ...(missing.length ? { note: missing.join("; ") } : {}) });
   }
+  const runtime = applyRuntimeOf(doc);
+  if (runtime && !new RegExp(`["']${runtime.on}["']`).test(configText ?? "")) {
+    notes.push(`apply.runtime runs the updates on ${runtime.on}: install @intentius/chant-lexicon-${runtime.on} in the project, and in ${CHANT_CONFIG_FILE} add "${runtime.on}" to lexicons and a profile under ${runtime.on}.profiles`);
+  }
   const byKey = new Map(stacks.map((s) => [s.key, s]));
   const componentsText = promoted
     ? promotionComponentsFile(
-        promoted.projects.map((p) => ({
-          project: p.project,
-          byEnv: Object.fromEntries(Object.entries(p.byEnv).map(([env, key]) => [env, byKey.get(key)!])),
+        promoted.components.map((p) => ({
+          project: p.component,
+          byEnv: Object.fromEntries(Object.entries(p.byEnvironment).map(([env, key]) => [env, byKey.get(key)!])),
           gates: stageGates(doc, p),
         })),
         promotion!,
@@ -421,29 +491,28 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
 
   // The waves spec and the workflow come from chant's product pipeline.
   const chant = await chantProduct();
+  let readsAuthor = false;
   {
-    let spec: Record<string, unknown> | undefined = await wavesSpecStep(chant, stacks, doc, settings, detected.defaultBranch, waves, forge.kind);
+    let spec: OpWavesSpec | undefined = await wavesSpecStep(chant, stacks, doc, settings, detected.defaultBranch, waves, forge.kind);
+    readsAuthor = wavesReadAuthor(spec);
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
       const declared = declaration.doc ? { text: JSON.stringify(declaration.doc), file: DECLARATION_FILE } : readDeclarationText(root);
-      spec = withDeclarationHooks(spec, declared, root);
+      spec = withDeclarationHooks(spec, declared, root, STACK_NAMES);
     } catch (e) {
       files.push({ file: WAVES_SPEC_FILE, status: "failed", note: `ci.hooks in ${DECLARATION_FILE}: ${(e as Error).message}` });
       spec = undefined;
     }
     // plywood#29: env, pass, parallelism and environments on each wave (src/jobs.ts).
-    if (spec && settings.pipeline.jobs) {
+    // plywood#14: and the up identity each update job logs in with; under promotion src/pipeline-jobs.ts gives each stage its own.
+    if (spec) {
       try {
-        spec = withJobSettings(spec, settings.pipeline.jobs, forge.kind);
+        const identity = settings.ci.identity;
+        spec = withJobSettings(spec, settings.pipeline.jobs, forge.kind, identity && !promotion ? { cloud: identity.cloud, env: opts.env ?? planEnvironment(doc) } : undefined, wavesRuntimeOf(doc, identity?.cloud));
       } catch (e) {
         files.push({ file: WAVES_SPEC_FILE, status: "failed", note: (e as Error).message });
         spec = undefined;
       }
-    }
-    if (spec && stacks.length > 0) {
-      files.push(put(root, WAVES_SPEC_FILE, wavesSpecText(spec, wavesEngine(settings.pipeline)), opts.dryRun));
-      // plywood#22: the Op the spec names, which chant's waves generator discovers from a *.op.ts file.
-      files.push(put(root, UP_OP_FILE, upOpFile(spec), opts.dryRun));
     }
     if (spec) files.push(...(await workflowStep(chant, root, doc, settings, forge.kind, opts, stacks.length > 0 ? spec : undefined, table, io)));
   }
@@ -461,8 +530,9 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const required = evidenceOf(doc) ? (await import("@intentius/chant/ref-gate-rules")).REF_GATE_STATUS : `${PRODUCT}/preview`;
   todo.push(...todoLines(detected, doc, forge.kind, io.env, required));
   // With `preview: true` the waves apply what the pull request previewed, so the wave job reads the merged request: GitLab needs a token for that.
-  if (forge.kind === "gitlab" && stacks.length > 0 && previewOf(doc)) {
-    todo.push(`Add a ${GITLAB_READ_TOKEN} CI/CD variable (a project access token with the read_api scope, masked and protected) so a wave can read the merge request it applies; without it the wave refuses`);
+  if (forge.kind === "gitlab" && stacks.length > 0 && (previewOf(doc) || readsAuthor)) {
+    const without = previewOf(doc) ? "without it the wave refuses" : "without it the merge request's approval does not count and each wave asks at its own gate";
+    todo.push(`Add a ${GITLAB_READ_TOKEN} CI/CD variable (a project access token with the read_api scope, masked and protected) so a wave can read the merge request it applies; ${without}. With the api scope it also posts the ${PRODUCT}/up status`);
   }
   const failed = files.find((f) => f.status === "failed");
   return {
@@ -515,7 +585,7 @@ function providersPresetStep(root: string, doc: RawConfig, dryRun: boolean, note
   if (typeof p.rego === "string" && p.source === undefined) {
     const namespace = typeof p.namespace === "string" ? p.namespace : "main";
     out.push(put(root, posix.join(cleanPath(p.rego), PROVIDERS_REGO_FILE), providersRego(allowed, namespace), dryRun, "deny_provider_package, read at base"));
-  } else notes.push(`policy.providers: no Rego rule was written; set policy.rego to a directory and run '${PRODUCT} init' again for one, or use the CrossGuard pack`);
+  } else notes.push(`policy.providers: no Rego rule was written; set policy.path to a directory and run '${PRODUCT} init' again for one, or use the CrossGuard pack`);
   for (const [file, text] of Object.entries(providersPackFiles())) out.push(put(root, posix.join(PROVIDERS_PACK_DIR, file), text, dryRun));
   out.push(put(root, PROVIDERS_PACK_CONFIG, providersPackConfig(allowed), dryRun));
   const listed = policyPacksOf(doc).some((pack) => pack.dir === PROVIDERS_PACK_DIR);
@@ -523,10 +593,11 @@ function providersPresetStep(root: string, doc: RawConfig, dryRun: boolean, note
   return out;
 }
 
-/** `.chant/trust.json` for plywood.yml's evidence (src/init/trust.ts), with the check hooks the declaration names, then chant's ref gate pieces. */
+/** `.chant/trust.json` for plywood.yml's evidence (src/init/trust.ts), with the check hooks the declaration names, and chant's ref gate pieces: the `refs` rule, the `pre-push` hook and the runner key hint. */
 async function trustStep(root: string, detected: Detected, doc: RawConfig, forge: ForgeKind, declared: Record<string, unknown> | undefined, dryRun: boolean, todo: string[]): Promise<InitFile[]> {
   const { checkHookName, checkHooksOf } = await import("@intentius/chant/components/check-hooks");
-  const { trustText, TRUST_FILE } = await import("./init/trust");
+  const { trustPlan } = await import("@intentius/chant/product/trust-plan");
+  const { trustPlanInput, trustTodo, TRUST_FILE } = await import("./init/trust");
   let declaration = declared;
   try {
     if (existsSync(join(root, DECLARATION_FILE))) declaration = JSON.parse(readFileSync(join(root, DECLARATION_FILE), "utf8")) as Record<string, unknown>;
@@ -539,61 +610,27 @@ async function trustStep(root: string, detected: Detected, doc: RawConfig, forge
   } catch (e) {
     return [{ file: TRUST_FILE, status: "failed", note: `the check hooks in ${DECLARATION_FILE}: ${(e as Error).message}` }];
   }
-  const file = join(root, TRUST_FILE);
-  const existing = existsSync(file) ? readFileSync(file, "utf8") : undefined;
   const origin = originUrl(root);
-  const repository = origin ? repositoryOfRemote(origin) : undefined;
+  const repository = remoteRepoPath(origin);
   const server = isObject(doc.forge) && typeof doc.forge.url === "string" ? doc.forge.url : detected.forge?.url;
-  let result;
+  const member = memberOfDir(declaration, ".");
+  let plan;
   try {
-    result = trustText(existing, { forge, ...(repository ? { repository } : {}), ...(server ? { server } : {}), branch: detected.defaultBranch, evidence: evidenceOf(doc)!, hooks });
+    plan = trustPlan(root, trustPlanInput({ forge, ...(repository ? { repository } : {}), ...(server ? { server } : {}), branch: detected.defaultBranch, evidence: evidenceOf(doc)!, hooks, ...(member ? { member } : {}) }));
   } catch (e) {
     return [{ file: TRUST_FILE, status: "failed", note: (e as Error).message }];
   }
-  todo.push(...result.todo);
-  const trust = put(root, TRUST_FILE, result.text, dryRun, "the runner identity and the local checks, read at base");
-  return [trust, ...(await refGateStep(root, detected, doc, hooks, memberOfDir(declaration, "."), trust, dryRun, todo))];
-}
-
-/**
- * chant's ref gate pieces (`refGateInitPlan`, chant#4913): the `refs` rule
- * for the default branch in .chant/trust.json, the `pre-push` hook and the
- * runner key hint, planned after plywood's part of the trust file is in
- * place and written unless dry run. `member` is the workspace member at the
- * root, whose pull request pipeline signs `plan:<member>` and
- * `policy:<member>` (chant#4964).
- */
-async function refGateStep(root: string, detected: Detected, doc: RawConfig, hooks: string[], member: string | undefined, trust: InitFile, dryRun: boolean, todo: string[]): Promise<InitFile[]> {
-  const { refGateInitPlan, writeRefGateInit } = await import("@intentius/chant/ref-gate-init");
-  const { refGateChecks, TRUST_FILE } = await import("./init/trust");
-  const e = evidenceOf(doc)!;
-  let plan;
-  try {
-    plan = refGateInitPlan(root, {
-      branch: detected.defaultBranch,
-      checks: refGateChecks(hooks, e.local, member),
-      chant: "npx chant",
-      ...(e.chant.runnerKeySecret ? { runnerKeySecret: e.chant.runnerKeySecret } : {}),
-    });
-  } catch (err) {
-    todo.push(`Add the ref gate's rule and pre-push hook: ${(err as Error).message}`);
-    return [];
-  }
-  if (!dryRun) writeRefGateInit(plan);
-  todo.push(...plan.notes);
-  // chant plans under the checkout's real path (git's top level), so the trust file is matched against that.
+  if (!dryRun) writePlannedFiles(plan.files);
+  todo.push(...trustTodo(plan.notes));
+  const gated = !plan.notes.some((n) => n.kind === "gate-failed");
+  // chant plans under the checkout's real path (git's top level), so each file is named against that.
   const top = realpathSync(root);
-  const out: InitFile[] = [];
-  for (const f of plan.files) {
+  return plan.files.map((f): InitFile => {
     const rel = relative(top, f.path).split(sep).join("/");
     const status = f.status === "unchanged" ? "unchanged" : "written";
-    if (rel === TRUST_FILE) {
-      if (status === "written") Object.assign(trust, { status, note: "the runner identity, the local checks and the ref gate's rule, read at base" });
-      continue;
-    }
-    out.push({ file: f.local ? f.path : rel, status, note: f.local ? "the ref gate's pre-push hook, in this clone only" : "the ref gate" });
-  }
-  return out;
+    if (rel === TRUST_FILE) return { file: rel, status, note: gated && status === "written" ? "the runner identity, the local checks and the ref gate's rule, read at base" : "the runner identity and the local checks, read at base" };
+    return { file: f.local ? f.path : rel, status, note: f.local ? "the ref gate's pre-push hook, in this clone only" : "the ref gate" };
+  });
 }
 
 /** `.pre-commit-config.yaml` as a check hook, so plywood check runs the team's hooks at the base commit. */
@@ -611,13 +648,13 @@ async function preCommitStep(root: string, config: string, dryRun: boolean): Pro
 }
 
 /** The wave's cost hold from the pulumi lexicon's preset, which checks the command and builds chant's `holds.cost`. */
-export async function costHold(cost: NonNullable<ChantSettings["pipeline"]["cost"]>): Promise<Record<string, unknown>> {
+export async function costHold(cost: NonNullable<ChantSettings["pipeline"]["cost"]>): Promise<PulumiCostHold> {
   const { pulumiCostHold } = await import("@intentius/chant-lexicon-pulumi/cost-hold");
-  return { ...pulumiCostHold({ approveAbove: cost.approveAbove!, command: cost.command, ...(cost.format ? { format: cost.format } : {}), ...(cost.currency ? { currency: cost.currency } : {}) }) };
+  return pulumiCostHold({ approveAbove: cost.approveAbove!, command: cost.command, ...(cost.format ? { format: cost.format } : {}), ...(cost.currency ? { currency: cost.currency } : {}) });
 }
 
 /** The waves spec with chant's names filled (chant `productWavesSpec`). */
-async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], doc: RawConfig, settings: ChantSettings, branch: string, ordered: ReadonlyArray<{ name: string; stacks: InitStack[] }>, forge: ForgeKind): Promise<Record<string, unknown>> {
+async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], doc: RawConfig, settings: ChantSettings, branch: string, ordered: ReadonlyArray<{ name: string; stacks: InitStack[] }>, forge: ForgeKind): Promise<OpWavesSpec> {
   const runner = waveRunner(chantPipelineOptions(settings.pipeline).runner);
   const rego = isObject(doc.policy) && (typeof doc.policy.rego === "string" || doc.policy.source !== undefined || doc.policy.command !== undefined);
   const hold = settings.pipeline.cost ? await costHold(settings.pipeline.cost) : undefined;
@@ -637,16 +674,21 @@ async function wavesSpecStep(chant: ChantProduct, stacks: readonly InitStack[], 
     ...(replanDependentsOf(doc.replan_dependents) ? { replanDependents: replanDependentsOf(doc.replan_dependents)! } : {}),
     // Rules and no `approval`: the waves take pr-review, as a stage with rules does, so the merged pull request's reviews prove the approvers.
     ...(wavesApprovalOf(doc) ? { approval: wavesApprovalOf(doc)! } : {}),
+    ...wavesApplyOf(doc),
+    ...(involvedOf(doc) ? { involved: involvedOf(doc)! } : {}),
   });
-  const named = chant.productWavesSpec(base, PRODUCT_WORDS);
+  const named = chant.productWavesSpec(base, withMergeApproval<ProductWordsInput>(PRODUCT_WORDS, doc));
   // On unless plywood.yml says `preview: false` (plywood#56): a merged wave applies what its pull request previewed, or exits 4 (chant's approvals.preview).
-  return previewOf(doc) ? withWavePreview(named, forge) : named;
+  if (previewOf(doc)) return withWavePreview(named, forge);
+  // With no preview check, a wave still reads the merged pull request to leave its author out of the count.
+  return wavesReadAuthor(named) ? withWaveToken(named, forge) : named;
 }
 
 /**
  * The pull request workflow, through chant's generator with plywood's words
- * and the image and install lines (src/images.ts), then the waves workflow
- * the merge updates in (src/waves-workflow.ts), as `plywood ci` writes them.
+ * and the image and install lines (src/images.ts), after the waves spec and
+ * its Op, and then the waves workflow the merge updates in
+ * (src/waves-workflow.ts), as `plywood ci` writes them.
  */
 async function workflowStep(
   chant: ChantProduct,
@@ -655,43 +697,68 @@ async function workflowStep(
   settings: ChantSettings,
   forge: ForgeKind,
   opts: InitOptions,
-  spec: unknown,
+  spec: OpWavesSpec | undefined,
   table: ExitTable,
   io: InitIo,
 ): Promise<InitFile[]> {
   const output = WORKFLOW_FILE[forge];
-  const prJobs = await prJobsFor(settings.pipeline);
+  const env = opts.env ?? planEnvironment(doc);
   let plan;
+  let problem: string | undefined;
   try {
-    // The build takes no product engine lines over argv, so they go to --before-script.
     // plywood#28: with a control repo, the note job reads its records for the cross-stack edges (chant#4619).
     const { noteControlTarget } = await import("./control");
     const control = await noteControlTarget(doc, root);
-    plan = workflowPlan(chant, doc, forge, opts.env ?? planEnvironment(doc), spec, chantBuildFlags(chantPipelineOptions(settings.pipeline)), { prJobs, ...(control ? { control } : {}) });
+    plan = workflowPlan(chant, doc, forge, env, spec, {
+      engine: chantPipelineOptions(settings.pipeline),
+      repository: await repositoryPipeline(root, forge, env, repositoryUses(doc, settings.pipeline.image)),
+      ...(control ? { control } : {}),
+    });
   } catch (e) {
-    return [{ file: output, status: "failed", note: (e as Error).message }];
+    problem = (e as Error).message;
   }
-  if (opts.dryRun) return [{ file: output, status: "skipped", note: "--dry-run: chant's generator was not run" }];
-  const argv = plan.argv.map((a, i) => (i === 1 && a === "." ? root : a));
-  const written = await writeWorkflow(chant, { root, forge, output, argv, words: plan.prWords });
-  if (written.status === "failed") return [{ file: output, status: "failed", note: `chant's generator exited ${written.code}; the old file is back as it was` }];
-  const notes = [
-    ...(written.kept.length ? [`kept your own jobs: ${written.kept.join(", ")}`] : []),
-    ...prJobs.notes,
-    ...plan.notes,
-    ...writtenNotes(plan, written.file),
-  ];
-  const out: InitFile[] = [{ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) }];
-  if (plan.jobs.waves && promotionOf(doc)) {
+  const promoted = promotionOf(doc) !== undefined;
+  // plywood#18: the waves tell plywood.yml's control repo how they ended, from the pipeline's file under promotion and from the waves spec otherwise.
+  const { wavesWithControl } = await import("./control");
+  const controlled = plan ? await wavesWithControl(root, doc, plan.jobs) : {};
+  if ("error" in controlled) return [{ file: output, status: "failed", note: `control: ${controlled.error}` }];
+  const waveJobs = controlled.waves;
+  const identity = settings.ci.identity;
+  const engine = { ...wavesEngine(settings.pipeline), ...(plan && !promoted ? { ...mergeJobsOf(plan), ...noteScheduleOf(plan), ...(waveJobs ? recordPlansLogin(identity ? { cloud: identity.cloud, env } : undefined, waveJobs.spec) : {}) } : {}) };
+  const out: InitFile[] = spec
+    ? [
+        put(root, WAVES_SPEC_FILE, wavesSpecText((promoted ? plan?.jobs.waves : waveJobs)?.spec ?? spec, engine), opts.dryRun),
+        // plywood#22: the Op the spec names, which chant's waves generator discovers from a *.op.ts file.
+        put(root, UP_OP_FILE, upOpFile(spec), opts.dryRun),
+      ]
+    : [];
+  if (!plan) return [...out, { file: output, status: "failed", ...(problem ? { note: problem } : {}) }];
+  if (opts.dryRun) return [...out, { file: output, status: "skipped", note: "--dry-run: chant's generator was not run" }];
+  /** The pull request workflow; false when chant's generator refused it. */
+  const pullRequest = async (): Promise<boolean> => {
+    const written = await writeWorkflow({ root, forge, env, output, options: withWrittenWaves(plan.options, waveJobs?.spec) });
+    if (written.status === "failed") {
+      out.push({ file: output, status: "failed", note: `chant's generator refused, and any file there before is as it was: ${written.error}` });
+      return false;
+    }
+    const notes = [...(written.kept.length ? [`kept your own: ${written.kept.join(", ")}`] : []), ...plan.notes];
+    out.push({ file: output, status: written.status, ...(notes.length ? { note: notes.join("; ") } : {}) });
+    if (written.root) out.push({ file: written.root.file, status: written.root.status, ...(written.root.notice ? { note: written.root.notice } : {}) });
+    return true;
+  };
+  // GitLab's root file admits the pipelines of the files it includes, so it is written after them.
+  if (forge !== "gitlab" && !(await pullRequest())) return out;
+  if (waveJobs && promoted) {
     // plywood#156: under promotion, .chant/pipeline.ts and chant's pipeline workflows, as plywood ci writes them.
     const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
     const stageIo = { ...io, cwd: root };
-    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: plan.jobs.waves.spec as Record<string, unknown>, words: plan.words, env: opts.env ?? planEnvironment(doc), check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
+    const code = await writePipelineJobs(chant, { doc, settings, forge, spec: waveJobs.spec, words: plan.words, ...mergeJobsOf(plan), ...recordJobOf(plan, forge), ...(controlled.control ? { control: controlled.control } : {}), env, check: false, stacks: await repositoryStacks(root, doc, settings) }, table, stageIo);
     if (code !== table.done) out.push({ file: ".chant/pipeline.ts", status: "failed", note: `the pipeline: exit ${code}` });
-  } else if (plan.jobs.waves) {
-    const code = await writeWaveJobs(chant, forge, plan.jobs.waves, plan.words, table, { ...io, cwd: root }, wavesEngine(settings.pipeline));
+  } else if (waveJobs) {
+    const code = await writeWaveJobs(chant, forge, waveJobs, plan.words, table, { ...io, cwd: root }, engine);
     if (code !== table.done) out.push({ file: WAVES_OUTPUT_DIR[forge], status: "failed", note: `the waves workflow: chant exited ${code}` });
   }
+  if (forge === "gitlab") await pullRequest();
   return out;
 }
 
@@ -807,19 +874,32 @@ export function initLines(r: InitResult): string[] {
 
 /** `plywood init`, from the CLI. */
 export async function init(args: string[], json: boolean, table: ExitTable, io: InitIo): Promise<number> {
-  const parsed = parseInitArgs(args);
+  return runCommand("init", parseInitArgs(args), json, table, io);
+}
+
+/**
+ * `plywood import <source> [<file>...]`: init with plywood.yml read from
+ * another pipeline's settings (plywood#21), and init's flags. `init --from
+ * <source>[=<file>]` is its older name.
+ */
+export async function importSettings(args: string[], json: boolean, table: ExitTable, io: InitIo): Promise<number> {
+  return runCommand("import", parseImportArgs(args), json, table, io);
+}
+
+async function runCommand(command: "init" | "import", parsed: ReturnType<typeof parseInitArgs>, json: boolean, table: ExitTable, io: InitIo): Promise<number> {
   if ("printPrompt" in parsed) {
     const prompt = template("agent-prompt.md").trimEnd();
-    io.out(json ? JSON.stringify({ command: "init", ok: true, exitCode: table.done, prompt }) : prompt);
+    io.out(json ? jsonLine("init", table.done, { prompt }) : prompt);
     return table.done;
   }
   if ("error" in parsed) {
     io.err(`${PRODUCT}: ${parsed.error}`);
-    if (json) io.out(JSON.stringify({ command: "init", ok: false, exitCode: table.failed, error: parsed.error }));
+    if (json) io.out(jsonLine(command, table.failed, { error: parsed.error }));
     return table.failed;
   }
   const r = await runInit(parsed, table, json ? { ...io, ask: undefined } : io);
-  if (json) io.out(JSON.stringify({ command: "init", ...r }));
+  const { ok: _ok, exitCode, ...fields } = r;
+  if (json) io.out(jsonLine(command, exitCode, fields));
   else for (const line of initLines(r)) (r.ok ? io.out : io.err)(line);
   return r.exitCode;
 }

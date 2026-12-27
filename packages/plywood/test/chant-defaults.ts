@@ -1,9 +1,15 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { productPipelineJobs } from "@intentius/chant/ci-product";
 import type { ChantProduct } from "../src/chant-product";
 
+/** chant's own jobs for a pipeline's options: a fake records the options and answers with these, so the jobs a test sees are the ones chant renders. */
+export { productPipelineJobs };
+import { fakeOf, type FakeParts } from "./fake-of";
+
 /** An agent's settings without the Op spec's own fields, as chant's productXAgent splits them. */
-function agentOptions(options: Record<string, unknown> = {}): Record<string, unknown> {
+function agentOptions<T extends { name?: unknown; runner?: unknown; schedule?: unknown }>(options: T | undefined): Omit<T, "name" | "runner" | "schedule"> | undefined {
+  if (!options) return undefined;
   const { name: _n, runner: _r, schedule: _s, ...rest } = options;
   return rest;
 }
@@ -14,20 +20,20 @@ function agentOptions(options: Record<string, unknown> = {}): Record<string, unk
  */
 export const CHANT_DEFAULTS = {
   pendingGatesByPlan: async () => [],
-  parseRequiresList: (values: readonly string[]) => ({ checks: values.flatMap((v) => v.split(",")) }),
-  productWavesSpec: (spec: Record<string, unknown>) => spec,
-  productDriftAgent: (_words: unknown, _op: string, options?: Record<string, unknown>) => ({ on: "drift", ...(options ?? {}) }),
-  productAlertAgent: (_words: unknown, options?: Record<string, unknown>) => ({ name: "plywood-alert-agent", trigger: { kind: "cron", schedule: "*/15 * * * *" }, agent: { on: "alert", ...agentOptions(options) } }),
-  productApplyFailedAgent: (_words: unknown, options?: Record<string, unknown>) => ({ name: "plywood-apply-failed-agent", trigger: { kind: "cron", schedule: "*/15 * * * *" }, agent: { on: "apply-failed", ...agentOptions(options) } }),
-  productVerifyFailedAgent: (_words: unknown, options?: Record<string, unknown>) => ({ name: "plywood-verify-failed-agent", trigger: { kind: "cron", schedule: "*/15 * * * *" }, agent: { on: "verify-failed", ...agentOptions(options) } }),
-  productScheduleAgent: (_words: unknown, options: Record<string, unknown> & { schedule: string }) => ({ name: "plywood-schedule-agent", trigger: { kind: "cron", schedule: options.schedule }, agent: { on: "schedule", ...agentOptions(options) } }),
+  parseRequiresList: (values) => ({ checks: values.flatMap((v) => v.split(",")) as Extract<ReturnType<ChantProduct["parseRequiresList"]>, { checks: unknown }>["checks"] }),
+  productWavesSpec: (spec) => spec,
+  productDriftAgent: (_words, _op, options) => ({ on: "drift", ...(options ?? {}) }),
+  productAlertAgent: (_words, options) => ({ name: "plywood-alert-agent", trigger: { kind: "cron", schedule: "*/15 * * * *" }, agent: { on: "alert", ...agentOptions(options) } }),
+  productApplyFailedAgent: (_words, options) => ({ name: "plywood-apply-failed-agent", trigger: { kind: "cron", schedule: "*/15 * * * *" }, agent: { on: "apply-failed", ...agentOptions(options) } }),
+  productVerifyFailedAgent: (_words, options) => ({ name: "plywood-verify-failed-agent", trigger: { kind: "cron", schedule: "*/15 * * * *" }, agent: { on: "verify-failed", ...agentOptions(options) } }),
+  productScheduleAgent: (_words, options) => ({ name: "plywood-schedule-agent", trigger: { kind: "cron", schedule: options.schedule }, agent: { on: "schedule", ...agentOptions(options) } }),
   opWavesPostsApprovalStatus: () => false,
   productActionFromEnv: () => ({ kind: "refused" as const, reason: "no action was asked" }),
   configureOtlp: () => undefined,
-} satisfies Partial<ChantProduct>;
+} satisfies FakeParts<ChantProduct>;
 
 /** A chant with only those parts, for a function that reads no more of it. */
-export const STUB_CHANT = CHANT_DEFAULTS as unknown as ChantProduct;
+export const STUB_CHANT = fakeOf<ChantProduct>(CHANT_DEFAULTS);
 
 /**
  * A chant whose generators write a placeholder file where chant's would, so
@@ -35,19 +41,10 @@ export const STUB_CHANT = CHANT_DEFAULTS as unknown as ChantProduct;
  * generator. A relative output is under `root()`, the test's repository.
  */
 export function writingChant(root: () => string): ChantProduct {
-  return {
+  return fakeOf<ChantProduct>({
     ...CHANT_DEFAULTS,
     assertProductWords: (w) => w as never,
-    productPipelineJobs: (_forge, _env, options) => {
-      const words = options.words as { product: string; stages: Record<string, string>; commands: Record<string, never>; prGate?: string };
-      return {
-        words: { ...words, stages: { ...words.stages }, prGate: words.prGate ?? "up" },
-        plan: { jobName: "plan", command: "npx --no-install plywood components pr-plan --gate up" },
-        post: { command: "npx --no-install plywood components pr-post" },
-        comments: {},
-        ...(options.waves ? { waves: { spec: options.waves, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [{ command: ["npx", "--no-install", "plywood", "run", "wave"] }] } } : {}),
-      };
-    },
+    productPipelineJobs,
     approveLine: () => "",
     runChantInProcess: async (argv) => {
       const out = argv.indexOf("--output");
@@ -63,5 +60,5 @@ export function writingChant(root: () => string): ChantProduct {
       }
       return 0;
     },
-  };
+  });
 }

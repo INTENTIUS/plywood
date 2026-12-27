@@ -79,15 +79,17 @@ describe("plywood.yml control", () => {
 
   it("refuses an unknown key, a bare name and one secret for both tokens", () => {
     const keys = errors(["control:", "  repo: infra-control", "  token: x", "  token_secret: T", "  read_token_secret: T", ""].join("\n")).map((p) => p.key);
-    expect(keys).toEqual(expect.arrayContaining(["control.repo", "control.token", "control.read_token_secret"]));
+    expect(keys).toEqual(expect.arrayContaining(["control.repo", "control.token", "control.read_token_env"]));
     expect(controlRepoKey("git@github.com:acme/x.git")).toBe("github.com/acme/x");
   });
 });
 
 describe("control entries", () => {
-  it("checks an entry's settings as plywood.yml's keys, and only the keys a control repo sets", () => {
+  it("checks an entry's settings as plywood.yml's keys, and refuses control, which each repository names itself", () => {
     expect(validateControlSettings("project", "github.com/acme/shop", { gate: "always", approval_rules: { "shop/*": { role: "sre", quorum: 2 } } })).toEqual([]);
-    expect(validateControlSettings("project", "github.com/acme/shop", { stacks: {} })[0]).toContain("is not a key a control repo sets");
+    expect(validateControlSettings("project", "github.com/acme/shop", { control: "github.com/acme/other" })).toEqual([expect.stringContaining("control is not a key a control repo sets")]);
+    expect(validateControlSettings("defaults", undefined, { runner: "self-hosted", drift: { schedule: "0 6 * * *" }, agent: { comment: true, max_runs: 5 }, policy: { rego: "policy" } })).toEqual([]);
+    expect(validateControlSettings("defaults", undefined, { gaet: "always" })).toEqual([expect.stringContaining("gaet ")]);
     expect(validateControlSettings("defaults", undefined, { gate: "sometimes" })).toEqual([expect.stringContaining("gate ")]);
   });
 
@@ -111,6 +113,15 @@ describe("control entries", () => {
     expect(out.join("\n")).toContain("git push origin chant/lifecycle");
   });
 
+  it("puts an entry's settings from the file --settings names", async () => {
+    const chant = fakeChant();
+    setChantControlForTests(chant);
+    const dir = mkdtempSync(join(tmpdir(), "plywood-control-"));
+    writeFileSync(join(dir, "shop.yml"), "gate: always\n");
+    expect(await control(["put", "github.com/acme/shop", "--settings", "shop.yml"], false, EXIT, io(dir, []))).toBe(EXIT.done);
+    expect(JSON.parse(chant.lines[0]!).settings).toEqual({ gate: "always" });
+  });
+
   it("imports the reviewed control file", async () => {
     setChantControlForTests(fakeChant());
     const out: string[] = [];
@@ -126,6 +137,10 @@ describe("control entries", () => {
     expect(doc.approval).toBe("pr-review");
     expect(doc.control).toBe("github.com/acme/infra-control");
     expect(controlledConfigText(next, { gate: "on-destructive" })).toBeUndefined();
+    // Any key, in either spelling, and never the repository's own control.
+    const more = parseConfig(controlledConfigText(`${next}runners: ubuntu-latest\n`, { runner: ["self-hosted", "linux"], drift: { schedule: "0 6 * * *" }, control: "github.com/acme/other" })!);
+    expect(more.written).toMatchObject({ runner: ["self-hosted", "linux"], drift: { schedule: "0 6 * * *" }, control: "github.com/acme/infra-control" });
+    expect(more.written).not.toHaveProperty("runners");
   });
 });
 

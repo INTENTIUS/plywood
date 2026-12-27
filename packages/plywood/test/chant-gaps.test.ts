@@ -23,6 +23,7 @@ import { contractPipelines, forgeCheck, setChantForgeCheckForTests, upRunner, ty
 import { notify } from "../src/notify";
 import type { StageIo } from "../src/stages";
 import { NOTIFY_WORDS, PRODUCT_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 const errors = (text: string) => checkConfig(parseConfig(text)).filter((p) => p.severity === "error");
 
@@ -59,23 +60,24 @@ const IDENTITY_YML = [
 /** A chant forge check that records what plywood passed it. */
 function fakeForgeCheck() {
   const calls: { contract?: unknown; words?: unknown; file?: string; target?: unknown; resolved: Array<[unknown, string, string | undefined]> } = { resolved: [] };
-  const fc: ChantForgeCheck = {
+  const fc: ChantForgeCheck = fakeOf<ChantForgeCheck>({
     forgeCheckTarget: (_env, opts) => ({ kind: opts?.kind ?? "github", host: "github.com", repo: opts?.repo ?? "acme/infra" }),
     resolveCloudIdentity: (decl, env, member) => {
       calls.resolved.push([decl, env, member]);
       return { plan: { pulumi: { token: "team:previewers" } }, apply: { pulumi: { token: "team:deployers" } } };
     },
-    pipelineContract: (input) => ({ contract: input }),
+    // The input itself is the contract the assertions read.
+    pipelineContract: (input) => ({ contract: input }) as never,
     forgeCheck: async (input) => {
       calls.target = input.target;
       calls.words = input.words;
       calls.file = input.file;
-      calls.contract = input.contract({ defaultBranch: "trunk", path: "acme/infra" });
+      calls.contract = (input.contract as (live: unknown) => unknown)({ defaultBranch: "trunk", path: "acme/infra" });
       return { ok: false, rows: [{ status: "mismatch", where: "pulumi" }] };
     },
     forgeCheckExit: (r) => (r.ok ? 0 : 1),
     describeForgeCheck: () => "plywood forge check: 1 mismatch",
-  };
+  });
   return { fc, calls };
 }
 
@@ -115,12 +117,12 @@ describe("plywood forge check on chant#4608", () => {
     expect((calls.contract as { contract: Record<string, unknown> }).contract.refGateStatus).toBe("chant/ref-gate");
   });
 
-  it("takes --branch over the forge's default branch, and prints chant's result with --json", async () => {
+  it("takes --default-branch over the forge's default branch, and prints chant's result with --json", async () => {
     const dir = repo({ "plywood.yml": IDENTITY_YML });
     const { fc, calls } = fakeForgeCheck();
     setChantForgeCheckForTests(fc);
     const t = io(dir);
-    await forgeCheck(["check", "--forge", "github", "--branch", "main"], true, EXIT, t.stageIo);
+    await forgeCheck(["check", "--forge", "github", "--default-branch", "main"], true, EXIT, t.stageIo);
     const contract = (calls.contract as { contract: { repository: { defaultBranch: string }; pipelines: Array<{ name: string }> } }).contract;
     expect(contract.repository.defaultBranch).toBe("main");
     // No chant.workspace.json: one pipeline for the environment, as chant names a single project's.
@@ -156,8 +158,8 @@ describe("notify words and the relay (chant#4610, #4611)", () => {
     // The pin carries the relay (chant#4611), so the setting, under the vocabulary's key, is passed on with no warning.
     expect(chantNotifyOf(parseConfig("notify: { slack: SLACK_URL, relay_key: RELAY_KEY }").doc)).toEqual({ slack: "SLACK_URL", relay: "RELAY_KEY" });
     expect(checkConfig(parseConfig("notify: { slack: SLACK_URL, relay_key: RELAY_KEY }")).filter((p) => p.key.startsWith("notify."))).toEqual([]);
-    expect(errors("notify: { slack: { webhook: S }, relay: https://relay.acme.internal }").map((p) => p.key)).toEqual(["notify.relay"]);
-    expect(errors("notify: { webhook: { url: U, key: K }, relay: RELAY_KEY }").map((p) => p.key)).toEqual(["notify.relay"]);
+    expect(errors("notify: { slack: { webhook: S }, relay: https://relay.acme.internal }").map((p) => p.key)).toEqual(["notify.relay_key"]);
+    expect(errors("notify: { webhook: { url: U, key: K }, relay: RELAY_KEY }").map((p) => p.key)).toEqual(["notify.relay_key"]);
   });
 
   it("runs chant's notify relay in process with plywood's words", async () => {
@@ -181,7 +183,7 @@ describe("plywood estate on chant#4612", () => {
 
   function fakeEstate(overdue: Array<{ op: string; member: string; message: string }> = []) {
     const calls: { built?: Record<string, unknown>; written?: Record<string, unknown>; url?: string } = {};
-    const fake: ChantEstate = {
+    const fake: ChantEstate = fakeOf<ChantEstate>({
       readEstateLedger: async () => ({ data: {} }),
       buildLedgerEstate: (input) => {
         calls.built = input as unknown as Record<string, unknown>;
@@ -197,7 +199,7 @@ describe("plywood estate on chant#4612", () => {
       },
       reportPut: () => async () => undefined,
       reportGet: () => async () => null,
-    };
+    });
     return { fake, calls };
   }
 
@@ -236,7 +238,7 @@ describe("plywood estate on chant#4612", () => {
   it("refuses a report URL chant cannot read", async () => {
     const { fake } = fakeEstate();
     setChantEstateForTests(fake);
-    expect(await estate(["--report-url", "ftp://x"], false, EXIT, io(repo({ "plywood.yml": DRIFT_YML })).stageIo)).toBe(EXIT.failed);
+    expect(await estate(["--bucket", "ftp://x"], false, EXIT, io(repo({ "plywood.yml": DRIFT_YML })).stageIo)).toBe(EXIT.failed);
   });
 
   it("imports chant's estate from the pinned chant, with no feature-detect", async () => {
@@ -268,7 +270,7 @@ describe("policy.source and ci.policy.packs on chant#4613", () => {
     expect(errors("policy: { source: { repo: \"--upload-pack=x\", ref: v1 } }").map((p) => p.key)).toEqual(["policy.source.repo"]);
     expect(errors("policy: { source: { repo: \"git@git.acme.internal:policy.git\", ref: \"a..b\" } }").map((p) => p.key)).toEqual(["policy.source.ref"]);
     expect(errors("policy: { source: { repo: \"file:///srv/policy.git\", ref: main, depth: 1 } }").map((p) => p.key)).toContain("policy.source.depth");
-    expect(errors("policy: { rego: policy, source: { repo: \"file:///srv/policy.git\", ref: main } }").map((p) => p.key)).toEqual(["policy.rego"]);
+    expect(errors("policy: { rego: policy, source: { repo: \"file:///srv/policy.git\", ref: main } }").map((p) => p.key)).toEqual(["policy.path"]);
   });
 
   it("passes the packs in the step input when there is no shared source", () => {

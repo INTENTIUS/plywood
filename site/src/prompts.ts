@@ -6,7 +6,7 @@
 export const SITE = 'https://intentius.io/plywood';
 
 export const neverLine =
-	'Never run `pulumi up`, `plunge up`, `pulumi destroy` or `plywood approve`, override a policy denial, use `--mode up`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.';
+	'Never run `pulumi up`, `plunge up`, `pulumi destroy`, `plywood promote` or `plywood approve`, override a policy denial, use `--mode up`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.';
 
 export const setupPrompt = [
 	'Set up plywood in this repository.',

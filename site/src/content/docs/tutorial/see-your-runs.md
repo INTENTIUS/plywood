@@ -13,11 +13,11 @@ With no table named, `audit` reads the approvals table. Each gate that waits and
 
 ```sh
 npx plywood audit updates --stack shop/prod-us
-npx plywood audit approvals --where gate=wave-1
+npx plywood audit approvals --where gate=plywood-dev-wave-1
 ```
 
 `plywood audit --json` prints exactly the rows [chant ledger](https://intentius.io/chant/cli/ledger/) prints. The same rows answer SQL:
 
 ```sh
-npx plywood query "SELECT * FROM gates"
+npx plywood query --sql "SELECT * FROM gates"
 ```

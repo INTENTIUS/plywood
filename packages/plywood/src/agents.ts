@@ -7,69 +7,61 @@
  *       plywood's tools through chant's product tool hook (chant#4555,
  *       `runChantInProcess(argv, words, { mcp })`). The server serves chant's
  *       read tools (the ledger, the reports, the workspace graph) and
- *       plywood's, `plywood:stacks`, `plywood:settings`, `plywood:tips` and
- *       `plywood:verbs`, each declared read-only. It refuses every run tool:
+ *       plywood's, `plywood:stacks`, `plywood:settings`, `plywood:tips`,
+ *       `plywood:verbs` and the records of src/mcp-reads.ts, each declared read-only. It refuses every run tool:
  *       chant leaves op-run and op-approve out, and will not start with a
  *       product tool named as a write. `--propose` (plywood#41) is chant's
  *       propose tier (chant#4655): the same read tools plus
- *       `plywood:request_from_template`, declared `forgeWrite`, which refuses
- *       every call until plywood has Pulumi templates (plywood#40).
+ *       `plywood:request_from_template`, declared `forgeWrite`, which opens
+ *       one pull request as `plywood request` does (plywood#40).
  *
  *   plywood ci, with `review` set
  *       writes ops/plywood-review.op.ts, a pull request Op that previews
  *       the change (writing .chant/pr/change-set.json) and runs chant's
  *       reviewAgent step in handoff mode, and .chant/ops/plywood-review.spec.json
- *       with `reviewAgent: true`, then has chant's Op pipeline generator
- *       write the two jobs: the review, with no forge write token, and the
- *       note job that posts its one note. On GitLab the note job runs from a
- *       default-branch schedule (chant#4544).
+ *       with `reviewAgent: { keyEnv }`, then has chant's Op pipeline generator
+ *       write the three jobs: the review, which runs the change's code with no
+ *       forge write token and no model key; the model job, which checks
+ *       nothing out and holds the key in one step; and the note job that posts
+ *       the one note. On GitLab the note job runs from a default-branch
+ *       schedule (chant#4544).
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { McpToolContribution, ProductMcpContext, ProductMcpHook } from "@intentius/chant/product/api";
+import { actorOf } from "@intentius/chant/actor";
+import type { CatalogFetch } from "@intentius/chant/lifecycle/release-catalog-read";
+import { ownOpsFile } from "./agent-jobs";
+import { appRows, requestApp, templateRows, templatesCatalog, templatesContext } from "./app-templates";
 import { toChantSettings } from "./chant-config";
 import { type ChantProduct, type ForgeKind } from "./chant-product";
 import { configCheck } from "./config-check";
-import { reviewOf } from "./config/agents";
+import { modelKeysOptions, reviewOf } from "./config/agents";
 import { findConfig, loadConfig, type RawConfig } from "./config/index";
 import { stacksOf } from "./config/stacks";
+import { isObject } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
+import { proposeTools, type ProposeContext } from "./mcp-propose";
+import { recordTools } from "./mcp-reads";
 import { takeFlag, usage, withChant, type StageIo } from "./stages";
 import { tipLines, TIPS } from "./tips";
 import { BIN, PR_GATE, PRODUCT, PRODUCT_WORDS, TAGLINE, TEMPLATE_REQUEST_WORDS, VERBS, type ProductWordsInput } from "./words";
 
-interface PlywoodMcpToolBase {
-  name: string;
-  description: string;
-  inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
-  handler: (params: Record<string, unknown>) => Promise<unknown>;
-}
-
 /** chant's `McpToolContribution`, as plywood fills it: a read tool, or a tool that opens a pull request (`forgeWrite`, served on `--propose` only, chant#4655). */
-export type PlywoodMcpTool = (PlywoodMcpToolBase & { readOnly: true; forgeWrite?: never }) | (PlywoodMcpToolBase & { forgeWrite: true; readOnly?: never });
-
-/** What chant hands the hook's `tools`. */
-export interface PlywoodMcpContext {
-  cwd: string;
-  readOnly: boolean;
-  propose?: boolean;
-}
+export type PlywoodMcpTool = McpToolContribution & ({ readOnly: true; forgeWrite?: never } | { forgeWrite: true; readOnly?: never });
 
 /** chant's `ProductMcpHook` (chant#4555), as plywood fills it; `propose` is chant#4655's tier. */
-export interface PlywoodMcpHook {
-  product: string;
-  tools(ctx: PlywoodMcpContext): PlywoodMcpTool[];
-  reportUrl?: string;
-  readOnly: true;
-  propose?: boolean;
-  instructions: string;
-}
+export type PlywoodMcpHook = ProductMcpHook & { tools(ctx: ProductMcpContext): PlywoodMcpTool[]; readOnly: true; instructions: string };
 
 /** The verbs that need a person, for `plywood:verbs`: an agent opens a pull request and leaves these to a person. */
 export const PERSON_VERBS = ["up", "approve", "override"] as const;
 
+/** For tests: the environment, the forge and the catalog's host. */
+type ToolIo = Pick<ProposeContext, "env" | "fetch"> & { catalogFetch?: CatalogFetch };
+
 /** plywood's read tools. Each reads plywood.yml or plywood's own words, and changes nothing. */
-export function plywoodMcpTools(ctx: { cwd: string }): PlywoodMcpTool[] {
+export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string } & ToolIo): PlywoodMcpTool[] {
   const none = { type: "object" as const, properties: {} };
   const doc = (): RawConfig => {
     const file = findConfig(ctx.cwd);
@@ -110,21 +102,34 @@ export function plywoodMcpTools(ctx: { cwd: string }): PlywoodMcpTool[] {
       readOnly: true,
       handler: async () => ({ verbs: VERBS, person: PERSON_VERBS }),
     },
+    {
+      name: "templates",
+      description: "The templates the release catalog lists, each with its versions and inputs, and the apps this repository made from them. request_from_template on plywood mcp --propose makes another.",
+      inputSchema: none,
+      readOnly: true,
+      handler: async () => {
+        const c = templatesContext(ctx.cwd, ctx);
+        const catalog = await templatesCatalog(c);
+        return { templates: templateRows(catalog, c.doc), apps: await appRows(c, catalog) };
+      },
+    },
+    ...recordTools(ctx),
   ];
 }
 
 /**
  * The tools `plywood mcp --propose` adds (chant#4655's tier). Each declares
- * `forgeWrite: true`: it may open a pull request and nothing else.
- * `request_from_template` takes the arguments `plywood request` will, and
- * refuses every call until plywood has Pulumi templates (plywood#40, after
- * the registry in plywood#32).
+ * `forgeWrite: true`: it may write to the forge and nothing else.
+ * `propose` and `request_plan` are src/mcp-propose.ts's.
+ * `request_from_template` runs the function `plywood request` runs
+ * (src/app-templates.ts).
  */
-export function plywoodProposeTools(): PlywoodMcpTool[] {
+export function plywoodProposeTools(ctx: { cwd: string } & ToolIo = { cwd: process.cwd() }): PlywoodMcpTool[] {
   return [
+    ...proposeTools(ctx),
     {
       name: TEMPLATE_REQUEST_WORDS.tool,
-      description: `Open a pull request for an app from a template, reviewed and gated like a person's. ${TEMPLATE_REQUEST_WORDS.refusal}`,
+      description: TEMPLATE_REQUEST_WORDS.description,
       inputSchema: {
         type: "object",
         properties: {
@@ -137,8 +142,30 @@ export function plywoodProposeTools(): PlywoodMcpTool[] {
         required: ["template", "name", "inputs"],
       },
       forgeWrite: true,
-      handler: async () => {
-        throw new Error(TEMPLATE_REQUEST_WORDS.refusal);
+      handler: async (args) => {
+        const word = (key: string): string | undefined => {
+          const v = args[key];
+          if (v !== undefined && typeof v !== "string") throw new Error(`${key} is a string`);
+          return v;
+        };
+        const inputs = args.inputs ?? {};
+        if (!isObject(inputs)) throw new Error("inputs is a mapping of an input's name to its value");
+        const c = templatesContext(ctx.cwd, ctx);
+        const said: string[] = [];
+        const r = await requestApp(c, {
+          template: word("template") ?? "",
+          name: word("name") ?? "",
+          version: word("version"),
+          app: word("app"),
+          inputs,
+          via: "mcp",
+          requestedBy: actorOf({ env: c.env, repo: c.root }),
+          footer: TEMPLATE_REQUEST_WORDS.footer,
+          log: (line) => said.push(line),
+        });
+        if (!r.ok) throw new Error(r.refusals.map((x) => `${x.code}: ${x.reason}`).join("\n"));
+        if (r.dryRun) throw new Error("the request opened nothing");
+        return { branch: r.branch, pull_request: r.pullRequest, url: r.url, existing: r.existing, files: r.files, ...(said.length ? { notes: said } : {}) };
       },
     },
   ];
@@ -151,12 +178,12 @@ export function plywoodMcpHook(reportUrl?: string, propose = false): PlywoodMcpH
   return {
     product: PRODUCT,
     // A read-only server without the tier refuses to start with a forgeWrite tool, so they go only where chant says it serves them.
-    tools: (ctx) => [...plywoodMcpTools(ctx), ...(propose && ctx.propose === true ? plywoodProposeTools() : [])],
+    tools: (ctx) => [...plywoodMcpTools({ cwd: ctx.cwd, ...(reportUrl ? { reportUrl } : {}) }), ...(propose && ctx.propose === true ? plywoodProposeTools(ctx) : [])],
     readOnly: true,
     ...(propose ? { propose: true } : {}),
     ...(reportUrl ? { reportUrl } : {}),
     instructions: propose
-      ? `${PRODUCT} (${TAGLINE}) serves read tools and ${TEMPLATE_REQUEST_WORDS.tool}, which may open a pull request and nothing else. Pulumi templates are not available yet, so ${TEMPLATE_REQUEST_WORDS.tool} refuses every call. ${READ_INSTRUCTIONS}`
+      ? `${PRODUCT} (${TAGLINE}) serves read tools, propose, request_plan and ${TEMPLATE_REQUEST_WORDS.tool}. Those three may open a pull request or comment on one, and nothing else. ${READ_INSTRUCTIONS}`
       : `${PRODUCT} (${TAGLINE}) serves read tools only. ${READ_INSTRUCTIONS}`,
   };
 }
@@ -226,23 +253,25 @@ export function reviewOpFile(doc: RawConfig): string {
 }
 
 /** chant's scheduled Op spec for the review jobs. */
-export function reviewOpSpec(doc: RawConfig): { ops: unknown[]; options: Record<string, unknown> } {
+export function reviewOpSpec(doc: RawConfig, forge: ForgeKind = "github"): { ops: unknown[]; options: Record<string, unknown> } {
   const settings = toChantSettings({ doc });
   const p = settings.pipeline;
   const engine = chantPipelineOptions({ ...(p.image ? { image: p.image } : {}), ...(p.engineSetup ? { engineSetup: p.engineSetup } : {}) });
+  const r = reviewOf(doc) ?? { keyEnv: "ANTHROPIC_API_KEY" };
   return {
     ops: [
       {
         name: REVIEW_OP,
         trigger: { kind: "pull_request" },
-        reviewAgent: true,
-        // The preview in the review job takes the preview identity; id-token is the one write the review job may hold.
-        ...(settings.ci.identity ? { permissions: { "id-token": "write" } } : {}),
+        // Naming the key puts the model in a job of its own: the review job runs the change's code without it.
+        reviewAgent: { keyEnv: r.keyEnv, ...(r.command ? { command: r.command } : {}), ...(r.timeout ? { timeout: r.timeout } : {}) },
       },
     ],
     options: {
+      ...ownOpsFile(forge, REVIEW_OP),
       ...(engine.beforeScript ? { beforeScript: engine.beforeScript } : {}),
       ...(engine.image ? { image: engine.image } : {}),
+      ...modelKeysOptions(doc, forge),
     },
   };
 }
@@ -261,7 +290,7 @@ function writeIfChanged(cwd: string, file: string, text: string): boolean {
 export async function writeReviewJobs(chant: ChantProduct, forge: ForgeKind, doc: RawConfig, words: ProductWordsInput, table: ExitTable, io: StageIo): Promise<number> {
   if (!reviewOf(doc)) return table.done;
   if (writeIfChanged(io.cwd, REVIEW_OP_FILE, reviewOpFile(doc))) io.err(`${PRODUCT} ci: wrote ${REVIEW_OP_FILE}; commit it with the workflow`);
-  if (writeIfChanged(io.cwd, REVIEW_SPEC_FILE, JSON.stringify(reviewOpSpec(doc), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${REVIEW_SPEC_FILE}`);
+  if (writeIfChanged(io.cwd, REVIEW_SPEC_FILE, JSON.stringify(reviewOpSpec(doc, forge), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${REVIEW_SPEC_FILE}`);
   const outDir = OP_OUTPUT_DIR[forge];
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", REVIEW_SPEC_FILE, "--output", outDir], words);
   if (code !== table.done) return code;
@@ -271,7 +300,11 @@ export async function writeReviewJobs(chant: ChantProduct, forge: ForgeKind, doc
     : [];
   for (const f of files) io.err(`${PRODUCT} ci: review jobs at ${join(outDir, f).replace(/^\.\//, "")}`);
   const r = reviewOf(doc)!;
-  io.err(`${PRODUCT} ci: the review job reads the model's key from ${r.keyEnv}; set it from a secret`);
+  const [from, reach] =
+    forge === "gitlab"
+      ? ["CI/CD variable", "GitLab gives a CI/CD variable to every job; the review job, the preview jobs and the other jobs that run the pull request's code unset it first"]
+      : ["secret", "No job that runs the pull request's code holds it"];
+  io.err(`${PRODUCT} ci: the ${REVIEW_OP}-model job reads the model's key from the ${from} ${r.keyEnv}; set it. ${reach}`);
   if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab the note job runs on the default branch with CHANT_REVIEW_NOTES=1 from a pipeline schedule, and posts with a protected CHANT_FORGE_TOKEN`);
   return table.done;
 }

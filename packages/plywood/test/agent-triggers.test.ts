@@ -3,18 +3,18 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { TRIGGER_OPS, factTriggersOn, triggerOpFile, triggerOpFileText, triggerSpecFile, writeTriggerAgentJobs } from "../src/agent-triggers";
+import { TRIGGER_OPS, factTriggersOn, triggerOpFile, triggerOpFileText, triggerSpec, triggerSpecFile, writeTriggerAgentJobs } from "../src/agent-triggers";
 import { chantProduct, setChantProductForTests } from "../src/chant-product";
 import { agentOf } from "../src/config/agents";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
 import type { StageIo } from "../src/stages";
-import { agentFactsArgv } from "../src/stages";
-import { ci } from "../src/stages";
+import { workflowPlan } from "../src/stages";
 import { wavesEngine, wavesSpecText } from "../src/waves-workflow";
 import { PRODUCT_WORDS } from "../src/words";
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { CHANT_DEFAULTS, STUB_CHANT, productPipelineJobs } from "./chant-defaults";
 import type { ChantProduct } from "../src/chant-product";
+import { fakeOf } from "./fake-of";
 
 const YML = [
   "stacks: { shop/dev: { dir: infra } }",
@@ -33,7 +33,7 @@ function io(cwd: string): StageIo & { stderr: string[] } {
 }
 
 function fake(calls: string[][]): ChantProduct {
-  return { ...CHANT_DEFAULTS, assertProductWords: (w) => w as never, productPipelineJobs: () => ({}) as never, approveLine: () => "", runChantInProcess: async (argv) => (calls.push(argv), 0) };
+  return fakeOf<ChantProduct>({ ...CHANT_DEFAULTS, assertProductWords: (w) => w as never, productPipelineJobs: () => ({}) as never, approveLine: () => "", runChantInProcess: async (argv) => (calls.push(argv), 0) });
 }
 
 describe("agent.alert, agent.apply-failed and agent.schedule", () => {
@@ -56,6 +56,15 @@ describe("agent.alert, agent.apply-failed and agent.schedule", () => {
     expect(keys("agent: { alert: { relay_key_secret: 'sk-1-2' }, apply-failed: { extra: 1 } }\n")).toEqual(expect.arrayContaining(["agent.alert.relay_key_secret", "agent.apply-failed.extra"]));
     expect(keys("agent: { alert: 3 }\n")).toContain("agent.alert");
     expect(keys(YML)).toEqual([]);
+  });
+
+  it("take the limits of agent, and an agent's own over them", () => {
+    const doc = parseConfig("agent:\n  max_runs: 2\n  max_cost_usd: 10\n  max_turns: 40\n  alert: { max_runs: 6, max_cost_usd: 2.5 }\n  schedule: { cron: '0 7 * * 1', task: Raise the pins., max_turns: 80 }\n").doc;
+    const a = agentOf(doc)!;
+    const spec = (t: "alert" | "schedule") => triggerSpec(STUB_CHANT, t, a, doc, PRODUCT_WORDS).agent;
+    expect(spec("alert")).toMatchObject({ maxRuns: 6, maxCostUsd: 2.5, maxTurns: 40 });
+    expect(spec("schedule")).toMatchObject({ maxRuns: 2, maxCostUsd: 10, maxTurns: 80 });
+    expect(checkConfig(parseConfig("agent: { alert: { max_cost_usd: 0, max_turns: 1.5 }, max_cost_usd: -1 }\n")).filter((p) => p.severity === "error").map((p) => p.key)).toEqual(["agent.max_cost_usd", "agent.alert.max_cost_usd", "agent.alert.max_turns"]);
   });
 
   it("warn that max_runs is unset, and leave apply.when: pull-request alone", () => {
@@ -101,28 +110,15 @@ describe("agent.apply-failed on the wave jobs", () => {
 });
 
 describe("agent.apply-failed on the update before merge (chant#5399)", () => {
-  const argv = (y: string) => agentFactsArgv(agentOf(parseConfig(y).doc));
-  it("passes --agent-facts, and the relay key's secret when one is named", () => {
-    expect(argv("agent: { apply-failed: true, max_runs: 1 }\n")).toEqual(["--agent-facts", "apply-failed"]);
-    expect(argv("agent: { apply-failed: { relay_key_secret: RK }, max_runs: 1 }\n")).toEqual(["--agent-facts", "apply-failed", "--agent-facts-key-env", "RK"]);
+  const facts = (yml: string) => workflowPlan(fakeOf<ChantProduct>({ ...fake([]), productPipelineJobs }), parseConfig(`stacks:\n  shop/dev: {}\n${yml}`).doc, "github", "production", undefined).options.agentFacts;
+  const BEFORE = "apply: { when: pull-request }\n";
+  it("asks chant for the failed update's facts, with the relay key's secret when one is named", () => {
+    expect(facts(`agent: { apply-failed: true, max_runs: 1 }\n${BEFORE}`)).toEqual({ triggers: ["apply-failed"] });
+    expect(facts(`agent: { apply-failed: { relay_key_secret: RK }, max_runs: 1 }\n${BEFORE}`)).toEqual({ triggers: ["apply-failed"], relayKeyEnv: "RK" });
   });
-  it("passes nothing when agent.apply-failed is off", () => {
-    expect(argv("agent: { alert: true, max_runs: 1 }\n")).toEqual([]);
-    expect(agentFactsArgv(undefined)).toEqual([]);
-  });
-  it("reaches the pr-loop build line only with apply.when: pull-request", async () => {
-    const run = async (applyWhen: string) => {
-      const dir = mkdtempSync(join(tmpdir(), "plywood-facts-157-"));
-      mkdirSync(join(dir, ".git"));
-      writeFileSync(join(dir, "plywood.yml"), `stacks:\n  shop/dev: {}\nagent: { apply-failed: true, max_runs: 1 }\napply: { when: ${applyWhen} }\n`);
-      const calls: string[][] = [];
-      setChantProductForTests({ ...fake(calls), productPipelineJobs: (_f, _e, o) => ({ words: { ...(o.words as object), prGate: "up" }, plan: { jobName: "plan", command: "" }, post: { command: "" }, comments: {} }) as never });
-      await ci(["--forge", "github"], false, EXIT, io(dir));
-      setChantProductForTests("reset");
-      return calls.find((c) => c[0] === "build") ?? [];
-    };
-    expect(await run("pull-request")).toEqual(expect.arrayContaining(["--apply-before-merge", "--agent-facts", "apply-failed"]));
-    expect(await run("merge")).not.toContain("--agent-facts");
+  it("asks for nothing with agent.apply-failed off, or with the update on merge", () => {
+    expect(facts(`agent: { alert: true, max_runs: 1 }\n${BEFORE}`)).toBeUndefined();
+    expect(facts("agent: { apply-failed: true, max_runs: 1 }\napply: { when: merge }\n")).toBeUndefined();
   });
 });
 

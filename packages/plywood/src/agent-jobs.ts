@@ -14,20 +14,23 @@
  *                   drift agent on each scheduled drift Op (src/drift.ts):
  *                   after a drift run, the agent opens or updates a pull
  *                   request from plywood/agent/<op>
- *   agent.command, agent.key_env, agent.timeout, agent.max_runs, agent.token_env
- *                   chant's command, keyEnv, timeout, maxRuns and tokenEnv
+ *   agent.command, agent.key_env, agent.timeout, agent.max_runs, agent.max_cost_usd, agent.max_turns, agent.token_env
+ *                   chant's command, keyEnv, timeout, maxRuns, maxCostUsd, maxTurns and tokenEnv
  *
  * The agent may not change plywood.yml or the policy directory, beside
  * chant's own guarded paths.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
+import type { ScheduledOpSpec } from "@intentius/chant/product/api";
+import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
-import { agentOf, type AgentSettings } from "./config/agents";
+import { agentOf, modelKeysOptions, type AgentCaps, type AgentSettings } from "./config/agents";
+import { commentAllowFor } from "./config/comment-allow";
 import { CONFIG_NAMES, type RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
+import { dropBeforeMergeSecrets } from "./jobs";
 import type { StageIo } from "./stages";
 import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
 
@@ -44,7 +47,7 @@ export const AGENT_OP_FILE = "ops/plywood-agent.op.ts";
  * the pull request workflow.
  */
 export function agentWords(words: ProductWordsInput): ProductWordsInput {
-  const commands = Object.fromEntries(Object.entries(words.commands).filter(([, c]) => c === "plan" || c === "agent"));
+  const commands = Object.fromEntries(Object.entries(words.commands ?? {}).filter(([, c]) => c === "plan" || c === "agent"));
   return { ...words, commands: { ...commands, agent: "agent" } };
 }
 
@@ -73,9 +76,7 @@ export function agentOpFile(): string {
 /** A stage's runner from plywood's `runners`: one for all, or the stage's over the default. */
 export function stageRunner(runner: ChantRunner | undefined, stage: "preview" | "up" | "drift"): ChantRunnerSpec | undefined {
   if (runner === undefined) return undefined;
-  if (typeof runner === "string" || Array.isArray(runner) || "group" in runner) return runner as ChantRunnerSpec;
-  const staged = runner as Partial<Record<string, ChantRunnerSpec>>;
-  return staged[stage] ?? staged.default;
+  return isOneRunner(runner) ? runner : (runner[stage] ?? runner.default);
 }
 
 /** Paths the agent may not change beside chant's: plywood.yml and the Rego directory. */
@@ -84,13 +85,19 @@ export function agentGuarded(doc: RawConfig): string[] {
   return [...CONFIG_NAMES, ...(typeof policy === "string" && policy.trim() !== "" ? [`${policy.replace(/^\.\//, "").replace(/\/+$/, "")}/`] : [])];
 }
 
+/** An agent's limits: its own over the ones `agent` sets for every agent. */
+export function agentCaps(...caps: readonly AgentCaps[]): AgentCaps {
+  const pick = <K extends keyof AgentCaps>(key: K) => caps.map((c) => c[key]).find((v) => v !== undefined);
+  return Object.fromEntries((["maxRuns", "maxCostUsd", "maxTurns"] as const).map((k) => [k, pick(k)] as const).filter(([, v]) => v !== undefined));
+}
+
 /** chant's agent settings from plywood.yml's `agent` (chant `OpAgentSpec` without the trigger). */
 export function chantAgentOptions(a: AgentSettings, doc: RawConfig): Record<string, unknown> {
   return {
     ...(a.command ? { command: a.command } : {}),
     keyEnv: a.keyEnv,
     ...(a.timeout !== undefined ? { timeout: a.timeout } : {}),
-    ...(a.maxRuns !== undefined ? { maxRuns: a.maxRuns } : {}),
+    ...agentCaps(a),
     // chant#4616's push token; without it the push job uses the job token, whose GitHub push starts no workflow.
     ...(a.tokenEnv !== undefined ? { tokenEnv: a.tokenEnv } : {}),
     guarded: agentGuarded(doc),
@@ -111,16 +118,29 @@ export function driftOpFields(chant: ChantProduct, doc: RawConfig, op: string, r
   return { ...(runner !== undefined ? { runner } : {}), ...(agent ? { agent } : {}) };
 }
 
+/**
+ * On GitLab, the file of one Op's jobs. chant names every Op file
+ * `ops.gitlab-ci.yml` there unless told otherwise, and each run of its
+ * generator writes one, so the drift jobs keep that name and each agent's
+ * jobs take their own.
+ */
+export function ownOpsFile(forge: ForgeKind, op: string): { opsFileName?: string } {
+  return forge === "gitlab" ? { opsFileName: `${op}.gitlab-ci.yml` } : {};
+}
+
 /** The agent's spec file: productPipelineJobs' Op spec, with plywood's image and lines. */
-export function agentOpSpec(spec: Record<string, unknown>, doc: RawConfig): { ops: unknown[]; options: Record<string, unknown> } {
+export function agentOpSpec(spec: ScheduledOpSpec, doc: RawConfig, forge: ForgeKind = "github"): { ops: unknown[]; options: Record<string, unknown> } {
   const p = toChantSettings({ doc }).pipeline;
   const engine = chantPipelineOptions({ ...(p.image ? { image: p.image } : {}), ...(p.engineSetup ? { engineSetup: p.engineSetup } : {}) });
   const runner = stageRunner(p.runner, "preview");
+  const beforeScript = [...dropBeforeMergeSecrets(forge, doc, spec), ...(engine.beforeScript ?? [])];
   return {
     ops: [{ ...spec, ...(runner !== undefined && spec.runner === undefined ? { runner } : {}) }],
     options: {
-      ...(engine.beforeScript ? { beforeScript: engine.beforeScript } : {}),
+      ...ownOpsFile(forge, spec.name),
+      ...(beforeScript.length ? { beforeScript } : {}),
       ...(engine.image ? { image: engine.image } : {}),
+      ...modelKeysOptions(doc, forge),
     },
   };
 }
@@ -144,9 +164,11 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   const a = agentOf(doc);
   if (!a?.comment) return table.done;
   const forAgent = agentWords(words);
-  let spec: Record<string, unknown> | undefined;
+  // On GitLab the note poll starts these jobs and holds the list (src/stages.ts workflowPlan).
+  const allow = forge === "gitlab" ? undefined : commentAllowFor(doc, "agent");
+  let spec: ScheduledOpSpec | undefined;
   try {
-    spec = chant.productPipelineJobs(forge, env, { words: forAgent, agent: { name: AGENT_OP, ...chantAgentOptions(a, doc) } }).agent?.spec;
+    spec = chant.productPipelineJobs(forge, env, { words: forAgent, agent: { name: AGENT_OP, ...chantAgentOptions(a, doc) }, ...(allow ? { commentAllow: allow } : {}) }).agent?.spec;
   } catch (e) {
     io.err(`${PRODUCT} ci: agent: ${(e as Error).message}`);
     return table.failed;
@@ -156,7 +178,7 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
     return table.done;
   }
   if (writeIfChanged(io.cwd, AGENT_OP_FILE, agentOpFile())) io.err(`${PRODUCT} ci: wrote ${AGENT_OP_FILE}; commit it with the workflow`);
-  if (writeIfChanged(io.cwd, AGENT_SPEC_FILE, JSON.stringify(agentOpSpec(spec, doc), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${AGENT_SPEC_FILE}`);
+  if (writeIfChanged(io.cwd, AGENT_SPEC_FILE, JSON.stringify(agentOpSpec(spec, doc, forge), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${AGENT_SPEC_FILE}`);
   const outDir = OP_OUTPUT_DIR[forge];
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", AGENT_SPEC_FILE, "--output", outDir], forAgent);
   if (code !== table.done) return code;
@@ -165,9 +187,13 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
     ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && (readFileSync(join(dir, f), "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${AGENT_SPEC_FILE}`))
     : [];
   for (const f of files) io.err(`${PRODUCT} ci: agent jobs at ${join(outDir, f).replace(/^\.\//, "")}, answering /${PRODUCT} agent <ask>`);
-  io.err(`${PRODUCT} ci: the agent job reads the model's key from ${a.keyEnv}; set it from a secret${a.maxRuns === undefined ? ", and set agent.max_runs to limit how often it runs" : ""}`);
+  io.err(`${PRODUCT} ci: the agent job reads the model's key from ${a.keyEnv}; set it from a secret${a.maxRuns === undefined && a.maxCostUsd === undefined ? ", and set agent.max_runs to limit how often it runs" : ""}`);
   if (forge === "github" && a.tokenEnv === undefined) io.err(`${PRODUCT} ci: the push job pushes with the job token, which starts no workflow on GitHub, so the agent's commit gets no preview; set agent.token_env to a secret holding a user's or app's token`);
   else if (a.tokenEnv !== undefined) io.err(`${PRODUCT} ci: the push job pushes with ${a.tokenEnv}; set it from a secret`);
-  if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab a pipeline of the default branch started with CHANT_AGENT_PR and CHANT_AGENT_ASK runs the agent; scope CHANT_FORGE_TOKEN to environment ${AGENT_OP}-push`);
+  if (forge === "gitlab") {
+    io.err(`${PRODUCT} ci: on GitLab the note-commands job reads /${PRODUCT} agent <ask> on a merge request and starts the agent, with the note's author as the requester`);
+    // chant's agent jobs read who asked from GitLab: the first with a read token, the push job with the push token.
+    io.err(`${PRODUCT} ci: the agent job reads that note with CHANT_GITLAB_TOKEN (read_api), and the push job with ${a.tokenEnv ?? "CHANT_FORGE_TOKEN"}, which needs the api scope; limit that one to the push job's environment, *-${AGENT_OP}-push`);
+  }
   return table.done;
 }

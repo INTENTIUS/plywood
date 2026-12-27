@@ -14,8 +14,8 @@
  *     op: pulumi-up                         the Op run on the dependents
  *     member: shop                          this repo's name there
  *     forge: github                         when the host does not say
- *     token_secret: CHANT_CONTROL_TOKEN
- *     read_token_secret: CHANT_CONTROL_READ_TOKEN
+ *     token_env: CHANT_CONTROL_TOKEN        read here as token_secret, the earlier spelling
+ *     read_token_env: CHANT_CONTROL_READ_TOKEN
  *     ref: main
  *     api_base: http://127.0.0.1:3000/api/v1
  *     release: true                         the dispatch carries the release digest (chant#5356)
@@ -57,29 +57,15 @@ export function controlOf(doc: RawConfig): ChantControlSettings | undefined {
   const c = doc.control;
   if (typeof c === "string") return { repo: controlRepoKey(c), op: OP_NAME };
   if (!isObject(c) || typeof c.repo !== "string") return undefined;
-  const out: Record<string, unknown> = { repo: controlRepoKey(c.repo), op: typeof c.op === "string" ? c.op : OP_NAME };
-  for (const [key, chant] of Object.entries(CONTROL_KEYS)) {
-    if (key === "repo" || key === "op") continue;
-    if (typeof c[key] === "string") out[chant] = c[key];
+  const out: ChantControlSettings = { repo: controlRepoKey(c.repo), op: typeof c.op === "string" ? c.op : OP_NAME };
+  // chant's controlSettingsProblems refuses a forge it does not know.
+  if (typeof c.forge === "string") out.forge = c.forge as ChantControlSettings["forge"];
+  for (const key of ["member", "token_secret", "read_token_secret", "ref", "api_base"] as const) {
+    const v = c[key];
+    if (typeof v === "string") out[CONTROL_KEYS[key]] = v;
   }
   if (c.release === true) out.release = true;
-  return out as unknown as ChantControlSettings;
-}
-
-/**
- * `chant build --pr-loop`'s control flags (chant#4772): `--control <repo>`
- * and a `--control-setting <key>=<value>` for each other setting plywood.yml
- * gives, with `member` from the resolved target when plywood.yml names none.
- * The note job the build writes then reads the control repo's records for
- * the cross-stack edges (plywood#28).
- */
-export function controlBuildArgv(doc: RawConfig, member: string): string[] {
-  const all = controlOf(doc) as unknown as Record<string, unknown> | undefined;
-  if (!all) return [];
-  // `release` is the dispatch's after an update, not a setting of the note job's read.
-  const { release: _release, ...settings } = all;
-  const { repo, ...rest } = { member, ...settings } as Record<string, string>;
-  return ["--control", repo!, ...Object.entries(rest).flatMap(([k, v]) => ["--control-setting", `${k}=${v}`])];
+  return out;
 }
 
 export const control: ConfigGroup = {
@@ -99,8 +85,10 @@ export const control: ConfigGroup = {
             op: { type: "string", description: `The Op the control repo runs on this repository's dependents. Default ${OP_NAME}.` },
             member: { type: "string", description: "This repository's name in the control repo's workspace. Default the repository's name." },
             forge: { type: "string", enum: [...CONTROL_FORGES], description: "The control repo's forge, when its host does not say." },
-            token_secret: { type: "string", description: "The secret holding the dispatch token. Default CHANT_CONTROL_TOKEN." },
-            read_token_secret: { type: "string", description: "The secret holding a read-only token for the control repo. Default CHANT_CONTROL_READ_TOKEN." },
+            token_env: { type: "string", description: "The secret holding the dispatch token. Default CHANT_CONTROL_TOKEN." },
+            read_token_env: { type: "string", description: "The secret holding a read-only token for the control repo. Default CHANT_CONTROL_READ_TOKEN." },
+            token_secret: { type: "string", description: "The earlier spelling of token_env." },
+            read_token_secret: { type: "string", description: "The earlier spelling of read_token_env." },
             ref: { type: "string", description: "The branch a GitLab or Forgejo dispatch runs on. Default main." },
             api_base: { type: "string", description: "The forge's REST base, when the host's usual one is not it." },
             release: { type: "boolean", default: false, description: "The plywood-applied dispatch carries the release digest of the updated commit, so the control repo reads that release's artifacts." },
@@ -123,7 +111,7 @@ export const control: ConfigGroup = {
     }
     out.push(...oneOf(c.forge, CONTROL_FORGES, "control.forge"));
     if (typeof c.token_secret === "string" && c.token_secret === c.read_token_secret) {
-      out.push(error("control.read_token_secret", "must not be the dispatch token's secret: the preview job runs the change's code"));
+      out.push(error("control.read_token_env", "must not be the dispatch token's secret: the preview job runs the change's code"));
     }
     return out;
   },

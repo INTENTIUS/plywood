@@ -9,23 +9,22 @@
  *   local     with `evidence.local: true`, the check hooks by name under
  *             `local.checks` (chant#4868); absent, no check takes local evidence
  *
- * A file already there is merged into: an identity or a local check it has
- * is kept as it is. Without `evidence` init writes no trust file.
- *
- * The ref gate's pieces are chant's (`refGateInitPlan` in
- * `@intentius/chant/ref-gate-init`, chant#4913): the `refs` rule for the
- * default branch, the `pre-push` hook and the runner key hint. plywood names
- * the rule's checks ({@link refGateChecks}).
+ * chant plans the file and the ref gate's pieces beside it (the `refs` rule
+ * for the default branch, the `pre-push` hook and the runner key hint) with
+ * `trustPlan` in `@intentius/chant/product/trust-plan`. A file already there
+ * is merged into: an identity or a local check it has is kept as it is.
+ * plywood names the rule's checks ({@link refGateChecks}) and words the notes
+ * ({@link trustTodo}). Without `evidence` init writes no trust file.
  */
 import type { RefGateInitCheck } from "@intentius/chant/ref-gate-init";
-import { trustConfigSchema, type TrustConfig } from "@intentius/chant/workspace/trust/policy";
-import { ciRunnerIdentity, DEFAULT_TRUSTED_ROOT_PATH, withRunnerIdentity } from "@intentius/chant/workspace/trust/runner-identity";
+import type { TrustNote, TrustPlanInput } from "@intentius/chant/product/trust-plan";
+import { TRUST_CONFIG_PATH } from "@intentius/chant/workspace/trust/policy";
 import { memberEvidenceCheck, type PipelineEvidence } from "@intentius/chant/ci-evidence-jobs";
 import type { ForgeKind } from "../chant-product";
 import { WAVES_OUTPUT_DIR } from "../waves-workflow";
 import { OP_NAME, PRODUCT } from "../words";
 
-export const TRUST_FILE = ".chant/trust.json";
+export const TRUST_FILE = TRUST_CONFIG_PATH;
 
 /** The command that produces each check the ref gate names, as its refusal prints it. */
 export const CHECK_COMMAND = `${PRODUCT} check`;
@@ -58,12 +57,8 @@ export interface TrustInput {
   evidence: { chant: PipelineEvidence; local: boolean };
   /** The check hooks by name, as `chant ci check` signs them. */
   hooks: string[];
-}
-
-export interface TrustResult {
-  text: string;
-  /** What is left for the person. */
-  todo: string[];
+  /** The workspace member at the repository's root, whose pull request pipeline signs `plan:<member>` and `policy:<member>`. */
+  member?: string;
 }
 
 /** The workflow file the waves' signing jobs run in, as the forge's certificate names it. */
@@ -71,31 +66,29 @@ export function signingWorkflow(forge: ForgeKind): string {
   return forge === "gitlab" ? ".gitlab-ci.yml" : `${WAVES_OUTPUT_DIR[forge]}/${OP_NAME}.yml`;
 }
 
-/** `.chant/trust.json`'s text for `input`, merged into `existing`. Throws when the result is not a trust config chant reads. */
-export function trustText(existing: string | undefined, input: TrustInput): TrustResult {
-  const todo: string[] = [];
-  let text = existing;
-  const ref = `refs/heads/${input.branch}`;
-  if (input.evidence.chant.identity === "oidc") {
-    if (input.forge === "forgejo") {
-      todo.push(`Add the waves workflow's keyless identity to ${TRUST_FILE} (keyless.identities, with ci in roles.runner): a Forgejo job's certificate comes from the authority you run, so its issuer and subject are yours to name`);
-    } else if (!input.repository) {
-      todo.push(`Add the waves workflow's keyless identity to ${TRUST_FILE}: init read no repository from the origin remote`);
-    } else {
-      const identity = ciRunnerIdentity({ forge: input.forge, repository: input.repository, workflow: signingWorkflow(input.forge), ref, ...(input.server ? { server: input.server } : {}) });
-      text = withRunnerIdentity(text, identity);
-    }
-    todo.push(`Put sigstore's trusted_root.json at ${DEFAULT_TRUSTED_ROOT_PATH}, which ${TRUST_FILE} names under keyless.trustedRoot; until it is there, no keyless evidence verifies`);
-  }
-  const config: TrustConfig = text === undefined || text.trim() === "" ? { schema: 1 } : (JSON.parse(text) as TrustConfig);
-  const next: TrustConfig = { ...config };
-  if (input.evidence.local && input.hooks.length > 0) {
-    const local = config.local ?? {};
-    const named = new Set((local.checks ?? []).map((c) => c.check));
-    next.local = { ...local, checks: [...(local.checks ?? []), ...input.hooks.filter((h) => !named.has(h)).map((check) => ({ check }))] };
-    if (!local.keys?.length) todo.push(`Add each person's ssh-ed25519 key under local.keys in ${TRUST_FILE}, so ${input.hooks.join(", ")} proven on their machine is skipped in CI`);
-  }
-  const parsed = trustConfigSchema.safeParse(next);
-  if (!parsed.success) throw new Error(`${TRUST_FILE} with plywood.yml's evidence is not a trust config chant reads: ${parsed.error.issues.map((i) => `${i.path.join(".") || "/"}: ${i.message}`).join("; ")}`);
-  return { text: `${JSON.stringify(next, null, 2)}\n`, todo };
+/**
+ * chant's trust plan input for plywood: the waves workflow signs, the gate's
+ * rule goes in after the identity and the local checks, and the trust file is
+ * still planned when the gate cannot be.
+ */
+export function trustPlanInput(input: TrustInput): TrustPlanInput {
+  const { evidence, member, ...rest } = input;
+  return {
+    ...rest,
+    workflow: signingWorkflow(input.forge),
+    workflowName: "waves",
+    config: "plywood.yml",
+    evidence: evidence.chant,
+    local: evidence.local,
+    checks: refGateChecks(input.hooks, evidence.local, member),
+    chant: "npx chant",
+    gate: "last",
+    withoutGate: "trust-file",
+    reformat: true,
+  };
+}
+
+/** chant's notes as init's list for the person. The one that says local evidence has no hook to stand in for is left out. */
+export function trustTodo(notes: readonly TrustNote[]): string[] {
+  return notes.filter((n) => n.kind !== "no-hooks").map((n) => (n.kind === "gate" ? n.text : n.text[0]!.toUpperCase() + n.text.slice(1)));
 }

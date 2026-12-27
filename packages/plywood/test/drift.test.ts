@@ -1,4 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { parseYAML } from "@intentius/chant/yaml";
+import { main } from "../src/cli";
 import { CHANT_DEFAULTS, STUB_CHANT } from "./chant-defaults";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +31,7 @@ import { installLine, TOOL_VERSIONS } from "../src/images";
 import type { StageIo } from "../src/stages";
 import { driftIssueMarker } from "@intentius/chant/drift-issue";
 import { driftOpName, PRODUCT_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 const URN = "urn:pulumi:dev::shop::aws:sqs/queue:Queue::orders";
 
@@ -49,7 +53,7 @@ const CART_CLEAN: DriftDoc = { records: [{ address: "urn:pulumi:prod::cart::aws:
  */
 function fakeChant(docs: Record<string, DriftDoc | "fail">, declared: readonly string[] = ["shop", "cart"], stored: Record<string, readonly string[]> = {}) {
   const calls: string[][] = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: () => {
       throw new Error("not used");
@@ -75,7 +79,7 @@ function fakeChant(docs: Record<string, DriftDoc | "fail">, declared: readonly s
       }
       return 0;
     },
-  };
+  });
   return { api, calls };
 }
 
@@ -87,6 +91,9 @@ function fakeForge() {
   const comments: string[] = [];
   const forge: DriftForge = {
     runUrl: "http://127.0.0.1:3000/run/1",
+    async findIssues(prefix) {
+      return [...open].filter(([marker]) => marker.startsWith(prefix)).map(([, issue]) => ({ ...issue }) as Awaited<ReturnType<DriftForge["findIssues"]>>[number]);
+    },
     async trackIssue(marker, finding, opts) {
       const mine = open.get(marker);
       if (finding === null) {
@@ -165,6 +172,23 @@ describe("plywood drift", () => {
     expect(env.stacks[1]).toMatchObject({ stack: "cart/prod", drifted: 0 });
   });
 
+  it("closes the issue of a stack that is no longer listed, and leaves it when one stack is named", async () => {
+    const dir = repo(YML);
+    const f = fakeForge();
+    setDriftForgeForTests(async () => f.forge);
+    setChantProductForTests(fakeChant({ shop: DRIFTED, cart: CART_CLEAN }).api);
+    const gone = driftIssueMarker("plywood", "old/dev");
+    f.open.set(gone, { number: 9, title: "plywood: old/dev has drifted", body: `${gone}\nx` });
+    await drift(["shop/dev", "--forge", "forgejo"], false, EXIT, io(dir));
+    expect(f.open.has(gone)).toBe(true);
+    const out = io(dir);
+    await drift(["--forge", "forgejo"], false, EXIT, out);
+    expect(f.open.has(gone)).toBe(false);
+    expect(f.open.has(driftIssueMarker("plywood", "shop/dev"))).toBe(true);
+    expect(f.comments).toEqual(["plywood no longer checks old/dev for drift, so this issue is closed."]);
+    expect(out.stderr.join("\n")).toContain("closed its issue #9");
+  });
+
   it("opens one issue naming the URN and attribute, edits it on a new finding, and a clean run closes it", async () => {
     const dir = repo(YML);
     const f = fakeForge();
@@ -192,6 +216,11 @@ describe("plywood drift", () => {
     expect(await drift(["shop/dev", "--forge", "forgejo"], false, EXIT, io(dir))).toBe(EXIT.done);
     expect(f.actions).toEqual(["opened 1", "updated 1", "closed 1"]);
     expect(f.comments).toEqual(["plywood's drift check at 2026-10-27T07:00:00Z found shop/dev matching its state, so this issue is closed."]);
+  });
+
+  it("refuses a forge chant takes and plywood writes no jobs for", async () => {
+    const out = io(repo(YML));
+    expect(await drift(["shop/dev", "--forge", "azure-devops"], false, EXIT, out)).toBe(EXIT.failed);
   });
 
   it("exits failed when a read cannot run, and maps --op back to its stack", async () => {
@@ -289,7 +318,7 @@ describe.runIf(real !== undefined)("against the installed chant's workspace drif
     const was = process.cwd();
     process.chdir(dir);
     try {
-      const init = await runInit({ env: "production", bucketCheck: false, dryRun: false, yes: true, forge: "forgejo" }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} });
+      const init = await runInit({ preset: "merge", env: "production", bucketCheck: false, dryRun: false, yes: true, forge: "forgejo" }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} });
       expect(init.ok).toBe(true);
       const out = io(dir);
       await drift(["shop/prod-us"], true, EXIT, out);
@@ -320,6 +349,47 @@ describe("the scheduled drift jobs", () => {
     expect(spec.options.runCommand).toEqual(["npx", "--no-install", "plywood", "drift", "--op", "{name}", "--forge", "github"]);
     expect(spec.options.beforeScript).toEqual([SNAPSHOTS_FETCH, installLine("pulumi", TOOL_VERSIONS.pulumi)]);
   });
+
+  it.each((["github", "forgejo", "gitlab"] as const).flatMap((forge) => (["issue", "off", "up"] as const).map((respond) => [forge, respond] as const)))(
+    "on %s with respond.drift: %s, a read that found drift passes and says so, and a read that failed fails the job",
+    async (forge, respond) => {
+      setChantProductForTests("reset");
+      const dir = mkdtempSync(join(tmpdir(), "plywood-drift-jobs-"));
+      mkdirSync(join(dir, ".git"));
+      writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: yaml\n");
+      writeFileSync(join(dir, "Pulumi.dev.yaml"), "config: {}\n");
+      writeFileSync(join(dir, "plywood.yml"), `forge: ${forge}\nstacks: { shop/dev: {} }\ndrift: { schedule: "0 6 * * *" }\nrespond: { drift: ${respond} }\n`);
+      const err: string[] = [];
+      const was = process.cwd();
+      process.chdir(dir);
+      try {
+        for (const argv of [["init", "--yes", "--no-bucket-check"], ["ci"]]) expect(await main(argv, { out: () => {}, err: (s) => err.push(s) }), err.join("\n")).toBe(EXIT.done);
+      } finally {
+        process.chdir(was);
+      }
+      const out = join(dir, { github: ".github/workflows", forgejo: ".forgejo/workflows", gitlab: "." }[forge]);
+      const file = readdirSync(out).find((f) => /\.ya?ml$/.test(f) && readFileSync(join(out, f), "utf8").split("\n", 1)[0]!.includes(DRIFT_SPEC_FILE))!;
+      const doc = parseYAML(readFileSync(join(out, file), "utf8")) as Record<string, unknown>;
+      type Job = { allow_failure?: unknown; script?: string[]; steps?: Array<{ run?: string }> };
+      const jobs = Object.values((forge === "gitlab" ? doc : doc.jobs) as Record<string, Job>).filter((j) => (j?.script ?? j?.steps?.map((s) => s.run ?? "") ?? []).some((l) => l.includes("plywood drift --op")));
+      expect(jobs).toHaveLength(1);
+      if (forge === "gitlab") {
+        expect(jobs[0]!.allow_failure).toEqual({ exit_codes: [EXIT.drift] });
+        return;
+      }
+      const step = jobs[0]!.steps!.find((s) => s.run?.includes("plywood drift --op"))!.run!;
+      const run = (code: number) => {
+        // The step as written, with the read itself standing in as its exit code.
+        const script = step.replace(/^.*plywood drift --op.*$/m, `(exit ${code})`);
+        const r = spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_OUTPUT: "/dev/null" } });
+        return { code: r.status, said: r.stdout.trim() };
+      };
+      expect(run(EXIT.done).code).toBe(0);
+      expect(run(EXIT.drift)).toEqual({ code: 0, said: respond === "up" ? "" : "::notice::drift found and reported" });
+      expect(run(EXIT.failed).code).toBe(EXIT.failed);
+    },
+    60_000,
+  );
 
   it("has chant generate the jobs from the spec", async () => {
     const dir = repo(YML);

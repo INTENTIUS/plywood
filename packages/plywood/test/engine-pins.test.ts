@@ -3,7 +3,7 @@ import { plungeInstallLine, pulumiInstallLine } from "@intentius/chant-lexicon-p
 import { toChantSettings } from "../src/chant-config";
 import { parseConfig } from "../src/config/index";
 import { ciToolSha256 } from "@intentius/chant/ci-image";
-import { ENGINE_ROOT, installLine, installLines, recordedSha256, TOOL_VERSIONS } from "../src/images";
+import { ENGINE_ROOT, installLine, installLines, TOOL_VERSIONS } from "../src/images";
 import { initStacks } from "../src/init";
 import type { Detected } from "../src/init/detect";
 import { componentsFile, stepInput, wavesSpec } from "../src/init/render";
@@ -23,14 +23,14 @@ describe("install lines", () => {
     expect(installLine("pulumi", "3.272.0")).toContain(ciToolSha256("pulumi", "3.272.0").amd64!);
   });
 
-  it("pass plywood's recorded sums for a pin chant records none for", () => {
-    const sums = recordedSha256("pulumi", TOOL_VERSIONS.pulumi)!;
-    expect(installLine("pulumi", TOOL_VERSIONS.pulumi)).toBe(pulumiInstallLine(TOOL_VERSIONS.pulumi, { root: ENGINE_ROOT, sha256: { x64: sums.amd64, arm64: sums.arm64 } }));
-  });
-
-  it("pass plywood's recorded sums for plunge 0.2.2", () => {
-    const sums = recordedSha256("plunge", TOOL_VERSIONS.plunge)!;
-    expect(installLine("plunge", TOOL_VERSIONS.plunge)).toBe(plungeInstallLine(TOOL_VERSIONS.plunge, { root: ENGINE_ROOT, sha256: { x64: sums.amd64, arm64: sums.arm64 } }));
+  it("check chant's recorded sums for both engine pins", () => {
+    for (const engine of ["pulumi", "plunge"] as const) {
+      const sums = ciToolSha256(engine, TOOL_VERSIONS[engine]);
+      for (const set of ["debian", "chainguard"] as const) {
+        expect(installLine(engine, TOOL_VERSIONS[engine], true, set)).toContain(sums.amd64!);
+        expect(installLine(engine, TOOL_VERSIONS[engine], true, set)).toContain(sums.arm64!);
+      }
+    }
   });
 
   it("take chant's unlinked line for a pin that is not linked", () => {

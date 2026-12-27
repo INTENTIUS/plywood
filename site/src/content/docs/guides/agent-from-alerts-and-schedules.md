@@ -15,7 +15,16 @@ agent:
 
 Each key turns on one agent. With no key set, no agent exists. An agent changes the program and opens a pull request. It never applies, approves or merges. The pull request gets a preview and waits for a person like any other. `plywood ci` writes each agent's workflow beside the others and adds an Op file and a spec under `.chant/ops/`. Commit them as one change.
 
-`agent.max_runs` caps the runs of each agent per day. `agent.command`, `agent.key_env`, `agent.timeout` and `agent.token_env` work as they do for [an agent that fixes drift](/plywood/guides/agent-fix-drift/). The agent may not change `plywood.yml` or the policy directory.
+`agent.max_runs` caps the runs of each agent per day. `agent.max_cost_usd` is the most those runs may cost in US dollars. One run takes at most `agent.max_turns` turns. An agent with a map of its own may set its own three:
+
+```yaml
+agent:
+  max_runs: 5
+  max_cost_usd: 10
+  alert: { max_runs: 20, max_cost_usd: 25, max_turns: 60 }
+```
+
+The cost is the sum the day's runs recorded on the ledger, read before a run starts. A run already going finishes, and the next one stops. `agent.command`, `agent.key_env`, `agent.timeout` and `agent.token_env` work as they do for [an agent that fixes drift](/plywood/guides/agent-fix-drift/). The agent may not change `plywood.yml` or the policy directory.
 
 ## Answer a production alert
 
@@ -60,7 +69,7 @@ agent:
   max_runs: 4
 ```
 
-`plywood ci` puts the relay key on each wave job's command step, and on the update before merge when `apply.when` is `pull-request`. Set the secret named in `relay_key_secret`, or `CHANT_RELAY_KEY`, in the repository.
+`plywood ci` puts the relay key on each wave job's command step, and on `apply-gate` and `apply-record` when `apply.when` is `pull-request`. Set the secret named in `relay_key_secret`, or `CHANT_RELAY_KEY`, in the repository.
 
 ## Run a task on a schedule
 

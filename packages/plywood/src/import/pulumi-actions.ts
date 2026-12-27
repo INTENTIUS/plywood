@@ -1,5 +1,5 @@
 /**
- * `plywood init --from pulumi-actions`: GitHub Actions workflows that use
+ * `plywood import pulumi-actions`: GitHub Actions workflows that use
  * `pulumi/actions`. Each step's inputs, as the action names them:
  *
  *   stack-name      the stack, `org/stack` or `stack`; the project comes from
@@ -36,7 +36,7 @@ const WHY: Readonly<Record<string, string>> = {
   plan: "plywood's update applies the preview its approval names, through chant",
 };
 
-/** The pulumi/actions workflow files: those `--from` named, else every one in the forge workflow directories. */
+/** The pulumi/actions workflow files: those the command named, else every one in the forge workflow directories. */
 export function pulumiActionsFiles(root: string, named: readonly string[]): string[] {
   if (named.length) return [...named];
   const out: string[] = [];
@@ -125,7 +125,7 @@ export const importPulumiActions: Importer = (root, detected: Detected, named) =
         if (command === "up" || command === "update") {
           if (jobOn.pullRequest) keys = mergeKeys(keys, { apply: { when: "pull-request" } });
           for (const b of jobOn.pushBranches) addBranch(keys, b, key);
-          if (!jobOn.pullRequest && jobOn.pushBranches.length === 0) unsupported.push({ file, setting: `${where}.with.command`, why: "up runs on a trigger other than a push or a pull request; plywood updates on merge" });
+          if (!jobOn.pullRequest && jobOn.pushBranches.length === 0) unsupported.push({ file, setting: `${where}.with.command`, why: "up runs on a trigger other than a push or a pull request; apply.when says when plywood updates" });
         } else if (command !== "preview") {
           unsupported.push({ file, setting: `${where}.with.command`, why: `${command || "(none)"} is not preview or up; plywood runs those two, and plywood drift for refresh` });
         }

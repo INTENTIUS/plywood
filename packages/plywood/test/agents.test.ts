@@ -6,15 +6,17 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { mcp, plywoodMcpHook, plywoodProposeTools, plywoodMcpTools, REVIEW_OP, REVIEW_SPEC_FILE, reviewOpFile, reviewOpSpec, writeReviewJobs } from "../src/agents";
 import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
+import { reviewOf } from "../src/config/agents";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
 import { guard } from "../src/guard";
 import type { StageIo } from "../src/stages";
 import { PRODUCT_WORDS, TEMPLATE_REQUEST_WORDS } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 function fakeChant() {
   const calls: Array<{ argv: string[]; options?: { mcp?: unknown } }> = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
     productPipelineJobs: () => {
       throw new Error("not used");
@@ -25,7 +27,7 @@ function fakeChant() {
       calls.push({ argv, ...(options ? { options } : {}) });
       return 0;
     },
-  };
+  });
   return { api, calls };
 }
 
@@ -60,7 +62,7 @@ describe("plywood mcp", () => {
   it("declares every tool read-only and names none as a write", async () => {
     const dir = repo("stacks:\n  shop/dev: { dir: shop }\n");
     const tools = plywoodMcpTools({ cwd: dir });
-    expect(tools.map((t) => t.name)).toEqual(["stacks", "settings", "tips", "verbs"]);
+    expect(tools.map((t) => t.name)).toEqual(["stacks", "settings", "tips", "verbs", "templates", "estate", "dora", "audit", "waiting"]);
     expect(tools.every((t) => t.readOnly === true)).toBe(true);
     const write = /^(approve|apply|override|unlock|lock|merge|write|delete|push|commit|update|create|exec|init|generate|respond)/;
     expect(tools.filter((t) => write.test(t.name))).toEqual([]);
@@ -75,7 +77,7 @@ describe("plywood mcp", () => {
  * with a forgeWrite tool; the propose tier keeps both.
  */
 function listed(hook: ReturnType<typeof plywoodMcpHook>, cwd: string, propose: boolean): string[] {
-  const tools = hook.tools({ cwd, readOnly: true, propose });
+  const tools = hook.tools({ cwd, readOnly: true, propose, reports: async () => undefined });
   for (const t of tools) if (t.forgeWrite === true && !propose) throw new Error(`${t.name} is forgeWrite on a server without --propose`);
   return tools.map((t) => `${hook.product}:${t.name}`);
 }
@@ -91,8 +93,8 @@ describe("plywood mcp --propose", () => {
     const hook = chant.calls[0]!.options!.mcp as ReturnType<typeof plywoodMcpHook>;
     expect(hook.readOnly).toBe(true);
     expect(hook.propose).toBe(true);
-    expect(listed(hook, dir, true)).toEqual(["plywood:stacks", "plywood:settings", "plywood:tips", "plywood:verbs", "plywood:request_from_template"]);
-    expect(hook.instructions).toContain("refuses every call");
+    expect(listed(hook, dir, true)).toEqual(["plywood:stacks", "plywood:settings", "plywood:tips", "plywood:verbs", "plywood:templates", "plywood:estate", "plywood:dora", "plywood:audit", "plywood:waiting", "plywood:propose", "plywood:request_plan", "plywood:request_from_template"]);
+    expect(hook.instructions).toContain("may open a pull request or comment on one, and nothing else");
     expect(out.stdout).toEqual([]);
   });
 
@@ -109,7 +111,7 @@ describe("plywood mcp --propose", () => {
   });
 
   it("declares request_from_template forgeWrite, named with request as its only write word", () => {
-    const [tool] = plywoodProposeTools();
+    const tool = plywoodProposeTools().find((t) => t.name === "request_from_template");
     expect(tool!.name).toBe("request_from_template");
     expect(tool!.forgeWrite).toBe(true);
     expect(tool!.readOnly).toBeUndefined();
@@ -119,12 +121,10 @@ describe("plywood mcp --propose", () => {
     expect(tool!.name.split("_").filter((p) => write.test(p))).toEqual([]);
   });
 
-  it("refuses every call, saying Pulumi templates are not available yet and naming no issue", async () => {
-    const [tool] = plywoodProposeTools();
-    await expect(tool!.handler({ template: "bucket", name: "orders", inputs: {} })).rejects.toThrow(TEMPLATE_REQUEST_WORDS.refusal);
-    expect(TEMPLATE_REQUEST_WORDS.refusal).toMatch(/^Pulumi templates are not available yet/);
-    expect(TEMPLATE_REQUEST_WORDS.refusal).toContain("template registry and catalog");
-    expect(TEMPLATE_REQUEST_WORDS.refusal).not.toMatch(/#\d/);
+  it("refuses a request where plywood.yml names no catalog, and says so in words that promise nothing", async () => {
+    const tool = plywoodProposeTools({ cwd: repo("{}\n") }).find((t) => t.name === "request_from_template");
+    await expect(tool!.handler({ template: "bucket", name: "orders", inputs: {} })).rejects.toThrow("templates.registry or packages.registry");
+    for (const said of [tool!.description, TEMPLATE_REQUEST_WORDS.footer, plywoodMcpHook(undefined, true).instructions]) expect(said).not.toMatch(/\b(yet|until|once|will|soon)\b|#\d/i);
   });
 
   it("takes --propose with --report-url in either order", async () => {
@@ -139,17 +139,34 @@ describe("plywood mcp --propose", () => {
 describe("the review agent", () => {
   it("checks the review and agent keys", () => {
     expect(checkConfig(parseConfig("review: true\n")).filter((p) => p.severity === "error")).toEqual([]);
+    // review.agent is the switch; review: true and a mapping without the key stay on.
+    const on = (yml: string) => reviewOf(parseConfig(yml).doc) !== undefined;
+    for (const yml of ["review: { agent: true }", "review: true", "review: { timeout: 5 }"]) expect(on(yml), yml).toBe(true);
+    for (const yml of ["review: { agent: false, timeout: 5 }", "review: false", ""]) expect(on(yml), yml).toBe(false);
+    expect(checkConfig(parseConfig("review: { agent: true, timeout: 5 }\n"))).toEqual([]);
+    expect(checkConfig(parseConfig("review: true\n"))).toEqual([expect.objectContaining({ key: "review", severity: "warning", message: expect.stringContaining("review.agent") })]);
+    expect(checkConfig(parseConfig("review: { agent: on-push }\n")).map((p) => p.key)).toContain("review.agent");
     const keys = checkConfig(parseConfig("review: { key_env: 'sk-123' }\nagent: { max_runs: 0 }\n")).filter((p) => p.severity === "error").map((p) => p.key);
-    expect(keys).toEqual(expect.arrayContaining(["review.key_env", "agent.max_runs"]));
+    expect(keys).toEqual(expect.arrayContaining(["review.key_secret", "agent.max_runs"]));
   });
 
-  it("writes a pull request Op with reviewAgent in handoff mode, and a spec chant generates two jobs from", async () => {
+  it("warns when the review agent's key is a passed secret", () => {
+    const found = (yml: string) => checkConfig(parseConfig(yml)).filter((p) => p.key === "pass.secrets");
+    for (const yml of [
+      "review: { agent: true }\npass: { secrets: [ANTHROPIC_API_KEY] }\n",
+      "review: { key_secret: MODEL_KEY }\npass: [MODEL_KEY]\n",
+      "review: { agent: true }\npass: { OTHER_NAME: ANTHROPIC_API_KEY }\n",
+    ]) expect(found(yml), yml).toEqual([expect.objectContaining({ severity: "warning", message: expect.stringContaining("every plan, drift and wave step") })]);
+    for (const yml of ["pass: [ANTHROPIC_API_KEY]\n", "review: { agent: false }\npass: [ANTHROPIC_API_KEY]\n", "review: { agent: true }\npass: [DATADOG_API_KEY]\n"]) expect(found(yml), yml).toEqual([]);
+  });
+
+  it("writes a pull request Op with reviewAgent in handoff mode, and a spec that names the model's key", async () => {
     const doc = parseConfig("review: { command: ./bin/fake-model, key_env: FAKE_KEY }\n").doc;
     const op = reviewOpFile(doc);
     expect(op).toContain('mode: "handoff"');
     expect(op).toContain('command: "./bin/fake-model"');
     expect(op).toContain("--no-status");
-    expect(reviewOpSpec(doc).ops).toEqual([{ name: REVIEW_OP, trigger: { kind: "pull_request" }, reviewAgent: true }]);
+    expect(reviewOpSpec(doc).ops).toEqual([{ name: REVIEW_OP, trigger: { kind: "pull_request" }, reviewAgent: { keyEnv: "FAKE_KEY", command: "./bin/fake-model" } }]);
 
     const chant = fakeChant();
     const dir = repo("review: true\n");
@@ -159,7 +176,7 @@ describe("the review agent", () => {
 });
 
 describe("the agent guard (chant's, chant#4770)", () => {
-  const refused = ["pulumi up", "pulumi up --yes --stack dev", "cd shop && pulumi -C infra up", "npx plunge up", "FOO=1 pulumi destroy -y", "/usr/local/bin/pulumi update", "env -i pulumi up", "bash -c 'pulumi up'", "plywood up --pr 3", "plywood approve up --plan sha256:x", "plywood drift --respond up"];
+  const refused = ["pulumi up", "pulumi up --yes --stack dev", "cd shop && pulumi -C infra up", "npx plunge up", "FOO=1 pulumi destroy -y", "/usr/local/bin/pulumi update", "env -i pulumi up", "bash -c 'pulumi up'", "plywood up --pr 3", "plywood approve up --plan sha256:x", "plywood drift --respond up", "plywood state unlock shop/dev", "plywood cancel shop/dev"];
   const allowed = ["pulumi preview", "pulumi stack ls", "plunge drift --resource urn:x", "git commit -m 'pulumi up later'", "plywood preview", "plywood drift", "echo pulumi"];
 
   it("refuses an update, destroy or plywood's own applying verbs, and lets every read through", async () => {

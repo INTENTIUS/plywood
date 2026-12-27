@@ -11,7 +11,6 @@ import {
   AWS_CLI_VERSION,
   CHAINGUARD_BIN_DIR,
   CHAINGUARD_IMAGES_SINCE,
-  chantBuildFlags,
   chantHasImageBase,
   chantPipelineOptions,
   dockerfile,
@@ -26,7 +25,6 @@ import {
   imageReference,
   installLine,
   parsePlugin,
-  recordedSha256,
   TOOL_VERSIONS,
 } from "../src/images";
 import { publishedImage } from "./published-image";
@@ -35,13 +33,13 @@ const ROOT = join(import.meta.dirname, "../../..");
 const settings = (text: string) => toChantSettings(parseConfig(text));
 const problems = (text: string) => checkConfig(parseConfig(text));
 const errors = (text: string) => problems(text).filter((p) => p.severity === "error");
-/** The sums a pin is checked against: plywood's record for a release chant records none for, else chant's. */
-const sumsOf = (tool: "pulumi" | "plunge" | "aws-cli", version: string) => recordedSha256(tool, version) ?? ciToolSha256(tool, version);
+/** The sums a pin is checked against: chant's. */
+const sumsOf = (tool: "pulumi" | "plunge" | "aws-cli", version: string) => ciToolSha256(tool, version);
 
 describe("engine pins", () => {
   it("pins stock Pulumi and plunge at published releases", () => {
     expect(TOOL_VERSIONS).toEqual({ pulumi: "3.277.0", plunge: "0.2.2" });
-    // Both pins have recorded sums for both architectures: chant's (CI_TOOL_SHA256), or plywood's for a release chant lacks.
+    // Both pins have recorded sums for both architectures: chant's (CI_TOOL_SHA256).
     for (const engine of ["pulumi", "plunge"] as const) {
       const sums = sumsOf(engine, TOOL_VERSIONS[engine]);
       for (const arch of ["amd64", "arm64"] as const) expect(sums[arch], `${engine} ${arch}`).toMatch(/^[0-9a-f]{64}$/);
@@ -135,9 +133,9 @@ describe("runners", () => {
   it("passes a runner through and checks its shape", () => {
     expect(settings("runners: [self-hosted, linux]\n").pipeline.runner).toEqual(["self-hosted", "linux"]);
     expect(settings("runners: { default: ubuntu-latest, up: [self-hosted, prod] }\n").pipeline.runner).toEqual({ default: "ubuntu-latest", up: ["self-hosted", "prod"] });
-    expect(errors("runners: { apply: x }")[0].key).toBe("runners.apply");
-    expect(errors("runners: 'two words'")[0].key).toBe("runners");
-    expect(errors("forge: { kind: gitlab }\nrunners: { group: infra }")[0].key).toBe("runners.group");
+    expect(errors("runners: { apply: x }")[0].key).toBe("runner.apply");
+    expect(errors("runners: 'two words'")[0].key).toBe("runner");
+    expect(errors("forge: { kind: gitlab }\nrunners: { group: infra }")[0].key).toBe("runner.group");
   });
 });
 
@@ -159,10 +157,12 @@ describe("Dockerfiles", () => {
   it("verify each archive against the release checksums and chant's recorded sum", () => {
     const text = dockerfile("plunge");
     expect(text).toContain("ARG CHECKSUMS_URL=https://github.com/INTENTIUS/plunge/releases/download/plunge-v0.2.2/plunge-v0.2.2-checksums.txt");
-    expect(text).toContain(recordedSha256("plunge", "0.2.2")!.arm64);
+    expect(text).toContain(sumsOf("plunge", "0.2.2").arm64!);
     expect(text).toMatch(/^FROM node:22-bookworm-slim@sha256:[0-9a-f]{64}$/m);
     // Each download is checked in the same RUN line, before the node stage copies it.
-    for (const line of text.split("\n").filter((l) => l.includes("curl -fsSLo"))) expect(line).toContain("sha256sum -c");
+    const fetches = text.split("\n").filter((l) => l.includes("curl -fsSL "));
+    expect(fetches.length).toBeGreaterThan(0);
+    for (const line of fetches) expect(line).toContain("sha256sum -c");
   });
 
   it("carry the AWS CLI for s3:// reports, a release that reads AWS_ENDPOINT_URL, checked by its recorded sum (plywood#22)", () => {
@@ -186,8 +186,8 @@ describe("Dockerfiles", () => {
     writeFileSync(join(dir, f), "not the archive");
     writeFileSync(join(dir, "sums"), `${"0".repeat(64)}  ${f}\n`);
     const run = dockerfile("plunge").split("\n").find((l) => l.startsWith("RUN set -e;"))!.slice(4)
-      .replace(/curl -fsSLo "\$t\/\$f" "[^"]+"/, `cp "${dir}/$f" "$t/$f"`)
-      .replace(/curl -fsSLo "\$t\/sums" "\$CHECKSUMS_URL"/, `cp "${dir}/sums" "$t/sums"`);
+      .replace(/curl -fsSL [^|]*?-o "\$t\/\$f" "[^"]+"/, `cp "${dir}/$f" "$t/$f"`)
+      .replace(/curl -fsSL [^|]*?-o "\$t\/sums" "\$CHECKSUMS_URL"/, `cp "${dir}/sums" "$t/sums"`);
     let failed = false;
     try {
       execFileSync("sh", ["-c", run], { env: { ...process.env, TARGETARCH: "amd64" }, stdio: "pipe" });
@@ -266,24 +266,35 @@ describe("image sets (plywood#181)", () => {
     expect(s.pipeline.engineSetup).toEqual([installLine("pulumi", "3.250.0", false, "chainguard"), installLine("pulumi", "3.272.0", true, "chainguard")]);
   });
 
-  it("names the set's digest in the pipeline: Debian by default, Chainguard with image_base", () => {
+  it("names the set's digest in the pipeline: Debian by default, Chainguard with image.base", () => {
     setImageDigestsForTests(table(["debian", "chainguard"]));
     const repo = "ghcr.io/intentius/plywood-pulumi";
     const named = (yml: string) => {
-      const flags = chantBuildFlags(chantPipelineOptions(settings(yml).pipeline));
-      return flags[flags.indexOf("--image") + 1];
+      return chantPipelineOptions(settings(yml).pipeline).image;
     };
     expect(named("")).toBe(`${repo}:${imageTag("pulumi")}@${sha("a")}`);
-    expect(named("image_base: debian\n")).toBe(`${repo}:${imageTag("pulumi")}@${sha("a")}`);
-    expect(named("image_base: chainguard\n")).toBe(`${repo}:${imageTag("pulumi")}-chainguard@${sha("c")}`);
-    expect(named("image_base: chainguard\nengine: plunge\nstacks:\n  shop/dev: {}\n")).toBe(`ghcr.io/intentius/plywood-plunge:${imageTag("plunge")}-chainguard@${sha("d")}`);
-    expect(problems("image_base: chainguard\n")).toEqual([]);
+    expect(named("image: { base: debian }\n")).toBe(`${repo}:${imageTag("pulumi")}@${sha("a")}`);
+    expect(named("image: { base: chainguard }\n")).toBe(`${repo}:${imageTag("pulumi")}-chainguard@${sha("c")}`);
+    expect(named("image: { base: chainguard }\nengine: plunge\nstacks:\n  shop/dev: {}\n")).toBe(`ghcr.io/intentius/plywood-plunge:${imageTag("plunge")}-chainguard@${sha("d")}`);
+    expect(problems("image: { base: chainguard }\n")).toEqual([]);
+    // Your own image keeps its name, and base picks the install lines.
+    const own = settings(`image: { name: ghcr.io/acme/ci@${sha("e")}, base: chainguard }\npulumi: 3.250.0\n`).pipeline;
+    expect(own.image).toBe(`ghcr.io/acme/ci@${sha("e")}`);
+    expect(own.engineSetup).toEqual([installLine("pulumi", "3.250.0", true, "chainguard")]);
+  });
+
+  it("reads image_base as image.base and warns with the key, and refuses the two together", () => {
+    setImageDigestsForTests(table(["debian", "chainguard"]));
+    expect(settings("image_base: chainguard\n").pipeline).toEqual(settings("image: { base: chainguard }\n").pipeline);
+    expect(problems("image_base: chainguard\n")).toEqual([{ key: "image_base", severity: "warning", message: "is an earlier spelling, still accepted; the key is image.base" }]);
+    expect(problems(`image: ghcr.io/acme/ci@${sha("e")}\nimage_base: chainguard\n`)[0]!.message).toContain("write image as { name, base }");
+    expect(errors("image: { base: debian }\nimage_base: chainguard\n")).toEqual([expect.objectContaining({ key: "image_base", message: expect.stringContaining("are both set") })]);
   });
 
   it("refuses a Chainguard pick when the release carries no Chainguard digests, and names the release that does", () => {
     setImageDigestsForTests(table(["debian"]));
     const [e] = errors("image_base: chainguard\n");
-    expect(e).toMatchObject({ key: "image_base", severity: "error" });
+    expect(e).toMatchObject({ key: "image.base", severity: "error" });
     expect(e!.message).toContain(CHAINGUARD_IMAGES_SINCE);
     expect(errors("image_base: debian\n")).toEqual([]);
     // Your own image names its own digest, so the release's table does not matter.
@@ -295,7 +306,7 @@ describe("image sets (plywood#181)", () => {
   });
 
   it("accepts debian and chainguard only", () => {
-    expect(errors("image_base: alpine\n")[0]).toMatchObject({ key: "image_base" });
-    expect(errors("image_base: 3\n")[0]).toMatchObject({ key: "image_base" });
+    expect(errors("image: { base: alpine }\n")[0]).toMatchObject({ key: "image.base" });
+    expect(errors("image_base: 3\n")[0]).toMatchObject({ key: "image.base" });
   });
 });

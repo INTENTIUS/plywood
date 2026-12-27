@@ -5,8 +5,10 @@
  *
  *   pulumi   a version, or stack glob to version     member engineVersion, pipeline engineSetup
  *   plunge   the same, for plunge stacks              member engineVersion, pipeline engineSetup
- *   image    a reference, or { name, plugins }        pipeline image
- *   image_base  debian (default) or chainguard        which published image set, and its install lines
+ *   image    a reference, or { name, base, plugins }  pipeline image; base is debian (default) or
+ *                                                     chainguard: which published image set, and its
+ *                                                     install lines. This group reads it as image_base,
+ *                                                     its earlier spelling (./vocabulary)
  *   runners  a label, labels, a GitHub group, or     pipeline runner
  *            default/preview/up/drift to one of those
  *
@@ -18,15 +20,16 @@
  * install lines are src/images.ts's (chant's for a linked release) and check
  * the release checksums.
  */
+import { IMAGE_DIGEST } from "@intentius/chant/product/image-ref";
 import { withVocabularyKeys } from "./vocabulary";
-import { DIGEST, ENGINE_ROOT, IMAGE_SETS, imageReference, imageSetRefusal, installLines, engineBin, parsePlugin, PLUGIN, publishedImageFor, TOOL_VERSIONS, type EngineName, type EnginePin, type ImageSet } from "../images";
+import { ENGINE_ROOT, IMAGE_SETS, imageReference, imageSetRefusal, installLines, engineBin, parsePlugin, PLUGIN, publishedImageFor, TOOL_VERSIONS, type EngineName, type EnginePin, type ImageSet } from "../images";
 import type { ChantRunner } from "../chant-config";
 import { error, isObject, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type JsonSchema, type RawConfig } from "./types";
 
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const LABEL = /^[^\s,]+$/;
 export const RUNNER_STAGES = ["default", "preview", "up", "drift"] as const;
-export const IMAGE_KEYS = ["name", "plugins"] as const;
+export const IMAGE_KEYS = ["name", "base", "plugins"] as const;
 
 const versionSchema = (engine: string, example: string): JsonSchema => ({
   description: `The ${engine} release the jobs run, such as ${example}: one for every stack, or a map of stack glob to release. plywood's image's release when absent.`,
@@ -35,6 +38,12 @@ const versionSchema = (engine: string, example: string): JsonSchema => ({
     { type: "object", minProperties: 1, additionalProperties: { type: "string", pattern: VERSION.source } },
   ],
 });
+
+const imageBaseSchema: JsonSchema = {
+  enum: [...IMAGE_SETS],
+  default: "debian",
+  description: "Which of plywood's published image sets the jobs run in: debian (Node 22 on Debian, root) or chainguard (Chainguard's images, Node 26, user 65532). With image.name, the set your own image was built FROM, which picks the install lines a job runs.",
+};
 
 const runnerSpecSchema: JsonSchema = {
   anyOf: [
@@ -105,7 +114,7 @@ function runnersProblems(v: unknown, forge: unknown): ConfigProblem[] {
 function imageProblems(v: unknown): ConfigProblem[] {
   if (v === undefined) return [];
   const unpinned = (name: string): ConfigProblem[] =>
-    DIGEST.test(name) ? [] : [warning("image", `${name} is not pinned by digest, so a push to its tag changes what the jobs run; name it as <image>@sha256:<digest>`)];
+    IMAGE_DIGEST.test(name) ? [] : [warning("image", `${name} is not pinned by digest, so a push to its tag changes what the jobs run; name it as <image>@sha256:<digest>`)];
   if (typeof v === "string") return v.trim() === "" ? [error("image", "must be an image reference")] : unpinned(v);
   if (!isObject(v)) return [error("image", `must be an image reference, or a map of ${IMAGE_KEYS.join(", ")}`)];
   const out = onlyKeys(v, IMAGE_KEYS, "image");
@@ -124,10 +133,10 @@ function imageProblems(v: unknown): ConfigProblem[] {
 function imageBaseProblems(doc: RawConfig): ConfigProblem[] {
   const v = doc.image_base;
   if (v === undefined) return [];
-  if (typeof v !== "string" || !(IMAGE_SETS as readonly string[]).includes(v)) return [error("image_base", `is ${JSON.stringify(v)}; the image sets are ${IMAGE_SETS.join(" and ")}`)];
+  if (typeof v !== "string" || !(IMAGE_SETS as readonly string[]).includes(v)) return [error("image.base", `is ${JSON.stringify(v)}; the image sets are ${IMAGE_SETS.join(" and ")}`)];
   // plywood's own image is what a pick names; a user's image carries its own digest.
   const refusal = userImage(doc) === undefined ? imageSetRefusal(v as ImageSet) : undefined;
-  return refusal ? [error("image_base", refusal)] : [];
+  return refusal ? [error("image.base", refusal)] : [];
 }
 
 /** The image reference `image` names, in either form. */
@@ -142,7 +151,7 @@ export function imagePlugins(doc: RawConfig) {
   return list.flatMap((p) => (typeof p === "string" && parsePlugin(p) ? [parsePlugin(p)!] : []));
 }
 
-/** The image set `image_base` picks: Debian when absent. */
+/** The image set `image.base` picks: Debian when absent. */
 export function imageSetOf(doc: RawConfig): ImageSet {
   return doc.image_base === "chainguard" ? "chainguard" : "debian";
 }
@@ -164,7 +173,7 @@ export const images: ConfigGroup = {
     pulumi: versionSchema("Pulumi CLI", TOOL_VERSIONS.pulumi),
     plunge: versionSchema("plunge", TOOL_VERSIONS.plunge),
     image: {
-      description: "The image every job runs in, in place of plywood's: a reference pinned by digest, or a map with name and the plugins a prepared image carries.",
+      description: "The image every job runs in: a reference of your own pinned by digest, or a map with its name, the image set it builds on and the plugins it carries.",
       anyOf: [
         { type: "string" },
         {
@@ -172,16 +181,13 @@ export const images: ConfigGroup = {
           additionalProperties: false,
           properties: {
             name: { type: "string", description: "The image reference, built FROM plywood-pulumi or plywood-plunge, pinned by digest." },
+            base: imageBaseSchema,
             plugins: { type: "array", items: { type: "string", pattern: PLUGIN.source }, description: "Plugins the prepared image installs, as name@version or kind:name@version." },
           },
         },
       ],
     },
-    image_base: {
-      enum: [...IMAGE_SETS],
-      default: "debian",
-      description: "Which of plywood's published image sets the jobs run in: debian (Node 22 on Debian, root) or chainguard (Chainguard's images, Node 26, user 65532). With image, the set your own image was built FROM, which picks the install lines a job runs.",
-    },
+    image_base: { ...imageBaseSchema, description: "An earlier spelling of image.base." },
     runners: {
       description: "The runner every job runs on: a label, a list of labels, or a GitHub runner group; or default, preview, up and drift each mapped to one. runs-on on GitHub and Forgejo, tags on GitLab.",
       anyOf: [runnerSpecSchema, { type: "object", minProperties: 1, not: { required: ["group"] }, propertyNames: { enum: [...RUNNER_STAGES] }, additionalProperties: runnerSpecSchema }],

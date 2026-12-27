@@ -1,5 +1,5 @@
 /**
- * `plywood estate [--report-url <url>] [--prefix <p>] [--file <plywood.yml>]
+ * `plywood estate [--bucket <url>] [--prefix <p>] [--file <plywood.yml>]
  * [--fail-overdue] [--json]`: the estate page, the overdue drift checks and
  * the delivery metrics, read from the workspace ledger by chant
  * (`@intentius/chant/ci-estate`, chant#4612). plywood keeps no row and no
@@ -7,7 +7,7 @@
  * schedules to judge (one `plywood-drift-<stack>` Op per stack on
  * `drift.schedule`).
  *
- * With a report URL (`--report-url`, else plywood.yml's `reports.bucket`, chant's
+ * With a reports bucket (`--bucket`, `--report-url` before, else plywood.yml's `reports.bucket`, chant's
  * `ci.reportUrl`) chant writes `estate.json`, `estate.html` and `dora.json`
  * under `<prefix>/` (default `estate`) through the report store
  * (chant#4554), under the neutral schema ids `chant.estate/v1` and
@@ -18,69 +18,63 @@
  *
  * The subpath is imported on first use.
  */
-import { basename, dirname, resolve } from "node:path";
-import { auditLinesOf, chantReportStore, gateOpsOf } from "./audit-record";
+import { dirname } from "node:path";
+import type { CiEstateModule, DriftSchedule } from "@intentius/chant/product/api";
+import { storeAuditRecord } from "./audit-record";
 import { chantProduct } from "./chant-product";
 import { toChantSettings } from "./chant-config";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import { takeFlag, usage, type StageIo } from "./stages";
 import { driftOpName, PRODUCT, PRODUCT_WORDS } from "./words";
+import { jsonLine } from "./envelope";
 
-/** One schedule chant judges (`DriftSchedule`). */
-export interface EstateSchedule {
-  op: string;
-  cron: string;
-}
+export type { CiEstateModule as ChantEstate, DriftSchedule as EstateSchedule, LedgerEstate as ChantLedgerEstate } from "@intentius/chant/product/api";
 
-/** The part of chant's `LedgerEstate` plywood reads. */
-export interface ChantLedgerEstate {
-  estate: { totals?: Record<string, number> } & Record<string, unknown>;
-  dora: Record<string, unknown>;
-  overdue: Array<{ op: string; member: string; message: string }>;
-}
-
-/** What plywood calls from `@intentius/chant/ci-estate` and the report store. */
-export interface ChantEstate {
-  readEstateLedger(cwd: string, members?: readonly string[]): Promise<unknown>;
-  buildLedgerEstate(input: { load: unknown; words?: unknown; schemas?: "neutral" | "product"; schedules?: readonly EstateSchedule[]; driftOps?: readonly string[] }): ChantLedgerEstate;
-  writeEstate(e: ChantLedgerEstate, options: { put: unknown; prefix?: string; words?: unknown; env?: NodeJS.ProcessEnv }): Promise<{ keys: string[]; metrics?: unknown }>;
-  parseReportUrl(raw: string, name?: string): unknown;
-  reportPut(target: unknown): unknown;
-  reportGet(target: unknown): unknown;
-}
-
-let estateModule: Promise<ChantEstate> | undefined;
+let estateModule: Promise<CiEstateModule> | undefined;
 
 /** chant's estate (`@intentius/chant/ci-estate`, chant#4612) and report store, imported on first use. */
-export function chantEstate(): Promise<ChantEstate> {
+export function chantEstate(): Promise<CiEstateModule> {
   estateModule ??= (async () => {
     const m = await import("@intentius/chant/ci-estate");
     const r = await import("@intentius/chant/pr-report-url");
-    return { readEstateLedger: m.readEstateLedger, buildLedgerEstate: m.buildLedgerEstate, writeEstate: m.writeEstate, parseReportUrl: r.parseReportUrl, reportPut: r.reportPut, reportGet: r.reportGet } as unknown as ChantEstate;
+    return { readEstateLedger: m.readEstateLedger, buildLedgerEstate: m.buildLedgerEstate, writeEstate: m.writeEstate, parseReportUrl: r.parseReportUrl, reportPut: r.reportPut, reportGet: r.reportGet };
   })();
   return estateModule;
 }
 
 /** Tests stand in a fake chant estate. `reset` goes back to the real import. */
-export function setChantEstateForTests(fake: ChantEstate | "reset"): void {
+export function setChantEstateForTests(fake: CiEstateModule | "reset"): void {
   estateModule = fake === "reset" ? undefined : Promise.resolve(fake);
 }
 
 /** The drift Ops plywood ci writes, and their schedule, for chant to judge. */
-export function estateSchedules(config: PlywoodConfig): { schedules: EstateSchedule[]; driftOps: string[] } {
+export function estateSchedules(config: PlywoodConfig): { schedules: DriftSchedule[]; driftOps: string[] } {
   const drift = toChantSettings(config).pipeline.drift;
   const driftOps = (drift?.stacks ?? []).map(driftOpName);
   const schedules = drift?.schedule ? driftOps.map((op) => ({ op, cron: drift.schedule! })) : [];
   return { schedules, driftOps };
 }
 
+/** The estate and the delivery metrics from the ledger of the repository at `root`, with plywood.yml's drift schedule to judge. */
+export async function ledgerEstate(root: string, config?: PlywoodConfig) {
+  const chant = await chantEstate();
+  const { schedules, driftOps } = config ? estateSchedules(config) : { schedules: [], driftOps: [] };
+  // chant's resolved words; the ledger read takes the words' product, stages and noun.
+  const words = (await chantProduct()).assertProductWords(PRODUCT_WORDS);
+  const load = await chant.readEstateLedger(root);
+  return { load, words, built: chant.buildLedgerEstate({ load, words, schemas: "neutral", schedules, ...(driftOps.length ? { driftOps } : {}) }) };
+}
+
+/** Where chant writes the estate's files under the reports bucket when no prefix is given. */
+export const ESTATE_PREFIX = "estate";
+
 /** `plywood estate`. */
 export async function estate(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
   const failOverdue = args.includes("--fail-overdue");
   let rest = args.filter((a) => a !== "--fail-overdue");
   const flags: Record<string, string | undefined> = {};
-  for (const flag of ["--file", "--report-url", "--prefix"]) {
+  for (const flag of ["--file", "--bucket", "--prefix"]) {
     const f = takeFlag(rest, flag);
     if (f.missing) return usage(`${flag} takes a value`, table, io);
     flags[flag] = f.value;
@@ -102,28 +96,23 @@ export async function estate(args: string[], json: boolean, table: ExitTable, io
       return table.failed;
     }
   }
-  const { schedules, driftOps } = config ? estateSchedules(config) : { schedules: [], driftOps: [] };
-  // chant's resolved words; the ledger read takes the words' product, stages and noun.
-  const words = (await chantProduct()).assertProductWords(PRODUCT_WORDS);
   const root = path ? dirname(path) : io.cwd;
-  const load = await chant.readEstateLedger(root);
-  const built = chant.buildLedgerEstate({ load, words, schemas: "neutral", schedules, ...(driftOps.length ? { driftOps } : {}) });
+  const { load, words, built } = await ledgerEstate(root, config);
 
-  const url = flags["--report-url"] ?? (config ? toChantSettings(config).ci.reportUrl : undefined);
+  const url = flags["--bucket"] ?? (config ? toChantSettings(config).ci.reportUrl : undefined);
   let written: { keys: string[]; metrics?: unknown } | undefined;
   let audit: { key: string; added: number } | undefined;
   if (url) {
-    const target = chant.parseReportUrl(url, flags["--report-url"] ? "--report-url" : "reports.bucket");
+    const target = chant.parseReportUrl(url, flags["--bucket"] ? "--bucket" : "reports.bucket");
     if (target && typeof target === "object" && "error" in target) return usage(String((target as { error: unknown }).error), table, io);
     written = await chant.writeEstate(built, { put: chant.reportPut(target), words, env: io.env, ...(flags["--prefix"] ? { prefix: flags["--prefix"] } : {}) });
-    // The audit record: every approval, override and update on the gate ledger, as chant.audit/v1 lines.
-    const lines = await auditLinesOf(resolve(root), gateOpsOf(load), basename(resolve(root)));
-    audit = await (await chantReportStore()).writeAuditRecord(lines, { put: chant.reportPut(target), get: chant.reportGet(target) });
+    // The audit record, as `plywood audit record` writes it.
+    audit = await storeAuditRecord(root, load, { put: chant.reportPut(target), get: chant.reportGet(target) });
   }
 
   const code = failOverdue && built.overdue.length > 0 ? table.failed : table.done;
   if (json) {
-    io.out(JSON.stringify({ command: "estate", ok: code === table.done, exitCode: code, estate: built.estate, dora: built.dora, overdue: built.overdue, ...(written ? { written } : {}), ...(audit ? { audit } : {}) }));
+    io.out(jsonLine("estate", code, { estate: built.estate, dora: built.dora, overdue: built.overdue, ...(written ? { written } : {}), ...(audit ? { audit } : {}) }));
     return code;
   }
   const totals = built.estate.totals ?? {};
@@ -131,6 +120,6 @@ export async function estate(args: string[], json: boolean, table: ExitTable, io
   for (const o of built.overdue) io.out(`  ${o.message}`);
   if (written) io.out(`  wrote ${written.keys.join(", ")} under ${url}`);
   if (audit) io.out(`  ${audit.added} new line${audit.added === 1 ? "" : "s"} in ${audit.key}`);
-  if (!written) io.out(`  no report URL (reports.bucket or --report-url), so nothing was written`);
+  if (!written) io.out(`  no reports bucket (reports.bucket or --bucket), so nothing was written`);
   return code;
 }

@@ -1,11 +1,12 @@
 /**
- * What each importer gives `plywood init --from` (plywood#21): plywood.yml
+ * What each importer gives `plywood import` (plywood#21): plywood.yml
  * keys, and every setting of the source it could not carry, by name.
  * Importers read files in the repository and nothing else: no API call,
  * no engine, no git.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import type { SpaceliftRepo } from "@intentius/chant/product/import/spacelift";
 import { parseYAML } from "@intentius/chant/yaml";
 import type { Detected, DetectedProject } from "../init/detect";
 import { isObject, type RawConfig } from "../config/types";
@@ -34,7 +35,7 @@ export interface ImportResult {
   notes: string[];
 }
 
-/** An importer: the repository, what init detected, and the files `--from` named (empty: the source's usual places). */
+/** An importer: the repository, what init detected, and the files the command named (empty: the source's usual places). */
 export type Importer = (root: string, detected: Detected, files: readonly string[]) => ImportResult;
 
 /** A YAML or JSON file in the repository, parsed. */
@@ -42,9 +43,9 @@ export function readDoc(root: string, file: string): unknown {
   return parseYAML(readFileSync(join(root, file), "utf8"));
 }
 
-/** The first of `names` present under `root`. */
-export function firstPresent(root: string, names: readonly string[]): string | undefined {
-  return names.find((n) => existsSync(join(root, n)));
+/** Each file chant's readers could not read, as a setting not carried. */
+export function unreadFiles(problems: SpaceliftRepo["problems"]): Unsupported[] {
+  return problems.map(({ file, message }) => ({ file, setting: "(file)", why: message.startsWith(`${file} `) ? message.slice(file.length + 1) : message }));
 }
 
 /** A path joined and normalized as plywood.yml spells paths (`.` for the root). */
@@ -95,7 +96,7 @@ export function mergeKeys(base: RawConfig, over: RawConfig): RawConfig {
 
 /** The lines init prints for an import. */
 export function importLines(r: ImportResult): string[] {
-  const out = [`--from ${r.source}: read ${r.files.length ? r.files.join(", ") : "no file"}`];
+  const out = [`import ${r.source}: read ${r.files.length ? r.files.join(", ") : "no file"}`];
   for (const n of r.notes) out.push(`  ${n}`);
   if (r.unsupported.length) out.push(`  ${r.unsupported.length} setting${r.unsupported.length === 1 ? "" : "s"} not carried:`);
   for (const u of r.unsupported) out.push(`    ${u.file}: ${u.setting}: ${u.why}`);

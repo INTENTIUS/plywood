@@ -1,10 +1,10 @@
 /**
- * `plywood init --from deployments`: Pulumi Deployments settings the user
+ * `plywood import deployments`: Pulumi Deployments settings the user
  * exported, read from the repository. No API call is made. The file is
  * `Pulumi.<stack>.deploy.yaml` beside the project's Pulumi.yaml (as
  * `pulumi deployment settings pull` writes it, under `settings:`), or the
- * same name with `.json` for the REST API's response body; `--from
- * deployments=<file>` names one.
+ * same name with `.json` for the REST API's response body; `import
+ * deployments <file>` names one.
  *
  *   sourceContext.git.repoDir        stacks.<key>.dir
  *   sourceContext.git.branch         branches.<branch>
@@ -49,7 +49,7 @@ const NOT_CARRIED: Readonly<Record<string, string>> = {
   "operationContext.environmentVariables": "set each one as a forge variable or secret",
   "operationContext.options": "plywood runs the stack's program as Pulumi does, through chant",
   cacheOptions: "the jobs install with the image's tools; cache with your forge's cache",
-  agentPoolID: "set runners in plywood.yml for self-hosted runners",
+  agentPoolID: "set runner in plywood.yml for self-hosted runners",
   "sourceContext.git.gitAuth": "the jobs check out the repository with the forge's own token",
   "sourceContext.git.commit": "plywood previews each pull request's commit",
   "gitHub.deployPullRequest": "set apply.when: pull-request and update with /plywood up",
@@ -99,7 +99,7 @@ export const importDeployments: Importer = (root, detected, named) => {
     if (included.length) entry.paths = included;
     if (Array.isArray(gh.paths) && gh.paths.some((p) => String(p).startsWith("!"))) not(file, "gitHub.paths", "an exclusion (!path) has no plywood form; list only the paths that preview the stack");
     if (gh.previewPullRequests === false) not(file, "gitHub.previewPullRequests", "plywood previews every pull request that touches the stack; leave the stack out of plywood.yml to skip it");
-    if (gh.deployCommits === false) not(file, "gitHub.deployCommits", "plywood updates the stack on merge; set gate: always to hold each update for an approval");
+    if (gh.deployCommits === false) not(file, "gitHub.deployCommits", "apply.when says when plywood updates the stack; set gate: always to hold each update for an approval");
     if (gh.pullRequestTemplate === true) keys = mergeKeys(keys, { ephemeral: { template: key } });
     for (const k of Object.keys(gh).filter((x) => !["paths", "previewPullRequests", "deployCommits", "pullRequestTemplate"].includes(x))) not(file, `gitHub.${k}`);
 

@@ -15,7 +15,9 @@
  * second run gives the same bytes and writes nothing.
  */
 import { emitYAMLEntry } from "@intentius/chant/yaml";
-import type { ChantCiSettings, ChantGatePolicy, ChantRunner, ChantRunnerSpec } from "../chant-config";
+import type { GateApprovalSource, GateQuorumNode, NotifyConfig, OpWavesSpec } from "@intentius/chant/product/api";
+import type { OpWavesInvolved } from "@intentius/chant/op";
+import { isOneRunner, type ChantCiSettings, type ChantGatePolicy, type ChantRunner, type ChantRunnerSpec } from "../chant-config";
 import type { PolicyPack } from "../config/policy";
 import type { RawConfig } from "../config/types";
 import { fill, template } from "../templates";
@@ -220,9 +222,7 @@ export function wavesOf(stacks: readonly InitStack[], configured?: string[][]): 
 /** OpWavesSpec's runner (a label, labels, or a GitHub group) from plywood's `runners`: the `up` stage's, else the default. */
 export function waveRunner(runner: ChantRunner | undefined): ChantRunnerSpec | undefined {
   if (runner === undefined) return undefined;
-  if (typeof runner === "string" || Array.isArray(runner) || "group" in runner) return runner as ChantRunnerSpec;
-  const staged = runner as Partial<Record<string, ChantRunnerSpec>>;
-  return staged.up ?? staged.default;
+  return isOneRunner(runner) ? runner : (runner.up ?? runner.default);
 }
 
 export interface WavesSpecInput {
@@ -233,21 +233,27 @@ export interface WavesSpecInput {
   gate: ChantGatePolicy;
   branch: string;
   runner?: ChantRunnerSpec;
-  quorum?: unknown[];
+  quorum?: GateQuorumNode[];
   /** chant's `NotifyConfig` (plywood.yml `notify`): who hears when a wave waits or fails. */
-  notify?: Record<string, unknown>;
+  notify?: NotifyConfig;
   /** Rego rules are configured: each wave runs them on its plans and holds a denied run (plywood#65). */
   policy?: boolean;
   /** The wave cost hold (chant `holds.cost`, from the pulumi lexicon's `pulumiCostHold`). */
-  cost?: Record<string, unknown>;
+  cost?: NonNullable<OpWavesSpec["holds"]>["cost"];
   /** `waves.canary` is set: the first wave, named `canary`, is marked chant's canary (chant#5327), whose soak holds the waves after it. */
   canary?: boolean;
   /** `risk.approve_above`: over the score a wave waits whatever its gate says (chant#5325 `holds.risk`). */
   riskApproveAbove?: number;
   /** `replan_dependents`: the stacks whose dependents are previewed again after an update (chant#5345). */
   replanDependents?: string[];
-  /** The approval each wave names (src/config/approval.ts `wavesApprovalOf`); without it chant gives each wave the pull request's. */
-  approval?: string;
+  /** The approval each wave names (src/config/approval.ts `wavesApprovalOf`); without it the ledger, or the pull request's under `apply.approval: pull-request`. */
+  approval?: GateApprovalSource;
+  /** `apply.resume`: the schedule of the job that starts an approved wave again (chant#3683). */
+  resume?: { schedule: string };
+  /** `approvals.involved`: who else is behind a change, for the quorum's rules (chant#4333). */
+  involved?: OpWavesInvolved;
+  /** `apply.point`: the decision point each wave's gate asks (chant#3836). */
+  point?: string;
 }
 
 /**
@@ -256,7 +262,7 @@ export interface WavesSpecInput {
  * pulumi lexicon's capability (chant#4541, #4545), and each wave's gate the
  * strictest of its stacks'.
  */
-export function wavesSpec(input: WavesSpecInput): Record<string, unknown> {
+export function wavesSpec(input: WavesSpecInput): OpWavesSpec {
   const waves = (input.ordered ?? wavesOf(input.stacks, input.waves)).filter((w) => w.stacks.length > 0);
   return {
     name: OP_NAME,
@@ -265,8 +271,10 @@ export function wavesSpec(input: WavesSpecInput): Record<string, unknown> {
     branches: [input.branch],
     ...(input.runner !== undefined ? { runner: input.runner } : {}),
     step: { kind: "pulumi-up" },
-    ...(input.quorum && input.quorum.length > 0 ? { approvals: { quorum: input.quorum } } : {}),
+    ...(input.quorum?.length || input.involved ? { approvals: { ...(input.quorum?.length ? { quorum: input.quorum } : {}), ...(input.involved ? { involved: input.involved } : {}) } } : {}),
     ...(input.notify ? { notify: input.notify } : {}),
+    ...(input.resume ? { resume: input.resume } : {}),
+    ...(input.point !== undefined ? { point: input.point } : {}),
     ...(input.policy || input.cost || input.riskApproveAbove !== undefined
       ? { holds: { ...(input.policy ? { policy: true } : {}), ...(input.cost ? { cost: input.cost } : {}), ...(input.riskApproveAbove !== undefined ? { risk: { approveAbove: input.riskApproveAbove } } : {}) } }
       : {}),

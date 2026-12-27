@@ -21,7 +21,7 @@ import { setupPrompt } from '../../prompts';
 
 ## One note for every stack
 
-A pull request that reaches six stacks gets one preview note. Each stack has its own section listing the resources its preview changes, and one command approves the whole change. The note comes from chant's [pull request CI](https://intentius.io/chant/guide/pull-request-ci/), which plywood switches on with Pulumi's words. [Why previews are grouped](/plywood/concepts/why-previews-are-grouped/).
+A pull request that reaches six stacks gets one preview note. Each stack has its own section listing the resources its preview changes, and one command approves the whole change. Under `promotion` the note covers the first environment's stacks. Each promote then previews the environment it updates. The note comes from chant's [pull request CI](https://intentius.io/chant/guide/pull-request-ci/), which plywood switches on with Pulumi's words. [Why previews are grouped](/plywood/concepts/why-previews-are-grouped/).
 
 ## Your forge, your backend
 
@@ -35,7 +35,7 @@ plywood runs Pulumi in your own CI on GitHub, GitLab or Forgejo. Programs and st
 
 ## Waves and approvals
 
-A change goes out a few stacks at a time, starting with the canary stack. Each wave waits behind its own gate, and an approval covers the exact preview digest it was shown. A preview that moves after review is refused and named. Waves and gates are chant's [gated waves](https://intentius.io/chant/guide/op-waves/), with plywood's defaults. [Waves and approvals](/plywood/concepts/waves-and-approvals/).
+A merge cuts a release, and `plywood promote` carries it into one environment after another. A project can also [update on merge or before it](/plywood/guides/deliver-by-release/). A change goes out a few stacks at a time, starting with the canary stack. Each wave waits behind its own gate, and an approval covers the exact preview digest it was shown. A preview that moves after review is refused and named. Waves and gates are chant's [gated waves](https://intentius.io/chant/guide/op-waves/), with plywood's defaults. [Waves and approvals](/plywood/concepts/waves-and-approvals/).
 
 ## Drift
 
@@ -52,6 +52,10 @@ plunge is the Pulumi fork from the team behind plywood. With `engine: plunge` in
 | Two pull requests that change different resources of one stack update side by side, with no stack lock | [Locking and staleness](/plywood/concepts/locking-and-staleness/#with-plunge) |
 | A saved plan that carries the version of each record it read, so `up` refuses a record that moved after review | [Stages](/plywood/reference/stages/) |
 | Drift read one resource at a time, with no program run | [Turn on drift checks](/plywood/guides/turn-on-drift-checks/) |
+
+## A pipeline you own
+
+`init` writes the preview and update jobs into your repository as CI files with an approval gate between them. The jobs take the two cloud identities you name, so your ABAC policies on those identities apply to both. You set the gate and the environments in `plywood.yml`, and `plywood ci` keeps the jobs you add to the pull request workflow. Each change to the pipeline is a diff your team reviews. plywood adds no service.
 
 ## Security
 

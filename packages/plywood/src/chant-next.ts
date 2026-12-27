@@ -4,6 +4,7 @@
  * merged pull request with, and the audit log (chant#4632), {@link chantAudit},
  * since plywood calls into it.
  */
+import type { CiAuditModule, OpWavesSpec } from "@intentius/chant/product/api";
 import type { ForgeKind } from "./chant-product";
 
 /** The variable chant's review reader takes the job's forge token from on GitHub and Forgejo (`reviewSourceFromEnv`). */
@@ -23,43 +24,39 @@ export const GITLAB_READ_TOKEN = "CHANT_FORGE_TOKEN";
  * A spec that already says `approvals.preview` keeps its value, and a variable
  * a wave already sets is kept.
  */
-export function withWavePreview(spec: Record<string, unknown>, forge: ForgeKind): Record<string, unknown> {
-  const approvals = spec.approvals && typeof spec.approvals === "object" && !Array.isArray(spec.approvals) ? (spec.approvals as Record<string, unknown>) : {};
-  const next = approvals.preview !== undefined ? spec : { ...spec, approvals: { ...approvals, preview: true } };
-  if (forge === "gitlab" || (next.approvals as Record<string, unknown>).preview !== true || !Array.isArray(next.waves)) return next;
-  const waves = (next.waves as Array<Record<string, unknown>>).map((w) => ({
-    ...w,
-    variables: { [WAVE_TOKEN_VARIABLE]: "${{ github.token }}", ...((w.variables as Record<string, string> | undefined) ?? {}) },
-  }));
-  return { ...next, waves };
+export function withWavePreview(spec: OpWavesSpec, forge: ForgeKind): OpWavesSpec {
+  const next: OpWavesSpec = spec.approvals?.preview !== undefined ? spec : { ...spec, approvals: { ...spec.approvals, preview: true } };
+  return next.approvals?.preview === true ? withWaveToken(next, forge) : next;
 }
 
-/** One drifted attribute and who changed it (chant `Attribution`, `@intentius/chant/ci-audit`). */
-export interface ChantAttribution {
-  member: string;
-  address: string;
-  path: string;
-  actor?: string;
-  source: string;
-  detail: string;
+/**
+ * Whether a `pull-request` wave of `spec` judges its approvals by who wrote
+ * the change: `approvals.involved`, or a rule that leaves the author out
+ * (chant's `opWavesReadPullRequest`). The wave reads the author from the forge.
+ */
+export function wavesReadAuthor(spec: Pick<OpWavesSpec, "waves" | "approvals">): boolean {
+  const { involved, quorum } = spec.approvals ?? {};
+  return spec.waves.some((w) => w.approval === "pull-request") && (involved !== undefined || (quorum ?? []).some((r) => "notAuthor" in r && r.notAuthor === true));
 }
 
-/** The part of `@intentius/chant/ci-audit` (chant#4632) `plywood drift` calls. */
-export interface ChantAudit {
-  parseAuditLogSetting(text: string): { cloud: string; region?: string } | { error: string };
-  attributeDrift(doc: { records: unknown[] }, options?: { auditLogs?: Record<string, unknown> }): Promise<{ attributions: ChantAttribution[]; notes: string[] }>;
-  routeAttributions(attributions: readonly ChantAttribution[]): { lines: string[] };
+/** `spec` with the job's token on each wave, which reads the merged pull request. GitLab's jobs take theirs from the project's variable. */
+export function withWaveToken(spec: OpWavesSpec, forge: ForgeKind): OpWavesSpec {
+  if (forge === "gitlab") return spec;
+  const waves = spec.waves.map((w) => ({ ...w, variables: { [WAVE_TOKEN_VARIABLE]: "${{ github.token }}", ...w.variables } }));
+  return { ...spec, waves };
 }
 
-let audit: Promise<ChantAudit> | undefined;
+export type { Attribution as ChantAttribution, CiAuditModule as ChantAudit } from "@intentius/chant/product/api";
+
+let audit: Promise<CiAuditModule> | undefined;
 
 /** chant's audit-log reads (chant#4632), loaded on first use. */
-export function chantAudit(): Promise<ChantAudit> {
-  audit ??= import("@intentius/chant/ci-audit").then((m) => m as unknown as ChantAudit);
+export function chantAudit(): Promise<CiAuditModule> {
+  audit ??= import("@intentius/chant/ci-audit");
   return audit;
 }
 
 /** Tests stand in chant's audit-log reads; `reset` goes back to the real import. */
-export function setChantAuditForTests(fake: ChantAudit | "reset"): void {
+export function setChantAuditForTests(fake: CiAuditModule | "reset"): void {
   audit = fake === "reset" ? undefined : Promise.resolve(fake);
 }

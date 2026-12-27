@@ -3,7 +3,7 @@ title: 'Boot the example'
 description: 'One command starts a local forge and an AWS emulator with an example repository. Nothing reaches a real cloud account.'
 prompt: |
   Follow https://intentius.io/plywood/tutorial/ on this machine: build the images with `just images`, start the bench with `just tutorial-up` and report the three addresses it prints.
-  Never run `pulumi up`, `plunge up`, `pulumi destroy` or `plywood approve`, override a policy denial, use `--mode up`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
+  Never run `pulumi up`, `plunge up`, `pulumi destroy`, `plywood promote` or `plywood approve`, override a policy denial, use `--mode up`, or merge; never touch `.chant/allowed_signers` or `chant/lifecycle`.
 ---
 
 The tutorial runs on your laptop. It uses the `aws-ts` program from the [plunge corpus](https://github.com/INTENTIUS/plunge/tree/main/tests/plunge-corpus), a TypeScript Pulumi program with S3 buckets, SQS queues, SNS topics, a VPC and SSM parameters. Every AWS call goes to [floci](https://github.com/lex00/floci), a local AWS emulator.

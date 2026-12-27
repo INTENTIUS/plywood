@@ -5,6 +5,7 @@
  * resolves the chant imports in that file (and in the drift, review and adopt
  * Op files) from its own install when the repository has no chant.
  */
+import type { OpWavesSpec } from "@intentius/chant/op";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,7 +18,7 @@ import { readUpSpec } from "../src/up";
 import { readWavesSpec } from "../src/stages";
 import { PRODUCT_WORDS } from "../src/words";
 
-const SPEC = {
+const SPEC: OpWavesSpec = {
   name: "pulumi-up",
   op: "pulumi-up",
   step: { kind: "pulumi-up" },
@@ -62,7 +63,7 @@ describe("the pulumi-up Op file", () => {
       },
     } as unknown as ChantProduct;
     const err: string[] = [];
-    const waves = { spec: SPEC, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [] };
+    const waves = { spec: SPEC, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [], pipeline: {} };
     const code = await writeWaveJobs(chant, "forgejo", waves, PRODUCT_WORDS, EXIT, { cwd: root, env: {}, out: () => {}, err: (s) => err.push(s) });
     expect(code).toBe(EXIT.done);
     expect(seen).toBe(upOpFile(SPEC));
@@ -103,7 +104,7 @@ describe("the waves jobs' image and install lines (plywood#22)", () => {
         return 0;
       },
     } as unknown as ChantProduct;
-    const waves = { spec: SPEC, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [] };
+    const waves = { spec: SPEC, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [], pipeline: {} };
     const io = { cwd: root, env: {}, out: () => {}, err: () => {} };
     expect(await writeWaveJobs(chant, "forgejo", waves, PRODUCT_WORDS, EXIT, io, engine)).toBe(EXIT.done);
     expect(JSON.parse(atGenerate!)).toEqual({ waves: SPEC, options: engine });

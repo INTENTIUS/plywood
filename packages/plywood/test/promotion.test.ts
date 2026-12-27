@@ -54,7 +54,7 @@ describe("promotion in plywood.yml", () => {
   it("refuses a stack no environment takes, and a project with two stacks in one", () => {
     expect(errors(`${STACKS}promotion: [dev, staging]\n`).join("\n")).toContain("shop/prod is no environment's stack");
     const two = "stacks:\n  shop/dev: {}\n  shop/prod-us: {}\n  shop/prod-eu: {}\npromotion: [dev, prod]\n";
-    expect(errors(two).join("\n")).toContain("shop/prod-us and shop/prod-eu in environment prod");
+    expect(errors(two).join("\n")).toContain("shop/prod-eu and shop/prod-us in environment prod");
     // Each region its own environment, or targets naming one stack, settles it.
     expect(errors("stacks:\n  shop/dev: {}\n  shop/prod-us: {}\n  shop/prod-eu: {}\npromotion: [dev, prod-us, prod-eu]\n")).toEqual([]);
   });
@@ -83,7 +83,7 @@ describe("promotion in plywood.yml", () => {
 
   it("settles each project's stack per environment", () => {
     const stacks = ["dev", "staging", "prod-east"].map((s) => ({ key: `shop/${s}`, project: "shop", stack: s }));
-    expect(promotionTargets(["dev", "staging", "prod"], stacks)).toEqual({ projects: [{ project: "shop", byEnv: { dev: "shop/dev", staging: "shop/staging", prod: "shop/prod-east" } }], problems: [] });
+    expect(promotionTargets(["dev", "staging", "prod"], stacks)).toMatchObject({ components: [{ component: "shop", byEnvironment: { dev: "shop/dev", staging: "shop/staging", prod: "shop/prod-east" } }], problems: [] });
   });
 });
 
@@ -145,7 +145,7 @@ function repo(yml: string): string {
 }
 
 describe("plywood promote", () => {
-  const YML = `${STACKS}promotion: [dev, staging, prod]\n`;
+  const YML = `${STACKS}promotion: [dev, staging, prod]\napply: { when: merge }\n`;
 
   it("runs chant's components promote with the flags it passes on", async () => {
     const chant = fakeChant(T.waiting);
@@ -156,6 +156,9 @@ describe("plywood promote", () => {
     expect(out.stderr.join("\n")).toContain("plywood approve release --plan <digest>");
     expect(await promoteRelease(["--to", "prod", "--from", "dev", "--allow-skip"], true, T, io(repo(YML)))).toBe(T.waiting);
     expect(chant.calls[1]).toEqual(["components", "promote", "--to", "prod", "--from", "dev", "--allow-skip", "--json"]);
+    // chant names the flag to a person whose checkout is on a later commit than the release's.
+    expect(await promoteRelease(["--to", "staging", "--release", "r1", "--checkout-release"], false, T, io(repo(YML)))).toBe(T.waiting);
+    expect(chant.calls[2]).toEqual(["components", "promote", "--to", "staging", "--release", "r1", "--checkout-release"]);
   });
 
   it("refuses with no promotion, an environment it does not list, the first one, and no --to", async () => {
@@ -245,6 +248,11 @@ describe.runIf(hasPulumi)("a release carried dev, staging, prod on the installed
       spawnSync("git", ["init", "-q", "--bare", join(root, "origin.git")]);
       git("init", "-q", "-b", "main");
       git("remote", "add", "origin", join(root, "origin.git"));
+      // The project has plywood installed, as `npx --no-install plywood` in a generated command expects; here it is this source.
+      const bin = join(dir, "node_modules", ".bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(bin, "plywood"), `#!/bin/sh\nexec "${process.execPath}" "${join(was, "node_modules", "tsx", "dist", "cli.mjs")}" "${join(was, "packages", "plywood", "src", "bin.ts")}" "$@"\n`, { mode: 0o755 });
+      writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
       writeFileSync(join(dir, "Pulumi.yaml"), `name: shop\nruntime: yaml\nbackend:\n  url: file://${state}\noutputs:\n  where: \${pulumi.stack}\n`);
       for (const s of ["dev", "staging", "prod"]) {
         writeFileSync(join(dir, `Pulumi.${s}.yaml`), "config: {}\n");
@@ -252,7 +260,7 @@ describe.runIf(hasPulumi)("a release carried dev, staging, prod on the installed
         expect(made.status, made.stderr).toBe(0);
       }
       // Every environment's gate asks, so each deploy waits at the release gate until someone other than its author approves.
-      writeFileSync(join(dir, "plywood.yml"), "stacks:\n  shop/dev: { dir: . }\n  shop/staging: { dir: . }\n  shop/prod: { dir: . }\npromotion: [dev, staging, prod]\nforge: { kind: forgejo }\n");
+      writeFileSync(join(dir, "plywood.yml"), "stacks:\n  shop/dev: { dir: . }\n  shop/staging: { dir: . }\n  shop/prod: { dir: . }\npromotion: [dev, staging, prod]\napply: { when: merge }\nforge: { kind: forgejo }\n");
       process.chdir(dir);
       const init = await runInit({ bucketCheck: false, dryRun: false, yes: true }, T, { cwd: dir, env: {}, out: () => {}, err: () => {} });
       expect(init.ok, init.notes.join("\n")).toBe(true);
@@ -292,11 +300,21 @@ describe.runIf(hasPulumi)("a release carried dev, staging, prod on the installed
       const release = spawnSync(process.execPath, [join(was, "node_modules", ".bin", "chant"), "release", "cut", "r1", "--yes"], { cwd: dir, encoding: "utf8", env: process.env });
       expect(release.status, release.stderr).toBe(0);
       git("push", "-q", "origin", "--tags");
-      // chant run waits at the component's gate in dev too; bo approves it with chant's own line, as the merge's stand-in.
+      // chant run waits at dev's gates too: the stage's gate of .chant/pipeline.ts
+      // (plywood#156), then the component's, and bo approves each with the line it prints.
       const deploy = ["run", "--components", "all", "--env", "dev", "--release", "r1", "--yes", "--actor", "ana"];
-      expect((await plywood(...deploy)).code).toBe(T.waiting);
-      const devApproval = spawnSync(process.execPath, [join(was, "node_modules", ".bin", "chant"), "approve", "shop", RELEASE_GATE, "--env", "dev", "--approver", "bo", "--yes"], { cwd: dir, encoding: "utf8", env: process.env });
-      expect(devApproval.status, devApproval.stderr).toBe(0);
+      const atStage = await plywood(...deploy);
+      expect(atStage.code, atStage.text).toBe(T.waiting);
+      const planned = /approve dev --plan ((?:jcs1-)?sha256:[0-9a-f]{64})/.exec(atStage.text)?.[1];
+      expect(planned, atStage.text).toBeDefined();
+      const stageApproval = await plywood("approve", "dev", "--plan", planned!, "--approver", "bo", "--yes");
+      expect(stageApproval.code, stageApproval.text).toBe(0);
+      const atComponent = await plywood(...deploy);
+      expect(atComponent.code, atComponent.text).toBe(T.waiting);
+      const printed = /plywood (approve release --plan (?:jcs1-)?sha256:[0-9a-f]{64})/.exec(atComponent.text)?.[1];
+      expect(printed, atComponent.text).toBeDefined();
+      const devApproval = await plywood(...printed!.split(" "), "--approver", "bo", "--yes");
+      expect(devApproval.code, devApproval.text).toBe(0);
       const dev = await plywood(...deploy);
       expect(dev.code, dev.text).toBe(0);
       expect(updated()).toEqual(["dev"]);

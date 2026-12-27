@@ -51,7 +51,7 @@ export const routing: ConfigGroup = {
     const out: ConfigProblem[] = [...globMapProblems(doc.branches, "branches"), ...globMapProblems(doc.labels, "labels")];
     const f = doc.forge;
     if (f !== undefined) {
-      if (!isObject(f)) out.push(error("forge", "must be a mapping of kind and url"));
+      if (!isObject(f)) out.push(error("forge", `must be one of ${FORGES.join(", ")}`));
       else {
         out.push(...onlyKeys(f, ["kind", "url"], "forge"), ...oneOf(f.kind, FORGES, "forge.kind"));
         if (f.url !== undefined && (typeof f.url !== "string" || !/^https?:\/\//.test(f.url))) out.push(error("forge.url", "must be an http or https URL"));

@@ -15,7 +15,7 @@ npm i -D @intentius/plywood
 npx plywood init
 ```
 
-`init` finds each `Pulumi.yaml` and its stacks and writes `plywood.yml`. It renders the pipeline for the forge your `origin` remote points at, and prints the secrets and settings left for you to add.
+`init` finds each `Pulumi.yaml` and its stacks and writes `plywood.yml`, with the environments in order under `promotion`. It renders the pipeline for the forge your `origin` remote points at, and prints the secrets and settings left for you to add.
 
 ## Give the jobs their credentials
 
@@ -30,20 +30,31 @@ Your backend URL goes in `plywood.yml` as `backend:`. Cloud access comes from OI
 
 ## Open a pull request
 
-Commit `plywood.yml` and the pipeline on a branch, then open a pull request. The preview job runs `pulumi preview` on each stack and posts one note:
+Commit `plywood.yml` and the pipeline on a branch, then open a pull request. The preview job runs `pulumi preview` on each stack of the first environment and posts one note:
 
 ```text
-plywood preview: 2 stacks, 3 to update, 1 to create
+plywood preview: 2 stacks, 2 to update, 1 to create
 
 infra/dev       ~ aws:sqs/queue:Queue events   messageRetentionSeconds 3600 => 7200
                 + aws:sns/topic:Topic alerts
-infra/prod      ~ aws:sqs/queue:Queue events   messageRetentionSeconds 3600 => 7200
+app/dev         ~ aws:lambda/function:Function api   memorySize 256 => 512
 
 Approve: plywood approve up --plan sha256:4be1...
 ```
 
 The `plywood/preview` status stays waiting for an approval of that digest.
 
+## Update the stacks
+
+The merge cuts a release. Carry it into each environment, first to last:
+
+```sh
+npx plywood promote --to dev --release 0.1.0
+npx plywood promote --to prod --release 0.1.0
+```
+
+Each promote previews the stacks of its environment and waits where a gate asks. [Deliver every environment from a release](/plywood/guides/deliver-by-release/) covers the gates, and the two other workflows a project can choose: updates on merge, and updates before it.
+
 ## Next
 
-[Your first pull request](/plywood/tutorial/first-pull-request/) walks the same loop on a local bench, and [Approve a wave](/plywood/guides/approve-a-wave/) covers the update.
+[Your first pull request](/plywood/tutorial/first-pull-request/) walks the same loop on a local bench, and [Approve a wave](/plywood/guides/approve-a-wave/) covers the approvals.

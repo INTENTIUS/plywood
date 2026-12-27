@@ -1,0 +1,159 @@
+/**
+ * The jobs that log in to a cloud beside those chant's contract adds for
+ * each pipeline (`pipelineContract`, a preview, a record and an up job), so
+ * the trust `plywood config identities` prints and `plywood forge check`
+ * reads back names the token each job presents.
+ *
+ *   forge_environments  the waves' update jobs and the drift jobs run in
+ *                       their stack's forge environment on GitHub and
+ *                       GitLab, which GitHub names in the token's subject.
+ *                       A promote and an update before the merge run in none.
+ *   apply.runtime       a machine updates each wave with its own token, and
+ *                       the job that starts it logs in to no cloud, or with
+ *                       `role` to the AWS role that starts a build
+ *   apply.when: pull-request
+ *                       a job of its own previews the approved head with the
+ *                       preview identity before the one that updates it
+ *   review_stacks       the jobs that make, remove and sweep a review stack
+ *                       take the up identity of the rules that name `pr-*`,
+ *                       and the job that plans it their preview identity
+ *                       (`identity: plan-then-apply`)
+ */
+import { resolveCloudIdentity, resolvePrEnvCloudIdentity, resolveTargetCloudIdentity, type CloudIdentityDeclaration, type CloudTradeSpec } from "@intentius/chant/ci-identity";
+import type { ForgeCheckContract, ForgeCheckJob, ForgeCheckRepository, JobEvent } from "@intentius/chant/forge-check";
+import type { ForgeTarget } from "@intentius/chant/product/api";
+import { applyWhenOf } from "./config/apply";
+import { driftSettingsOf } from "./config/drift";
+import type { JobSettings } from "./config/jobs";
+import { promotionOf } from "./config/promotion";
+import { reviewIdentityOf } from "./config/review-stacks";
+import { hasActions, stacksOf } from "./config/stacks";
+import type { RawConfig } from "./config/types";
+import { environmentFor, startTrade } from "./jobs";
+import type { RuntimeIdentity } from "./runtime-identity";
+
+export interface IdentityJobsInput {
+  doc: RawConfig;
+  cloud: CloudIdentityDeclaration | undefined;
+  /** The environment the identity rules are matched against. */
+  env: string;
+  forge: ForgeTarget["kind"];
+  repository: ForgeCheckRepository;
+  jobs?: Pick<JobSettings, "environments">;
+  /** The up jobs' runner. */
+  runner?: ForgeCheckJob["runner"];
+  /** Who updates `env` under `apply.runtime`. */
+  runtime?: RuntimeIdentity;
+}
+
+/** chant's writers of a job's token and identities, from `@intentius/chant/forge-check`. */
+export type JobTokens = Pick<typeof import("@intentius/chant/forge-check"), "jobIdentities" | "jobToken">;
+
+/** Whether every job that takes an up identity is a stack's own, so those stand for the pipeline's up job. The day-2 action job runs for any stack, in no forge environment. */
+const wavesAlone = (doc: RawConfig): boolean => applyWhenOf(doc) === "merge" && promotionOf(doc) === undefined && !hasActions(doc);
+
+const stacksInEnvironments = (i: IdentityJobsInput): boolean =>
+  i.forge !== "forgejo" && !!i.jobs && Object.keys(stacksOf(i.doc)).some((s) => environmentFor(s, i.jobs!) !== undefined);
+
+/** Whether a scheduled drift job updates a stack from no forge environment, with the default branch's token. */
+const driftUpOnBranch = (i: IdentityJobsInput): boolean => {
+  const drift = driftSettingsOf(i.doc);
+  return drift.schedule !== undefined && drift.respond === "up" && drift.stacks.some((s) => i.forge === "forgejo" || !i.jobs || environmentFor(s, i.jobs) === undefined);
+};
+
+/**
+ * The updates `apply.runtime` runs on machines. Each is a job of the
+ * contract whose token is the machine's, and it keeps the forge environment
+ * and runner of the job that starts it, since that job holds the start
+ * token. An AWS runtime's build takes its project's service role, so its job
+ * is the one that starts it, with `apply.runtime.role` or nothing to trust.
+ */
+function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, jobToken }: JobTokens): ForgeCheckJob[] {
+  return r.updates.flatMap((u): ForgeCheckJob[] => {
+    const stacks = u.stacks.length ? u.stacks : Object.keys(stacksOf(i.doc));
+    const forgeEnvironment = i.forge === "forgejo" || u.beforeMerge ? undefined : (u.environment ?? (i.jobs && stacks[0] !== undefined ? environmentFor(stacks[0], i.jobs)?.name : undefined));
+    const job = {
+      name: `${u.stacks.join(", ") || i.env} up on ${r.on}`,
+      identity: "apply" as const,
+      ...(forgeEnvironment ? { forgeEnvironment } : {}),
+      ...(i.runner ? { runner: i.runner } : {}),
+    };
+    if (!u.token) {
+      const token = jobToken(i.forge, i.repository, { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) });
+      // The one identity a job of the forge takes for an update: apply.runtime.role, which starts the build.
+      return [r.role !== undefined ? { ...job, name: `${u.stacks.join(", ") || i.env} up starts on ${r.on}`, token, ...jobIdentities(startTrade(r.role, i.cloud)) } : { ...job, token }];
+    }
+    const token = { ...u.token, pattern: false, claims: {}, placeholders: u.placeholders };
+    if (u.clouds) return [{ ...job, token, ...u.clouds }];
+    if (!i.cloud) return [];
+    // With no identity in the profile, the stacks' up identities are the ones the machine is meant to take. A machine trades for no Pulumi Cloud token, and a cluster's Google identity is a binding on the account.
+    const seen = new Map<string, ForgeCheckJob>();
+    for (const stack of stacks) {
+      const spec = resolveTargetCloudIdentity(i.cloud, i.env, stack, stack)?.apply;
+      if (!spec) continue;
+      const { aws, gcp, azure } = jobIdentities(spec);
+      const clouds = { ...(aws ? { aws } : {}), ...(gcp && r.on === "fly" ? { gcp } : {}), ...(azure ? { azure } : {}) };
+      seen.set(JSON.stringify(clouds), { ...job, token, ...clouds });
+    }
+    return [...seen.values()];
+  });
+}
+
+/** plywood's own jobs that take an identity, named as the contract names its pipelines' jobs. With `apply.runtime` and no `identity`, the runtime's alone. */
+export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeCheckJob[] {
+  const { jobIdentities, jobToken } = tokens;
+  const out: ForgeCheckJob[] = i.runtime ? runtimeJobs(i, i.runtime, tokens) : [];
+  if (!i.cloud) return out;
+  const add = (name: string, identity: "plan" | "apply", spec: CloudTradeSpec | undefined, event: JobEvent): void => {
+    if (!spec) return;
+    const forgeEnvironment = event.on === "branch" ? event.forgeEnvironment : undefined;
+    out.push({
+      name,
+      identity,
+      token: jobToken(i.forge, i.repository, event),
+      ...(forgeEnvironment ? { forgeEnvironment } : {}),
+      ...(identity === "apply" && i.runner ? { runner: i.runner } : {}),
+      ...jobIdentities(spec),
+    });
+  };
+
+  if (stacksInEnvironments(i)) {
+    const drift = driftSettingsOf(i.doc);
+    // Under promotion the merge updates the first stage alone, and a promote runs in no forge environment.
+    const updatedOnMerge = !i.runtime && applyWhenOf(i.doc) === "merge" && (promotionOf(i.doc)?.[0] ?? i.env) === i.env;
+    for (const stack of Object.keys(stacksOf(i.doc))) {
+      const ids = resolveTargetCloudIdentity(i.cloud, i.env, stack, stack);
+      const forgeEnvironment = environmentFor(stack, i.jobs!)?.name;
+      const event: JobEvent = { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) };
+      if (updatedOnMerge && (forgeEnvironment || wavesAlone(i.doc))) add(`${stack} up`, "apply", ids?.apply, event);
+      if (!forgeEnvironment || drift.schedule === undefined || !drift.stacks.includes(stack)) continue;
+      add(`${stack} drift`, "plan", ids?.plan, event);
+      if (drift.respond === "up") add(`${stack} drift up`, "apply", ids?.apply, event);
+    }
+  }
+
+  // The preview an update before merge starts from: the pull request's program in a pipeline of the default branch, with that branch's token.
+  if (applyWhenOf(i.doc) === "pull-request" && (promotionOf(i.doc)?.[0] ?? i.env) === i.env) add(`${i.env} preview before the update`, "plan", resolveCloudIdentity(i.cloud, i.env)?.plan, { on: "branch" });
+
+  if (i.doc.review_stacks !== undefined) {
+    const spec = resolvePrEnvCloudIdentity(i.cloud);
+    if (reviewIdentityOf(i.doc) === "plan-then-apply") add("review stack plan", "plan", resolvePrEnvCloudIdentity(i.cloud, undefined, "plan"), { on: "pull-request" });
+    add("review stack up", "apply", spec, { on: "pull-request" });
+    add("review stack down", "apply", spec, { on: "pull-request" });
+    add("review stack sweep", "apply", spec, { on: "branch" });
+  }
+  return out;
+}
+
+/**
+ * The contract without the pipelines' own up jobs where every update runs in
+ * a job of its stack's ({@link identityJobs}): with a forge environment on
+ * the stack, a token of the default branch alone is no update job's, and no
+ * up role should take it. The same goes where every update runs on a
+ * machine, unless a drift job updates with the branch's token.
+ */
+export function withStackJobs(contract: ForgeCheckContract, i: IdentityJobsInput, own: readonly ForgeCheckJob[]): ForgeCheckContract {
+  // A runtime holds for a merge and a promote alike, so under promotion too the machines are every update.
+  if (!i.cloud || (i.runtime ? hasActions(i.doc) || driftUpOnBranch(i) : !wavesAlone(i.doc) || !stacksInEnvironments(i))) return contract;
+  return { ...contract, jobs: contract.jobs.filter((j) => j.identity === "plan" || own.includes(j)) };
+}

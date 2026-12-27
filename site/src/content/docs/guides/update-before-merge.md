@@ -3,7 +3,7 @@ title: 'Update a stack before it merges'
 description: 'Opt in with apply.when, then a /plywood up comment updates the approved preview from the pull request.'
 ---
 
-plywood switches on chant's [apply before merge](https://intentius.io/chant/guide/apply-before-merge/).
+By default a merge cuts a release, and `plywood promote` updates the stacks from it ([Deliver every environment from a release](/plywood/guides/deliver-by-release/)). A project can update from the open pull request instead. In a new repository `plywood init --preset before-merge` writes the key, and plywood switches on chant's [apply before merge](https://intentius.io/chant/guide/apply-before-merge/).
 
 ```yaml
 apply:
@@ -16,7 +16,7 @@ Approve the preview, then comment:
 /plywood up
 ```
 
-The update job runs the pull request's preview from its head in one job, under the pull request's gate. Before it runs, it asks the forge four checks:
+The comment starts five jobs, one after the other. The pull request's program runs in the preview and the update, under the pull request's gate. The first job asks the forge four checks, and the gate asks them again:
 
 | Check | Passes when |
 |---|---|
@@ -27,4 +27,46 @@ The update job runs the pull request's preview from its head in one job, under t
 
 `apply.requires` lists fewer of them. Merge once the update is done; nothing updates again on merge.
 
-The pull request holds its locks for its whole life, and lets go of them when it merges or closes.
+The pull request takes its locks when it updates, and lets go of them when it merges or closes. `locks.when: preview` takes them from its first preview.
+
+## The five jobs
+
+| Job | Code it runs | Forge token | Cloud identity |
+|---|---|---|---|
+| `apply-check` | the target branch's | writes | none |
+| `apply-plan` | the pull request's | reads, for the checkout, and is dropped before the program starts | preview |
+| `apply-gate` | the target branch's | writes | none |
+| `apply` | the pull request's | reads, for the checkout, and is dropped before the program starts | up |
+| `apply-record` | the target branch's | writes | none |
+
+GitLab puts the member's name in front of each, as in `shop-apply-plan`.
+
+`apply-plan` previews the approved commit. `apply-gate` settles that preview's gate and passes on the digest it approved. `apply` starts once the gate has passed. It previews again, and the update runs when the digest is the same. A preview that moved is refused, and the job exits 4. `apply-record` writes the run to the ledger and posts the result. Under [`apply.merge: auto`](/plywood/guides/merge-after-the-update/) it also merges.
+
+A `runner` for each stage puts `apply-plan` on the preview's runner and `apply` on the update's. The other three run on the default runner.
+
+Make `plywood/preview` the required status on the target branch. The five jobs run in a workflow of the default branch, so a branch rule that requires a check named `apply` has none to find on the pull request. Name the status there in its place.
+
+## The preview identity
+
+`apply-plan` takes the role under `identity.preview`. It runs in a workflow of the default branch, so the role's trust has to accept that branch as well as pull requests. `npx plywood config identities` prints the trust for both. A program that reads something at preview time needs the permission for it on the preview role.
+
+## Run the update on a machine
+
+With [`apply.runtime`](/plywood/reference/config/) the update runs on a machine in your own account:
+
+```yaml
+apply:
+  when: pull-request
+  runtime: { on: fly, profile: prod }
+```
+
+`apply` then runs the target branch's code. It starts the machine with the gate's decision and waits for it. There the approved commit is previewed with the machine's own identity. The stacks update if the digest is still the approved one. The forge's jobs hold the preview identity alone.
+
+All the stacks update on one machine with one up identity, so `profile` is one name. The project sits at the root of its repository. A new attempt starts from the whole preview.
+
+The clone uses a token that reads. On GitHub the job passes its own, held to `contents: read`. For a private repository on GitLab or Forgejo, save a read-only token as the secret `CHANT_GIT_READ_TOKEN` and list it under `apply.runtime.secrets`, beside the secret that starts the machine. On `aws`, store it with the build's other secrets, under `secrets` in the profile.
+
+## Run it by hand
+
+`npx plywood up --pr <n>` does the work of the five jobs in one process, with the credentials of your shell. It runs the pull request's program with them, so use it for a pull request you have read.

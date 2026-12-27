@@ -36,6 +36,8 @@ function forgejoDecision(text: string, ctx: { event: string; sha: string; ref: s
     s.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, expr: string) => {
       const pr = ctx.event === "pull_request";
       const e = expr.replace(/''/g, "'");
+      // chant's product plan group: the pull request, else the comment, else the run.
+      if (/^github\.event\.pull_request\.number \|\| /.test(e)) return pr ? "7" : e.includes("github.run_id") ? `run-${ctx.runId}` : "comment-";
       if (e === "github.event_name") return ctx.event;
       if (e === "github.sha") return ctx.sha;
       if (e === "github.event_name == 'pull_request' && github.ref || github.run_id") return pr ? ctx.ref : ctx.runId;
@@ -84,7 +86,7 @@ async function generated(forge: "github" | "forgejo" | "gitlab"): Promise<Record
   // chant's in-process generator resolves its relative paths against the process's directory.
   const was = process.cwd();
   process.chdir(dir);
-  const r = await runInit({ env: "production", bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, { cwd: dir, env: {}, out: () => {}, err: (s) => err.push(s) }).finally(() => process.chdir(was));
+  const r = await runInit({ preset: "merge", env: "production", bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, { cwd: dir, env: {}, out: () => {}, err: (s) => err.push(s) }).finally(() => process.chdir(was));
   expect(r.ok, JSON.stringify([r.notes, r.files, err])).toBe(true);
   const out: Record<string, string> = {};
   for (const sub of [".github/workflows", ".forgejo/workflows", "."]) {
@@ -101,9 +103,9 @@ describe.runIf(real !== undefined)("the workflows chant writes for plywood's wor
     const waves = files[".forgejo/workflows/pulumi-up.yml"]!;
     const prLoop = files[".forgejo/workflows/plywood.yml"]!;
     expect(waves).toBeDefined();
-    expect(prLoop).toContain("record:");
     expect(twoMerges(waves).firstRunCancelled).toBe(false);
-    expect(twoMerges(prLoop).firstRunCancelled).toBe(false);
+    // With waves on merge the waves file runs on the push, and the pull request workflow does not.
+    expect(prLoop).not.toMatch(/^\s+push:/m);
     // Every workflow that runs on a push to main has a group of its own for each commit or run.
     for (const [name, text] of Object.entries(files)) {
       if (!/^on:\n(?:.*\n)*?\s+push:/m.test(text) || name.endsWith("-plans.yml")) continue;

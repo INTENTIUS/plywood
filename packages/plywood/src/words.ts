@@ -4,6 +4,7 @@
  * holds words only; chant runs every stage in process with them.
  */
 import type { DriftIssueWords } from "@intentius/chant/drift-issue";
+import type { CiProductCommand, CiProductWordsInput } from "@intentius/chant/product/api";
 
 export const PRODUCT = "plywood";
 
@@ -31,11 +32,18 @@ export const VERBS: readonly VerbWords[] = [
   { verb: "override", summary: "Override a policy denial on a pull request" },
 ];
 
+/**
+ * The variable GitLab's note poll schedule sets. chant's pipeline generator
+ * keeps every other scheduled job out of that schedule's pipelines, so a
+ * variable set on the schedule reaches the poll job alone.
+ */
+export const NOTE_SCHEDULE = Object.freeze({ variable: "CHANT_NOTE_COMMANDS", value: "1" });
+
 /** The command a generated job runs in place of `chant`; the bin passes the rest to chant in process. */
 export const BIN = "npx --no-install plywood";
 
 /** chant's comment commands, by the word typed after `/plywood` (chant `CiProductCommand`). */
-export type ChantCommand = "plan" | "apply" | "lock" | "unlock" | "agent" | "action" | "reject";
+export type ChantCommand = CiProductCommand;
 
 /**
  * plywood's words in the shape chant's `assertProductWords` takes
@@ -43,45 +51,23 @@ export type ChantCommand = "plan" | "apply" | "lock" | "unlock" | "agent" | "act
  * sentences: the status `plywood/preview/<stack>`, the note heading, the
  * "may register at up" rows (chant#4548), and the approve and override lines.
  */
-export interface ProductWordsInput {
-  product: string;
-  stages: { plan: string; apply: string };
-  verbs: { plan: [string, string]; apply: [string, string] };
-  noun: [string, string];
-  commands: Record<string, ChantCommand>;
-  approve: string;
-  override: string;
-  /** The line that rejects the release a stage's gate waits on (chant#5354 `reject`). */
-  reject?: string;
-  op: string;
-  prGate: string;
-  gateName: string;
-  approval: "pull-request" | "per-wave";
-  bin: string;
-  /**
-   * What chant's notify sends under these words (chant#4610): the event's
-   * `source`, the wave label in its summary and the signed webhook's header
-   * prefix.
-   */
-  notify?: { source: string; wave: string; headers: string };
-}
+export type ProductWordsInput = CiProductWordsInput;
 
 /** plywood's notify words: receivers route on `plywood` and verify `x-plywood-*` headers. */
 export const NOTIFY_WORDS = Object.freeze({ source: PRODUCT, wave: "wave {k} ({name}) of {spec}", headers: `x-${PRODUCT}` });
 
-export const PRODUCT_WORDS: Readonly<ProductWordsInput> = Object.freeze({
+export const PRODUCT_WORDS = Object.freeze({
   product: PRODUCT,
   stages: { plan: "preview", apply: "up" },
   verbs: { plan: ["preview", "previewed"], apply: ["update", "updated"] },
   noun: ["stack", "stacks"],
   commands: { preview: "plan", up: "apply", lock: "lock", unlock: "unlock" },
   approve: "plywood approve {gate} --plan {digest} {sign}",
-  override: "plywood override {gate} --rule {rule} --reason <text>",
+  override: "plywood override {target} --rule {rule} --reason <text> {sign}",
   reject: "plywood reject {op} {gate} --plan {digest} --reason {reason} {sign}",
   op: OP_NAME,
   prGate: PR_GATE,
   gateName: "wave-{k}",
-  approval: "pull-request",
   bin: BIN,
   notify: NOTIFY_WORDS,
 } satisfies ProductWordsInput);
@@ -106,8 +92,37 @@ export const ACTION_COMMAND: Readonly<Record<string, ChantCommand>> = Object.fre
  */
 export const REJECT_COMMAND: Readonly<Record<string, ChantCommand>> = Object.freeze({ reject: "reject" });
 
-/** plywood's words with the reject command, for the jobs that answer comments. */
-export const COMMENT_WORDS: Readonly<ProductWordsInput> = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...REJECT_COMMAND } });
+/**
+ * plywood's words with the action and reject commands, for the jobs that
+ * answer comments. GitLab's note poll starts the action job from a note, and
+ * that job reads the note again to name its author as the requester
+ * (`components pr-notes --requester`).
+ */
+export const COMMENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...ACTION_COMMAND, ...REJECT_COMMAND } });
+
+/**
+ * plywood's words with the agent command, for `plywood agent prepare` and
+ * `plywood agent land`: both read the comment again under the words they run
+ * with, and refuse one that maps no command onto `agent`.
+ */
+export const AGENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, agent: "agent" } } satisfies ProductWordsInput);
+
+/**
+ * {@link COMMENT_WORDS} with the agent command, for `plywood components
+ * pr-notes`: GitLab's one note poll answers every command, and starts the
+ * agent's jobs where its line says the pipeline has them (`--agent-job`).
+ */
+export const NOTE_WORDS = Object.freeze({ ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: "agent" } } satisfies ProductWordsInput);
+
+/** The word that commits what the repository's formatter changes, with respond.commit (src/commit-jobs.ts). */
+export const COMMIT_WORD = "fmt";
+export const COMMIT_COMMAND: Readonly<Record<string, ChantCommand>> = Object.freeze({ [COMMIT_WORD]: "commit" });
+
+/** plywood's words with the commit command, for `plywood commit prepare`, `run` and `land`, which read the comment again. */
+export const COMMIT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...COMMIT_COMMAND } } satisfies ProductWordsInput);
+
+/** {@link NOTE_WORDS} with the commit command, for a note poll whose line says the pipeline has the job (`--commit-job`). */
+export const COMMIT_NOTE_WORDS = Object.freeze({ ...NOTE_WORDS, commands: { ...NOTE_WORDS.commands, ...COMMIT_COMMAND } } satisfies ProductWordsInput);
 
 /**
  * The words for a pipeline that has jobs for `jobs` only. chant refuses a
@@ -115,7 +130,7 @@ export const COMMENT_WORDS: Readonly<ProductWordsInput> = Object.freeze({ ...PRO
  * until a pipeline applies, and `/plywood lock` until it locks at preview.
  */
 export function wordsForJobs(jobs: readonly ChantCommand[]): ProductWordsInput {
-  const commands = Object.fromEntries(Object.entries({ ...PRODUCT_WORDS.commands, ...ACTION_COMMAND }).filter(([, c]) => jobs.includes(c)));
+  const commands = Object.fromEntries(Object.entries({ ...AGENT_WORDS.commands, ...ACTION_COMMAND, ...COMMIT_COMMAND }).filter(([, c]) => jobs.includes(c)));
   return { ...PRODUCT_WORDS, commands };
 }
 
@@ -157,19 +172,18 @@ export const NO_IDENTITY = "the job's own credentials (no OIDC trade)";
 
 /**
  * Requests from templates over MCP (plywood#41). `request_from_template` is
- * declared on `plywood mcp --propose`, and refuses every call until plywood
- * has Pulumi templates: a template registry and catalog, and `plywood
- * request` (plywood#40, after plywood#32). The refusal names no issue, since
- * an agent reads it.
+ * served on `plywood mcp --propose` and opens one pull request, as
+ * `plywood request` does (src/app-templates.ts).
  */
 export const TEMPLATE_REQUEST_WORDS = {
   tool: "request_from_template",
-  refusal:
-    "Pulumi templates are not available yet: request_from_template opens a pull request for an app from a template once plywood has a template registry and catalog, and the plywood request command that opens the same pull request for a person. Until then it refuses every call and opens nothing. To change a stack now, open a pull request with the change.",
+  description:
+    "Open a pull request that adds an app, or an add-on to one, from a published template. The files pin the template's version. Nothing is previewed, approved, updated or merged by this call. Leave out an input marked sensitive: a person sets it with pulumi config set --secret.",
+  footer: "Requested through plywood mcp. This request previewed, approved and updated nothing.",
 } as const;
 
 /** The stack operations a gated request runs (src/stack-ops.ts, src/actions.ts). */
-export type StackOpVerb = "export" | "cancel" | "move" | "action";
+export type StackOpVerb = "state export" | "state unlock" | "move" | "action";
 
 /**
  * The stack operations' words (plywood#16, and plywood#39's actions). They
@@ -179,8 +193,8 @@ export type StackOpVerb = "export" | "cancel" | "move" | "action";
  */
 export const STACK_OP_WORDS = {
   usage: {
-    export: `${PRODUCT} export <project/stack> --out <file> [--version <n>]`,
-    cancel: `${PRODUCT} cancel <project/stack> [--lock <id>]`,
+    "state export": `${PRODUCT} state export <project/stack> --out <file> [--version <n>]`,
+    "state unlock": `${PRODUCT} state unlock <project/stack> [--lock <id>]`,
     move: `${PRODUCT} move <urn>... --from <project/stack> --to <project/stack>, or ${PRODUCT} move <project/stack> --onto plunge`,
     rollback: `${PRODUCT} rollback <project/stack> [--digest <sha256:...>], or ${PRODUCT} rollback <env> --release <name>`,
     action: `${PRODUCT} action <project/stack> <name> [--anew], or ${PRODUCT} action --from-event`,
@@ -204,10 +218,10 @@ export const STACK_OP_WORDS = {
   moved: (from: string, to: string, r: { engine: string; moved: string[] }): string =>
     `Moved ${r.moved.length} resource${r.moved.length === 1 ? "" : "s"} from ${from} to ${to} on ${r.engine}. Both stacks preview no change.`,
   needsLock:
-    "cancel needs --lock <id>, the lock the stack holds: the id pulumi printed when it refused the update, or the file name under .pulumi/locks/ on a file:// backend",
+    "state unlock needs --lock <id>, the lock the stack holds: the id pulumi printed when it refused the update, or the file name under .pulumi/locks/ on a file:// backend",
   lockNotListed: (backend: string | undefined): string =>
-    `cancel needs --lock <id> here: chant reads a stack's lock from a file:// backend only, and this stack's backend is ${backend ?? "not one plywood can find"}. Use the id pulumi printed when it refused the update`,
-  noLock: (stack: string): string => `${stack} holds no lock now, so there is nothing to cancel`,
+    `state unlock needs --lock <id> here: chant reads a stack's lock from a file:// backend only, and this stack's backend is ${backend ?? "not one plywood can find"}. Use the id pulumi printed when it refused the update`,
+  noLock: (stack: string): string => `${stack} holds no lock now, so there is nothing to release`,
   manyLocks: (stack: string, ids: readonly string[]): string =>
     `${stack} holds ${ids.length} locks (${ids.join(", ")}); name the one to release with --lock <id>`,
   noAdoptOp: (file: string): string =>
@@ -226,9 +240,11 @@ export const STACK_OP_WORDS = {
 
 /** `plywood promote`'s words (src/stack-ops.ts promoteRelease). */
 export const PROMOTE_WORDS = {
-  usage: `${PRODUCT} promote --to <env> [--release <name>] [--from <env>] [--allow-skip] [--dry-run], or ${PRODUCT} promote --to <env> --release <name> --urgent --reason <text>`,
+  usage: `${PRODUCT} promote --to <env> [--release <name>] [--from <env>] [--allow-skip] [--checkout-release] [--dry-run], or ${PRODUCT} promote --to <env> --release <name> --urgent --reason <text>`,
   urgentUsage: `${PRODUCT} promote --to <env> --release <name> --urgent --reason <text>`,
   waiting: `The promote waits at a gate, and someone other than you approves it: a stage's gate with the approve line printed above, the release gate with '${PRODUCT} approve release --plan <digest>' for the change set its 'release gate: change set <digest>' line names. Then you run this command again; each gate in turn waits the same way.`,
+  waitingAtWave: "The promote waits at a gate, and someone other than you approves it with the approve line printed above. Then you run this command again; each gate in turn waits the same way.",
+  moved: "A preview moved after it was approved or decided, and its stacks were left as they were. Read the new preview, approve it with the approve line above when there is one, and run this command again.",
   noPromotion: (path: string): string =>
     `${path} sets no promotion, so there is no order to promote in. List the environments first to last, as promotion: [dev, staging, prod], and run '${PRODUCT} init' again.`,
   notAnEnvironment: (flag: string, env: string, promotion: readonly string[]): string =>

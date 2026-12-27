@@ -30,4 +30,4 @@ Run `shop/dev`'s drift job from Forgejo's Actions page in place of waiting for i
 | `urn:pulumi:dev::shop::aws:sqs/queue:Queue::events` | drifted | `messageRetentionSeconds` |
 ```
 
-The job exits with the `drift` code. The next drift run leaves the issue as it is while the finding stays the same, edits it when the finding changes, and closes it once the stack matches again. [Turn on drift checks](/plywood/guides/turn-on-drift-checks/).
+The job passes, with the notice `drift found and reported`. The next drift run leaves the issue as it is while the finding stays the same, edits it when the finding changes, and closes it once the stack matches again. [Turn on drift checks](/plywood/guides/turn-on-drift-checks/).

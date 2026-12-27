@@ -8,13 +8,14 @@
  * they translate (stacks before engine, which fills each stack's engine;
  * images after routing, since it reads each stack's engine and the forge).
  */
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { findProductConfig, type FoundProductConfig } from "@intentius/chant/product/config-lookup";
 import { parseYAML } from "@intentius/chant/yaml";
 import { agents } from "./agents";
 import { apply } from "./apply";
 import { approval, APPROVAL_DEFS } from "./approval";
 import { chantKeys } from "./chant-keys";
+import { commentAllow } from "./comment-allow";
 import { control } from "./control";
 import { cost } from "./cost";
 import { drift } from "./drift";
@@ -26,18 +27,20 @@ import { jobs } from "./jobs";
 import { later } from "./later";
 import { locks } from "./locks";
 import { observe } from "./observe";
+import { packages } from "./packages";
 import { policy } from "./policy";
 import { promotion } from "./promotion";
+import { replanJob } from "./replan-job";
 import { reviewStacks } from "./review-stacks";
 import { routing } from "./routing";
 import { stacks } from "./stacks";
-import { readVocabulary, vocabularyProblems } from "./vocabulary";
+import { currentKey, inCurrentKeys, readVocabulary, vocabularyProblems } from "./vocabulary";
 import { stage } from "./stage";
 import { error, isObject, type ConfigGroup, type ConfigProblem, type JsonSchema, type RawConfig } from "./types";
 
 export type { ConfigGroup, ConfigProblem, RawConfig } from "./types";
 
-export const GROUPS: readonly ConfigGroup[] = [chantKeys, stacks, engine, apply, locks, approval, policy, cost, identity, reviewStacks, observe, drift, agents, routing, images, jobs, promotion, stage, control, evidence, later];
+export const GROUPS: readonly ConfigGroup[] = [chantKeys, stacks, engine, apply, locks, approval, policy, cost, identity, reviewStacks, observe, drift, agents, commentAllow, routing, images, jobs, replanJob, promotion, stage, control, evidence, packages, later];
 
 /** The names chant's pulumi lexicon also looks for (chant#4559, member-engine.ts `PLYWOOD_FILES`). */
 export const CONFIG_NAMES = ["plywood.yml", "plywood.yaml"] as const;
@@ -68,20 +71,18 @@ export function knownKeys(): Set<string> {
 
 /**
  * The nearest plywood.yml from `dir` up to the repository root (the first
- * directory holding `.git`), as chant's pulumi lexicon searches.
+ * directory holding `.git`), as chant finds every CI product's: outside a
+ * repository only `dir` itself is looked in. `notice` is the line a command
+ * prints for a file above `dir`. A directory with both names reads
+ * plywood.yml, as it always has.
  */
+export function lookupConfig(dir: string): FoundProductConfig | undefined {
+  return findProductConfig(dir, { names: CONFIG_NAMES, product: "plywood", several: "first" });
+}
+
+/** {@link lookupConfig}'s file. */
 export function findConfig(dir: string): string | undefined {
-  let cur = resolve(dir);
-  for (let depth = 0; depth < 32; depth++) {
-    for (const name of CONFIG_NAMES) {
-      const file = join(cur, name);
-      if (existsSync(file)) return file;
-    }
-    const parent = dirname(cur);
-    if (existsSync(join(cur, ".git")) || parent === cur) return undefined;
-    cur = parent;
-  }
-  return undefined;
+  return lookupConfig(dir)?.path;
 }
 
 /** Parses plywood.yml text. An empty file is an empty config; a file that is not a mapping is refused. */
@@ -114,9 +115,9 @@ export function checkConfig(config: PlywoodConfig): ConfigProblem[] {
   const out: ConfigProblem[] = [];
   for (const key of Object.keys(config.doc)) {
     if (key === "ci" || key.startsWith("ci.")) continue;
-    if (!known.has(key)) out.push(error(key, `is not a plywood key; the keys are ${[...known].sort().join(", ")}`));
+    if (!known.has(key)) out.push(error(key, `is not a plywood key; the keys are ${[...known].filter((k) => currentKey(k) === k).sort().join(", ")}`));
   }
-  for (const g of GROUPS) out.push(...g.check(config.doc));
+  for (const g of GROUPS) out.push(...g.check(config.doc).map(inCurrentKeys));
   const refused = new Set(out.filter((p) => p.severity === "error").map((p) => p.key));
   out.push(...vocabularyProblems(config.written ?? config.doc).filter((p) => p.severity !== "error" || !refused.has(p.key)));
   return out;

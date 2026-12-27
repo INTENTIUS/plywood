@@ -36,8 +36,8 @@ describe("policy in plywood.yml", () => {
   });
 
   it("refuses paths outside the repository, a command without {input}, an unknown engine and a pack listed twice", () => {
-    expect(errors("policy: { rego: ../shared }")[0]!.key).toBe("policy.rego");
-    expect(errors("policy: { rego: /etc/policy }")[0]!.key).toBe("policy.rego");
+    expect(errors("policy: { rego: ../shared }")[0]!.key).toBe("policy.path");
+    expect(errors("policy: { rego: /etc/policy }")[0]!.key).toBe("policy.path");
     expect(errors("policy: { packs: [--evil] }")[0]!.key).toBe("policy.packs.0");
     expect(errors("policy: { packs: [{ config: x.json }] }").map((p) => p.key)).toContain("policy.packs.0.dir");
     expect(errors('policy: { command: ["opa", "eval"] }')[0]!.key).toBe("policy.command");

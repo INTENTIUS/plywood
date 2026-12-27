@@ -9,6 +9,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { overrideLine, resolveProductWords } from "@intentius/chant/ci-product-words";
 import { afterEach, describe, expect, it } from "vitest";
 import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
 import { toChantSettings } from "../src/chant-config";
@@ -19,7 +20,7 @@ import { environmentsOf } from "../src/config/jobs";
 import { isStageEntry } from "../src/config/promotion";
 import { ciRiskOf, environmentSetsOf } from "../src/config/stage";
 import { EXIT } from "../src/exit-codes";
-import { canaryWhereItHolds, chantEnvironment, pipelineFile, pipelineInput, stagesByEnv, stageWaves, withCanaryWave, type SpecWave } from "../src/pipeline";
+import { chantEnvironment, pipelineFile, pipelineInput, stagesByEnv, stageWaves, withCanaryWave, type SpecWave } from "../src/pipeline";
 import { pipelineGenerateOptions } from "../src/pipeline-jobs";
 import { stageCommand } from "../src/stage-commands";
 import { publishedImage } from "./published-image";
@@ -119,6 +120,15 @@ describe("the stage keys in plywood.yml", () => {
     expect(errors(`${PROMOTION}environments:\n  dev: { gate: never, canary: true }\n`).join("\n")).toContain("environments.dev.canary is not a key");
   });
 
+  it("take hooks at chant's moments, and refuse an approve once the gate has decided", () => {
+    const at = (hooks: string): string => errors(`${PROMOTION}environments:\n  dev: { gate: never }\n  staging: { gate: always }\n  prod:\n    hooks: ${hooks}\n`).join("\n");
+    expect(at("{ after-plan: [{ command: [./window.sh], name: window, on_failure: approve, per_run: true, targets: [\"shop/*\"] }] }")).toBe("");
+    expect(at("{ later: [{ command: [x] }] }")).toContain("hooks.later is not a key");
+    expect(at("{ after-plan: { command: [x] } }")).toContain("is a list of hooks");
+    expect(at("{ after-plan: [{ command: ./window.sh, onFailure: fail }] }")).toMatch(/onFailure is not a key[^]*command is a list of arguments/);
+    for (const when of ["after-gate", "after-apply"]) expect(at(`{ ${when}: [{ command: [x], on_failure: approve }] }`)).toContain("once the gate has decided");
+  });
+
   it("put risk and the config and secret sets on chant's workspace settings", () => {
     const doc = parseConfig(STAGED).doc;
     expect(ciRiskOf(doc)).toEqual({ approveAbove: 0.6, questions: [{ id: "blast", text: "How many users does it reach?", weight: 0.5 }] });
@@ -185,11 +195,11 @@ describe("each stage's waves", () => {
   const stacks = ["shop/dev", "shop/staging", "shop/prod"].map((key) => ({ key, project: "shop", stack: key.split("/")[1]! }));
   const staged = stagesByEnv(doc, stacks, (key) => ({ dir: ".", stack: key.split("/")[1], member: "shop" }));
 
-  it("are the waves spec's waves over the stage's stacks, the canary first in each", () => {
+  it("are the waves spec's waves over the stage's stacks, the canary first in each", async () => {
     expect(staged.problems).toEqual([]);
     const first = withCanaryWave([wave("canary", ["shop/dev"], { environment: { name: "dev" } })], doc);
     expect(first[0]!.canary).toBe(true);
-    const { waves, problems } = stageWaves(first, ["dev", "staging", "prod"], staged.byEnv);
+    const { waves, problems } = await stageWaves(first, ["dev", "staging", "prod"], staged);
     expect(problems).toEqual([]);
     expect(waves.staging![0]!.runs[0]!.target).toBe("shop/staging");
     expect(waves.staging![0]!.runs[0]!.input).toMatchObject({ stack: "staging" });
@@ -205,22 +215,38 @@ describe("each stage's waves", () => {
     expect(withCanaryWave([wave("canary", ["shop/dev"])], parseConfig(PROMOTION).doc)[0]!.canary).toBeUndefined();
   });
 
-  it("keep the canary mark where a later wave waits on a soak with a check, as chant takes it", () => {
+  it("keep the canary mark where a later wave waits on a soak with a check, as chant takes it", async () => {
     const soaked = parseConfig(`${PROMOTION}environments:\n  prod:\n    soak: { duration: 30m, checks: [{ kind: http, url: "https://prod.example/health" }] }\n`).doc;
     const two = [wave("canary", ["shop/prod"], { canary: true }), wave("rest", ["shop/prod"])];
-    const held = canaryWhereItHolds({ dev: [wave("canary", ["shop/dev"], { canary: true })], staging: two, prod: two }, soaked);
+    const spec = { name: "pulumi-up", op: "pulumi-up", step: { kind: "pulumi-up" }, waves: [] };
+    const stagesOf = async (prod: SpecWave[], config: typeof soaked) => {
+      const { declaration } = await pipelineFile({ doc: config, waves: { dev: [wave("canary", ["shop/dev"], { canary: true })], staging: two, prod }, spec });
+      return Object.fromEntries(declaration.stages.map((s) => [s.name, s.waves]));
+    };
+    const held = await stagesOf(two, soaked);
     // The stage's only wave, and a stage with no soak check: the wave stays first, unmarked.
     expect(held.dev![0]).not.toHaveProperty("canary");
     expect(held.staging![0]).not.toHaveProperty("canary");
     expect(held.prod![0]!.canary).toBe(true);
-    expect(canaryWhereItHolds({ prod: [wave("canary", ["shop/prod"], { canary: true, soak: { duration: "5m", checks: [{ kind: "http" }] } }), wave("rest", ["shop/prod"])] }, {}).prod![0]!.canary).toBe(true);
+    const own = wave("canary", ["shop/prod"], { canary: true, soak: { duration: "5m", checks: [{ kind: "http", url: "https://prod.example/health" }] } });
+    expect((await stagesOf([own, two[1]!], parseConfig(PROMOTION).doc)).prod![0]!.canary).toBe(true);
   });
 });
 
 describe(".chant/pipeline.ts", () => {
-  const doc = parseConfig(STAGED).doc;
+  const doc = parseConfig(`${STAGED}apply: { when: merge }\n`).doc;
   const spec = { name: "pulumi-up", op: "pulumi-up", step: { kind: "pulumi-up" }, approvals: { preview: true, quorum: [{ count: 1 }] }, waves: [] };
   const waves = { dev: [wave("canary", ["shop/dev"], { canary: true })], staging: [wave("canary", ["shop/staging"], { canary: true })], prod: [wave("canary", ["shop/prod"], { canary: true })] };
+
+  it("puts an environment's hooks on its stage, beside the ones every stage runs", async () => {
+    const hooked = parseConfig(`${PROMOTION}environments:\n  prod:\n    hooks:\n      after-plan:\n        - { command: [./window.sh], name: window, on_failure: approve }\n      after-apply:\n        - { command: [./smoke.sh], per_run: true, targets: ["shop/*"] }\n`).doc;
+    const { declaration, text } = await pipelineFile({ doc: hooked, waves, spec: { ...spec, hooks: { before: { plan: [{ command: ["./login.sh"] }] } } } });
+    const [dev, , prod] = declaration.stages;
+    expect(dev).not.toHaveProperty("hooks");
+    expect(prod!.hooks).toEqual({ after: { plan: [{ name: "window", command: ["./window.sh"], onFailure: "approve" }], apply: [{ command: ["./smoke.sh"], perRun: true, targets: ["shop/*"] }] } });
+    expect(declaration.defaults?.hooks).toEqual({ before: { plan: [{ command: ["./login.sh"] }] } });
+    expect(text).toContain("./smoke.sh");
+  });
 
   it("hands chant the stage keys as written, approval rules in chant's shape", () => {
     expect(chantEnvironment({ targets: { shop: "prod" }, gate: "always", config: { A: "b" }, approval_rules: { "*": { count: 2 } } })).toEqual({ gate: "always", approval: "pr-review", approval_rules: [{ targets: ["*"], count: 2, notAuthor: true }] });
@@ -232,14 +258,24 @@ describe(".chant/pipeline.ts", () => {
     expect(input.environments?.staging).toMatchObject({ on_verify_fail: "rollback", soak: { duration: "30m" } });
     expect(input.release).toEqual({ cut: true, label: "auto", bin: ["npx", "--no-install", "plywood"] });
     expect(input.recheck).toEqual({ schedule: "*/15 * * * *" });
-    expect(input.defaults).toMatchObject({ op: "pulumi-up", approvals: { preview: true }, replanDependents: ["shop/dev"], holds: { risk: { approveAbove: 0.6 } } });
+    expect(input.defaults).toMatchObject({ op: "pulumi-up", approvals: { preview: true } });
+    expect(input).toMatchObject({ replanDependents: ["shop/dev"], risk: { approve_above: 0.6 } });
     expect(input.defaults).not.toHaveProperty("approvals.quorum");
+    expect(input).not.toHaveProperty("promote");
+    // By default every environment takes a release, whose promote plans again.
+    const byRelease = pipelineInput({ doc: parseConfig(STAGED).doc, waves, spec });
+    expect(byRelease.promote).toEqual({ through: "waves", first: true });
+    expect(byRelease.defaults).not.toHaveProperty("approvals");
   });
 
   it("hands chant each stage's risk and replan_dependents, and chant puts them on the declaration (chant#5425)", async () => {
     expect(pipelineInput({ doc, waves, spec }).environments?.prod).toMatchObject({ replan_dependents: ["shop/prod"], risk: { approve_above: 0.4, approval_rules: [{ targets: ["*"], roles: ["sre"], count: 1, notAuthor: true }] } });
-    expect(chantEnvironment({ risk: { approval_rules: [{ count: 1 }] } }, { risk: { approve_above: 0.6 } })).toMatchObject({ risk: { approve_above: 0.6 }, approval: "pr-review" });
+    expect(chantEnvironment({ risk: { approval_rules: [{ count: 1 }] } })).toMatchObject({ approval: "pr-review" });
     const { declaration } = await pipelineFile({ doc, waves, spec });
+    expect(declaration.defaults).toMatchObject({ replanDependents: ["shop/dev"], holds: { risk: { approveAbove: 0.6 } } });
+    // A stage's risk without approve_above takes the top-level one.
+    const inherits = await pipelineFile({ doc: { ...doc, environments: { ...(doc.environments as object), prod: { risk: { approval_rules: [{ count: 1 }] } } } }, waves, spec });
+    expect(inherits.declaration.stages[2]!.gate?.holds?.risk?.approveAbove).toBe(0.6);
     const prod = (declaration as unknown as { stages: Array<Record<string, unknown>> }).stages[2]!;
     expect(prod).toMatchObject({ replanDependents: ["shop/prod"], gate: { holds: { risk: { approveAbove: 0.4, quorum: [{ targets: ["*"], roles: ["sre"], count: 1, notAuthor: true }] } } } });
   });
@@ -259,7 +295,7 @@ describe(".chant/pipeline.ts", () => {
     expect(checkPipelineFile(dir, text, { command: "plywood ci" }).status).toBe("missing");
     writeFileSync(join(dir, ".chant/pipeline.ts"), text);
     expect(checkPipelineFile(dir, text, { command: "plywood ci" }).status).toBe("current");
-    const changed = await pipelineFile({ doc: parseConfig(STAGED.replace("queue: replace", "queue: replace\n    pause_after_rollback: false")).doc, waves, spec });
+    const changed = await pipelineFile({ doc: parseConfig(`${STAGED.replace("queue: replace", "queue: replace\n    pause_after_rollback: false")}apply: { when: merge }\n`).doc, waves, spec });
     expect(checkPipelineFile(dir, changed.text, { command: "plywood ci" }).status).toBe("stale");
   });
 
@@ -342,6 +378,13 @@ describe("the stage commands", () => {
     expect(await promoteRelease(["--to", "prod", "--urgent"], false, EXIT, io(dir))).toBe(EXIT.failed);
   });
 
+  it("name the stack in plywood's override line, and --sign when approvals are sealed", () => {
+    const words = resolveProductWords(PRODUCT_WORDS);
+    const input = { op: "policy-override", gate: "wave-2", target: "shop/prod", rules: ["tags"] };
+    expect(overrideLine(words, input)).toBe("plywood override shop/prod --rule tags --reason <text>");
+    expect(overrideLine(words, { ...input, sign: true })).toBe("plywood override shop/prod --rule tags --reason <text> --sign");
+  });
+
   it("name plywood's reject line in the words", () => {
     expect(PRODUCT_WORDS.reject).toBe("plywood reject {op} {gate} --plan {digest} --reason {reason} {sign}");
   });
@@ -398,13 +441,47 @@ describe("the merge's waves under approval rules", () => {
     const r = await initAndCheck('approval: ledger\napproval_rules: { "shop/*": { count: 2 } }\n');
     // chant's waves generator refuses the rule too, so init names the waves workflow as failed.
     expect(r.init.files).toContainEqual(expect.objectContaining({ file: ".github/workflows", status: "failed" }));
-    expect(r.waves.map((w) => w.approval)).toEqual(r.waves.map(() => "pull-request"));
+    // The ledger is chant's default, so no wave names it.
+    expect(r.waves.map((w) => w.approval)).toEqual(r.waves.map(() => undefined));
     expect(r.said).toContain("nothing can prove one");
     expect(r.code).toBe(EXIT.failed);
   }, 120_000);
 });
 
-describe("plywood init under promotion, on a repository it set up before", () => {
+describe("the stale marking under promotion with updates on merge (chant#5709)", () => {
+  for (const [forge, pr, first] of [
+    ["github", ".github/workflows/plywood.yml", ".github/workflows/plywood-dev.yml"],
+    ["forgejo", ".forgejo/workflows/plywood.yml", ".forgejo/workflows/plywood-dev.yml"],
+    ["gitlab", ".gitlab/plywood.yml", "plywood-dev.gitlab-ci.yml"],
+  ] as const) {
+    it(`runs once for a merge on ${forge}, in the first stage's workflow`, async () => {
+      setChantProductForTests("reset");
+      const dir = mkdtempSync(join(tmpdir(), "plywood-stale-"));
+      mkdirSync(join(dir, ".git"));
+      writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: yaml\n");
+      for (const s of ["dev", "prod"]) writeFileSync(join(dir, `Pulumi.${s}.yaml`), "config: {}\n");
+      writeFileSync(join(dir, "plywood.yml"), `stacks:\n  shop/dev: { dir: . }\n  shop/prod: { dir: . }\nforge: ${forge}\npromotion: [dev, prod]\napply: { when: merge }\n`);
+      const was = process.cwd();
+      process.chdir(dir);
+      try {
+        const r = await runInit({ bucketCheck: false, dryRun: false, yes: true }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} });
+        expect(r.ok, r.notes.join("\n")).toBe(true);
+      } finally {
+        process.chdir(was);
+      }
+      const read = (f: string) => readFileSync(join(dir, f), "utf8");
+      const mark = "components pr-post --stale";
+      expect(read(first).split(mark)).toHaveLength(2);
+      expect(read(first)).toContain("--env dev");
+      expect(read(pr)).not.toContain(mark);
+      // GitLab reads one root file, whose rules take the push the included file runs on.
+      if (forge === "gitlab") expect(read(pr).slice(0, read(pr).indexOf("\nstages:"))).toContain('$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH');
+      else expect(read(pr)).not.toMatch(/^ {2}push:/m);
+    }, 60_000);
+  }
+});
+
+describe("plywood init under promotion with updates on merge, on a repository it set up before", () => {
   it("writes the first stage's spec the plans job reads, and removes the waves workflow the stage replaces", async () => {
     setChantProductForTests("reset");
     const dir = mkdtempSync(join(tmpdir(), "plywood-stage-spec-"));
@@ -421,7 +498,7 @@ describe("plywood init under promotion, on a repository it set up before", () =>
       const workflows = join(dir, ".forgejo", "workflows");
       expect(readdirSync(workflows)).toEqual(expect.arrayContaining(["pulumi-up.yml", "pulumi-up-plans.yml"]));
 
-      writeFileSync(join(dir, "plywood.yml"), `${yml}promotion: [dev, staging, prod]\n`);
+      writeFileSync(join(dir, "plywood.yml"), `${yml}promotion: [dev, staging, prod]\napply: { when: merge }\n`);
       const after = await init();
       expect(after.ok, after.notes.join("\n")).toBe(true);
       const files = readdirSync(workflows);

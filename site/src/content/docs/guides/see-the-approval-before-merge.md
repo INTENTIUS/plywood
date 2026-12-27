@@ -3,9 +3,13 @@ title: 'See the approval before merge'
 description: 'plywood/approval on the pull request says whether its approval covers every wave.'
 ---
 
-The pull request carries a `plywood/approval` status. It is `pending` while some wave's plans at the head have no approval of the pull request's preview covering them. Once one approval covers them all it is `success` and names the approver. A branch rule that requires the status keeps the merge closed while it is `pending`.
+With `apply: { when: merge, approval: pull-request }`, or `approval: pr-review`, an approval given on the pull request reaches the waves its merge runs. The `plywood/approval` status on the pull request shows how far it reaches. By default each wave asks at its own gate after the merge, and the status is `success`.
 
-`plywood ci` writes the plans workflow that posts it (on GitLab, the `record-plans` and `approval-status` jobs). Each push records the head's plans, and the status is read again on each push and review.
+Under `apply.approval: pull-request`, `approval_rules` and `approvals.involved.exclude` judge the pull request's approvals, so `count: 2` takes two people's approvals of its plans. Set an `approval` key beside the rules; plywood uses `pr-review` for rules without one.
+
+It is `pending` while some wave's plans at the head have no approval of the pull request's preview covering them. Once one approval covers them all it is `success` and names the approver. A branch rule that requires the status keeps the merge closed while it is `pending`.
+
+`plywood ci` writes the plans workflow that posts it (on GitLab, the `record-plans`, `record-plans-write` and `approval-status` jobs). On each push `record-plans` plans the head with a token that reads, logged in with the preview identity when `plywood.yml` sets `identity`. `record-plans-write` then checks out the base commit and records those plans. The status is read again on each push and review.
 
 An approval on the ledger starts no run on the forge, so `plywood approve up` posts the status again itself on the open pull requests into the target branch:
 

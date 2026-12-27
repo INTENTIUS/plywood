@@ -22,31 +22,42 @@
  * Nothing here runs pulumi, plunge or git: chant does.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { chantProduct, type ChantProduct, type ForgeKind, type ProductPipelineJobs } from "./chant-product";
+import { join, resolve } from "node:path";
+import { readDeclarationText, withDeclarationHooks } from "@intentius/chant/components/product-hooks";
+import { GENERATED_MARKER } from "@intentius/chant/discovery/files";
+import type { OpWavesSpec } from "@intentius/chant/op";
+import type { CiResponses, ControlTarget } from "@intentius/chant/product/api";
+import { chantProduct, type ChantProduct, type ForgeKind, type ProductPipelineJobs, type ProductPipelineOptions } from "./chant-product";
 import { toChantSettings, type ChantWaveSummary } from "./chant-config";
-import { DEFAULT_KEY_ENV } from "./config/agents";
-import { approvalOf } from "./config/approval";
+import { approvalOf, wavesApprovalOf } from "./config/approval";
 import { configCheck } from "./config-check";
-import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf } from "./config/apply";
+import { deliveryChange } from "./delivery";
+import { replanJobChange, replanJobOf } from "./config/replan-job";
+import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf, mergeApprovalOf, withMergeApproval } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
-import { controlBuildArgv } from "./config/control";
-import { locksOf } from "./config/locks";
+import { locksOf, previewLocksRefused } from "./config/locks";
+import { reviewIdentityOf } from "./config/review-stacks";
 import { hasActions } from "./config/stacks";
 import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
-import { chantBuildFlags, chantPipelineOptions } from "./images";
-import { writeWorkflow } from "./init/workflow";
+import { chantPipelineOptions, type ChantEngineOptions } from "./images";
+import { componentName } from "./init/render";
+import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
 import { unwrapWavesSpec, wavesEngine, writeWaveJobs } from "./waves-workflow";
 import { writeDriftJobs } from "./drift";
-import { readDeclarationText, withDeclarationHooks } from "./stage-hooks";
+import { requireRefuses } from "./package-trust";
 import { waveMovedLine } from "./refusals";
 import { writeReviewJobs } from "./agents";
-import { writeAgentJobs } from "./agent-jobs";
+import { AGENT_OP, chantAgentOptions, writeAgentJobs } from "./agent-jobs";
+import { agentOf, modelKeysOptions } from "./config/agents";
+import { plywoodCommits, writeCommitJobs } from "./commit-jobs";
+import { commentAllowFor } from "./config/comment-allow";
+import { commitOf } from "./config/drift";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
-import type { AgentSettings } from "./config/agents";
-import { COMMENT_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
+import { beforeMergeRuntime, dropOtherJobsSecrets, prLoopJobOptions, recordPlansLogin, wavesRuntimeOf, withJobSettings, type PrLoopJobOptions } from "./jobs";
+import { AGENT_WORDS, BIN, COMMENT_WORDS, COMMIT_NOTE_WORDS, COMMIT_WORDS, NOTE_SCHEDULE, NOTE_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
+import { jsonLine } from "./envelope";
 
 export interface StageIo {
   out: (s: string) => void;
@@ -65,12 +76,14 @@ export interface StageIo {
  * stage's spec with `pipeline spec --stage`, the first stage cuts the release
  * with `release cut`, and `reject` turns down a release at a stage's gate.
  * `agent` is chant's agent job (`agent prepare`, `agent run`), which the
- * alert, failure and schedule agents' workflows run (plywood#169).
+ * alert, failure and schedule agents' workflows run (plywood#169), and
+ * `commit` its commit job (`commit prepare`, `run` and `land`), with
+ * respond.commit.
  */
-export const CHANT_PASSTHROUGH = ["components", "run", "lock", "unlock", "query", "ledger", "audit-log", "pipeline", "release", "stage", "reject", "agent"] as const;
+export const CHANT_PASSTHROUGH = ["components", "run", "lock", "unlock", "query", "ledger", "audit-log", "pipeline", "release", "stage", "reject", "agent", "commit"] as const;
 
 /** Flags whose next argument is a value, for splitting a command line. */
-const VALUED = new Set(["--base", "--pr", "--forge", "--env", "--output", "-o", "--stack", "--file", "--head", "--gate", "--branch", "--report-url", "--target"]);
+const VALUED = new Set(["--base", "--pr", "--forge", "--env", "--output", "-o", "--stack", "--file", "--head", "--gate", "--branch", "--report-url", "--target", "--member", "--parallelism"]);
 
 /** One flag's value, and the arguments without the flag. */
 export function takeFlag(args: string[], flag: string): { value?: string; rest: string[]; missing: boolean } {
@@ -103,9 +116,28 @@ export async function withChant(_what: string, _table: ExitTable, _io: StageIo, 
 /** A chant verb a generated job runs through the bin: passed to chant unchanged, with plywood's words. */
 export function passthrough(argv: string[], table: ExitTable, io: StageIo): Promise<number> {
   if (argv[0] === "run" && argv[1] === "wave") return runWave(argv, table, io);
-  // chant#5354: the comment jobs record `/plywood reject` under words that map it.
-  const words = argv[0] === "components" && (argv[1] === "pr-comment" || argv[1] === "pr-notes") ? COMMENT_WORDS : PRODUCT_WORDS;
-  return withChant(`${PRODUCT} ${argv[0]}`, table, io, (chant) => chant.runChantInProcess(argv, words));
+  // chant#5354: the comment jobs record `/plywood reject` under words that map it, and the agent's jobs read `/plywood agent` again.
+  const forComments = argv[0] !== "components" ? undefined : argv[1] === "pr-comment" ? COMMENT_WORDS : argv[1] === "pr-notes" ? (argv.includes("--commit-job") ? COMMIT_NOTE_WORDS : NOTE_WORDS) : undefined;
+  const words = argv[0] === "agent" ? AGENT_WORDS : argv[0] === "commit" ? COMMIT_WORDS : (forComments ?? PRODUCT_WORDS);
+  return withChant(`${PRODUCT} ${argv[0]}`, table, io, (chant) => chant.runChantInProcess(argv, argv[0] === "components" ? deliveryWords(io.cwd, words) : words));
+}
+
+/**
+ * `words` as the preview note says them: with `apply.when: release` at `cwd`
+ * a merge updates nothing, and chant's `release` apply mode says so in place
+ * of the waves a merge runs. On merge it says which waves an approval covers
+ * (`apply.approval`). A repository with no readable plywood.yml keeps the
+ * words as they are.
+ */
+function deliveryWords(cwd: string, words: ProductWordsInput): ProductWordsInput {
+  const path = findConfig(cwd);
+  if (!path) return words;
+  try {
+    const { doc } = loadConfig(path);
+    return applyWhenOf(doc) === "release" ? { ...words, applyMode: "release" } : withMergeApproval(words, doc);
+  } catch {
+    return words;
+  }
 }
 
 /**
@@ -162,6 +194,7 @@ export async function check(args: string[], json: boolean, table: ExitTable, io:
   }
   const at = base.value ?? io.env.BASE_SHA;
   if (!at) return usage("check needs --base <rev>, the commit the change is measured from (or BASE_SHA); the hooks are read there, so a change cannot remove its own check", table, io);
+  if (await requireRefuses({ cwd: io.cwd, ...(file.value ? { file: resolve(io.cwd, file.value) } : {}), base: at, env: io.env }, "check", io.err)) return table.failed;
   const targets = positionals(base.rest);
   const output = takeFlag(base.rest, "--output");
   const argv = ["ci", "check", "--base", at, ...targets, ...(output.value ? ["--output", output.value] : []), ...(json ? ["--json"] : [])];
@@ -175,15 +208,15 @@ export async function check(args: string[], json: boolean, table: ExitTable, io:
  * refusal on, and warns until then; plywood prints what chant says.
  */
 export async function quorumFindings(cwd: string): Promise<{ warnings: string[]; refusals: string[] }> {
-  let spec: unknown;
+  let spec: OpWavesSpec | undefined;
   try {
     spec = readWavesSpec(cwd);
   } catch {
     return { warnings: [], refusals: [] };
   }
-  if (!spec || typeof spec !== "object" || !Array.isArray((spec as { waves?: unknown }).waves)) return { warnings: [], refusals: [] };
+  if (!Array.isArray(spec?.waves)) return { warnings: [], refusals: [] };
   const op = await import("@intentius/chant/op");
-  return op.opWavesQuorumFindings(spec as Parameters<typeof op.opWavesQuorumFindings>[0], await op.opWavesProofSourcesAt(cwd));
+  return op.opWavesQuorumFindings(spec, await op.opWavesProofSourcesAt(cwd));
 }
 
 /**
@@ -215,6 +248,7 @@ export async function preview(args: string[], json: boolean, table: ExitTable, i
   const number = pr.value ?? io.env.PR_NUMBER;
   if (!at) return usage("preview needs --base <rev>, the target branch's commit (or BASE_SHA)", table, io);
   if (!number) return usage("preview needs --pr <n>, the pull request its approval is recorded under (or PR_NUMBER)", table, io);
+  if (await requireRefuses({ cwd: io.cwd, base: at, env: io.env }, "preview", io.err)) return table.failed;
   // A --target value is an address, never the stack: keep it out of the positionals.
   const targetValues = new Set(pr.rest.filter((_, i) => pr.rest[i - 1] === "--target"));
   const rest = pr.rest.filter((a) => a !== stack || targetValues.has(a));
@@ -223,7 +257,7 @@ export async function preview(args: string[], json: boolean, table: ExitTable, i
   const env = rest.includes("--env") ? [] : planEnvArgv(io.cwd);
   const argv = ["components", "pr-plan", "--base", at, "--pr", number, ...gate, ...env, ...(stack ? ["--member", stack] : []), ...rest, ...(json ? ["--json"] : [])];
   return withChant(`${PRODUCT} preview`, table, io, async (chant) => {
-    return chant.runChantInProcess(argv, PRODUCT_WORDS);
+    return chant.runChantInProcess(argv, deliveryWords(io.cwd, PRODUCT_WORDS));
   });
 }
 
@@ -239,38 +273,35 @@ function planEnvArgv(cwd: string): string[] {
   }
 }
 
-/** Where `plywood ci` writes the workflow for each forge. */
-export const WORKFLOW_FILE: Readonly<Record<ForgeKind, string>> = {
-  github: ".github/workflows/plywood.yml",
-  forgejo: ".forgejo/workflows/plywood.yml",
-  gitlab: ".gitlab-ci.yml",
-};
+export { WORKFLOW_FILE };
 
-/** The waves spec the merge applies, `.chant/op-waves/pulumi-up.spec.json`, when the repository has one. */
-export function readWavesSpec(cwd: string): unknown {
-  const file = join(cwd, ".chant/op-waves", `${OP_NAME}.spec.json`);
-  return existsSync(file) ? unwrapWavesSpec(JSON.parse(readFileSync(file, "utf8"))) : undefined;
+/** The waves spec the merge applies, `.chant/op-waves/pulumi-up.spec.json`, or a stage's (`plywood-<stage>`), when the repository has one. */
+export function readWavesSpec(cwd: string, name: string = OP_NAME): OpWavesSpec | undefined {
+  const file = join(cwd, ".chant/op-waves", `${name}.spec.json`);
+  return existsSync(file) ? (unwrapWavesSpec(JSON.parse(readFileSync(file, "utf8"))) as OpWavesSpec) : undefined;
 }
 
 /** What the pipeline has jobs for, from plywood.yml and the forge. */
-export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown): { jobs: ChantCommand[]; applyBeforeMerge: boolean; waves: boolean; locks?: "plan" } {
-  const applyBeforeMerge = applyWhenOf(doc) === "pull-request";
-  // chant's lock and unlock jobs are GitHub and Forgejo only.
-  const locks = locksOf(doc).when === "preview" && forge !== "gitlab" ? ("plan" as const) : undefined;
-  // An update before merge applies the pull request's preview in one job, so nothing applies on merge.
-  const onMerge = !applyBeforeMerge && waves !== undefined;
+export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown): { jobs: ChantCommand[]; applyBeforeMerge: boolean; fromRelease?: true; waves: boolean; locks?: "plan" } {
+  const when = applyWhenOf(doc);
+  const applyBeforeMerge = when === "pull-request";
+  // GitLab has no jobs that take locks at the preview, and `plywood ci` refuses the key there (previewLocksRefused).
+  const locks = forge !== "gitlab" && locksOf(doc).when === "preview" ? ("plan" as const) : undefined;
+  // An update before merge applies the pull request's preview in its own jobs, so nothing applies on merge.
+  // From a release (plywood#192) a merge records its preview, and plywood promote runs the waves.
+  const onMerge = when === "merge" && waves !== undefined;
   const jobs: ChantCommand[] = ["plan"];
   if (applyBeforeMerge || onMerge) jobs.push("apply");
   if (locks) jobs.push("lock", "unlock");
-  return { jobs, applyBeforeMerge, waves: onMerge, ...(locks ? { locks } : {}) };
+  return { jobs, applyBeforeMerge, ...(when === "release" ? { fromRelease: true as const } : {}), waves: onMerge, ...(locks ? { locks } : {}) };
 }
 
 /**
  * `plywood ci [--forge github|gitlab|forgejo] [--env <env>] [--output <file>]
  * [--dry-run] [--json]`: the pull request workflow. productPipelineJobs
  * (chant#4550) checks plywood's words against the jobs the pipeline has
- * and names them; chant's generator (`build --components --generate
- * <forge> --pr-loop`) writes the file, run in process with the words, so
+ * and names them; chant's product plan generator writes the file
+ * (chant#5709), with `plywood preview` as the plan job's command, so
  * every line runs `npx --no-install plywood` and answers `/plywood`
  * comments. --dry-run prints the jobs and writes nothing.
  */
@@ -296,33 +327,42 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
   const configured = (config.doc.forge as { kind?: string } | undefined)?.kind;
   const forge = (forgeFlag.value ?? configured ?? "github") as ForgeKind;
   if (!(FORGES as readonly string[]).includes(forge)) return usage(`--forge ${forge} is not one of ${FORGES.join(", ")}`, table, io);
+  const refused = previewLocksRefused(config.doc, forge);
+  if (refused) {
+    io.err(`${path}: ${refused.key} ${refused.message}`);
+    return table.failed;
+  }
   const env = envFlag.value ?? planEnvironment(config.doc);
   const first = promotionOf(config.doc)?.[0];
   if (first !== undefined && env !== first) return usage(`--env ${env}: the pull request jobs plan in ${first}, the first environment of promotion, and a promote carries the release on; leave --env out`, table, io);
   const output = outFlag.value ?? WORKFLOW_FILE[forge];
 
   return withChant(`${PRODUCT} ci`, table, io, async (chant) => {
-    let waves: unknown;
+    let waves: OpWavesSpec | undefined;
     try {
       waves = readWavesSpec(io.cwd);
     } catch (e) {
       return usage(`.chant/op-waves/${OP_NAME}.spec.json: ${(e as Error).message}`, table, io);
     }
+    // A spec an earlier plywood wrote names the pull request's approval on each wave, which chant keeps.
+    if (waves !== undefined && mergeApprovalOf(config.doc) === "per-wave" && waves.waves.some((w) => w.approval === "pull-request")) {
+      waves = perWaveApproval(waves, wavesApprovalOf(config.doc));
+      if (applyWhenOf(config.doc) === "merge") io.err(`${PRODUCT} ci: each wave waits for an approval of its own plan now, and the committed waves took the pull request's; set apply.approval: pull-request to keep that`);
+    }
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
-      waves = withDeclarationHooks(waves, readDeclarationText(io.cwd), io.cwd);
+      waves = withDeclarationHooks(waves, readDeclarationText(io.cwd), io.cwd, STACK_NAMES);
     } catch (e) {
       io.err(`${PRODUCT}: ci.hooks: ${(e as Error).message}`);
       return table.failed;
     }
     // plywood#29: env, pass, parallelism and environments on the waves, and on the pull request jobs with chant#4625.
-    const pipeline = toChantSettings(config).pipeline;
-    const { prJobsFor, withJobSettings } = await import("./jobs");
-    const prJobs = await prJobsFor(pipeline);
-    for (const note of prJobs.notes) io.err(`${PRODUCT}: ${note}`);
-    if (waves !== undefined && pipeline.jobs) {
+    // plywood#14: and the up identity each update job logs in with; under promotion src/pipeline-jobs.ts gives each stage its own.
+    const { pipeline, ci } = toChantSettings(config);
+    const waveIdentity = ci.identity && first === undefined ? { cloud: ci.identity.cloud, env } : undefined;
+    if (waves !== undefined) {
       try {
-        waves = withJobSettings(waves as Record<string, unknown>, pipeline.jobs, forge);
+        waves = withJobSettings(waves, pipeline.jobs, forge, waveIdentity, wavesRuntimeOf(config.doc, ci.identity?.cloud));
       } catch (e) {
         io.err(`${PRODUCT}: ${(e as Error).message}`);
         return table.failed;
@@ -334,8 +374,11 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     let plan: WorkflowPlan;
     try {
       // plywood#48: the image and engine install lines plywood.yml gives, as plywood init passes them.
-      const engine = chantBuildFlags(chantPipelineOptions(pipeline));
-      plan = workflowPlan(chant, config.doc, forge, env, waves, engine, { prJobs, ...(noteControl ? { control: noteControl } : {}) });
+      plan = workflowPlan(chant, config.doc, forge, env, waves, {
+        engine: chantPipelineOptions(pipeline),
+        repository: await repositoryPipeline(io.cwd, forge, env, repositoryUses(config.doc, pipeline.image)),
+        ...(noteControl ? { control: noteControl } : {}),
+      });
     } catch (e) {
       io.err(`${PRODUCT}: ${(e as Error).message}`);
       return table.failed;
@@ -344,13 +387,13 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     for (const note of plan.notes) io.err(`${PRODUCT}: ${note}`);
     // The control repo (plywood#18): the waves spec takes plywood.yml's control, and chant's generator adds the job
     // that tells the control repo how the waves ended (chant#4617).
-    const { wavesControl } = await import("./control");
-    const control = jobs.waves ? await wavesControl(io.cwd) : ({ none: true } as const);
-    if ("error" in control) {
-      io.err(`${PRODUCT}: control: ${control.error}`);
+    const { wavesWithControl } = await import("./control");
+    const controlled = await wavesWithControl(io.cwd, config.doc, jobs);
+    if ("error" in controlled) {
+      io.err(`${PRODUCT}: control: ${controlled.error}`);
       return table.failed;
     }
-    const waveJobs = jobs.waves && "control" in control ? { ...jobs.waves, spec: { ...(jobs.waves.spec as Record<string, unknown>), control: control.control } } : jobs.waves;
+    const waveJobs = controlled.waves;
     // plywood#156: under promotion, .chant/pipeline.ts from plywood.yml, and chant's pipeline workflows in place of the waves workflow.
     const promoted = promotionOf(config.doc) !== undefined;
     const pipelineJobs = async (check: boolean): Promise<number> => {
@@ -364,14 +407,20 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         doc: config.doc,
         settings,
         forge,
-        spec: waveJobs.spec as Record<string, unknown>,
+        spec: waveJobs.spec,
         words: plan.words,
+        ...mergeJobsOf(plan),
+        ...recordJobOf(plan, forge),
         env,
-        ...("control" in control ? { control: control.control } : {}),
+        ...(controlled.control ? { control: controlled.control } : {}),
         check,
         stacks: await repositoryStacks(io.cwd, config.doc, settings),
       }, table, io);
     };
+    // plywood#192: the files written here may deliver otherwise than the committed ones, which is read before any is written.
+    const change = deliveryChange(io.cwd, config.doc);
+    const renamed = replanJobChange(committedWorkflow(io.cwd, forge, output), config.doc);
+    for (const line of [...(change?.lines ?? []), ...(renamed?.lines ?? [])]) io.err(`${PRODUCT} ci: ${line}`);
     if (checkOnly) {
       if (!promoted) {
         io.err(`${PRODUCT} ci --check: plywood.yml sets no promotion, so there is no .chant/pipeline.ts to check`);
@@ -383,186 +432,272 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       forge,
       env,
       output,
-      plan: jobs.plan.command,
-      post: jobs.post.command,
-      ...(jobs.record ? { record: jobs.record.command } : {}),
-      ...(jobs.applyBeforeMerge ? { applyBeforeMerge: jobs.applyBeforeMerge.command } : {}),
+      plan: jobs.productPlan![0]!.command,
+      post: jobs.productPlan![0]!.post.command,
+      ...(jobs.record ? { record: jobs.record.run.command } : {}),
+      // One job for each part: the check, the preview, the gate, the update and its record.
+      ...(jobs.applyBeforeMerge ? { applyBeforeMerge: Object.fromEntries((jobs.applyBeforeMerge.phases ?? []).map((p) => [p.jobName, p.command])) } : {}),
       comments: jobs.comments,
-      ...(jobs.waves ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
-      ...("control" in control ? { control: control.repo } : {}),
+      ...(jobs.waves && !jobs.record ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
+      ...(controlled.repo !== undefined ? { control: controlled.repo } : {}),
+      ...(change ? { delivery: { from: change.from, to: change.to } } : {}),
+      ...(renamed ? { jobNames: { from: renamed.from, to: renamed.to } } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };
-    if (json && dryRun) io.out(JSON.stringify({ command: "ci", ok: true, exitCode: table.done, dryRun, ...summary }));
+    if (json && dryRun) io.out(jsonLine("ci", table.done, { dryRun, ...summary }));
     else if (!json) {
       io.err(`${PRODUCT} ci: ${forge} workflow at ${output}, env ${env}`);
       io.err(`  preview   ${summary.plan}`);
       io.err(`  note      ${summary.post}`);
       if (summary.record) io.err(`  record    ${summary.record}`);
-      if (summary.applyBeforeMerge) io.err(`  up        ${summary.applyBeforeMerge}`);
-      if (plan.jobs.post.control) io.err(`  note      reads the control repo's records first, for the cross-stack edges`);
+      for (const [job, command] of Object.entries(summary.applyBeforeMerge ?? {})) io.err(`  up        ${command} (${job})`);
+      if (jobs.productPlan![0]!.noteControl) io.err(`  note      reads the control repo's records first, for the cross-stack edges`);
       for (const [command, line] of Object.entries(jobs.comments)) io.err(`  comment   ${line} (${command})`);
       for (const job of summary.waves?.jobs ?? []) io.err(`  wave      ${job}`);
-      if (jobs.stale) io.err(`  stale     ${jobs.stale.command} (on each push to the target branch)`);
+      const stale = jobs.stale ?? jobs.waves?.pipeline.staleNotes;
+      if (stale) io.err(`  stale     ${stale.command} (on each push to the target branch)`);
       if (jobs.action) io.err(`  action    ${jobs.action.command} (${jobs.action.comment} <stack> <name>, or a dispatch with inputs ${jobs.action.inputs.member} and ${jobs.action.inputs.action})`);
     }
-    if (!json && "control" in control) io.err(`  control   after the last wave, tells ${control.repo} how the waves ended`);
+    if (!json && controlled.repo !== undefined) io.err(`  control   after ${applyWhenOf(config.doc) === "release" ? "the first environment's promote" : "the last wave"}, tells ${controlled.repo} how the waves ended`);
     if (dryRun) return table.done;
-    // The pull request workflow answers /plywood up only when it updates before merge; the waves run on merge in their own workflow.
-    const written = await writeWorkflow(chant, { root: io.cwd, forge, output, argv: plan.argv, words: plan.prWords });
-    if (!json && written.kept.length) io.err(`  kept your own jobs: ${written.kept.join(", ")}`);
-    if (written.code === table.done) for (const note of writtenNotes(plan, written.file)) io.err(`${PRODUCT}: ${note}`);
-    if (json) io.out(JSON.stringify({ command: "ci", ok: written.code === 0, exitCode: written.code, dryRun, ...summary, status: written.status, kept: written.kept }));
-    if (written.code !== table.done) {
-      if (!json) io.err(`${PRODUCT} ci: chant's generator exited ${written.code} and wrote no ${output}; any file there before is back as it was`);
-      return written.code;
+    /** The workflow files beside the pull request's. */
+    const others = async (): Promise<number> => {
+      const wavesCode = promoted
+        ? await pipelineJobs(false)
+        : waveJobs
+          ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...mergeJobsOf(plan), ...noteScheduleOf(plan), ...recordPlansLogin(waveIdentity, waveJobs.spec) })
+          : table.done;
+      if (wavesCode !== table.done) return wavesCode;
+      // The scheduled drift jobs, when plywood.yml sets drift.schedule (plywood#8).
+      const driftCode = await writeDriftJobs(chant, forge, config.doc, plan.words, table, io, env);
+      if (driftCode !== table.done) return driftCode;
+      // The review agent's jobs, when plywood.yml sets review (plywood#19).
+      const reviewCode = await writeReviewJobs(chant, forge, config.doc, plan.words, table, io);
+      if (reviewCode !== table.done) return reviewCode;
+      // The agent's jobs, when plywood.yml sets agent.comment (plywood#19, chant#4616).
+      const agentCode = await writeAgentJobs(chant, forge, env, config.doc, plan.words, table, io);
+      if (agentCode !== table.done) return agentCode;
+      // The commit jobs, when plywood.yml sets respond.commit (plywood#194).
+      const commitCode = await writeCommitJobs(chant, forge, env, config.doc, plan.words, table, io);
+      if (commitCode !== table.done) return commitCode;
+      // The agents a production alert, a failed update and a schedule start, when plywood.yml sets them (plywood#157, chant#5329, chant#5357).
+      const triggerCode = await writeTriggerAgentJobs(chant, forge, config.doc, plan.words, table, io);
+      if (triggerCode !== table.done) return triggerCode;
+      // The request job when plywood.yml sets templates, and the rollout job when it sets rollouts.schedule (plywood#40, plywood#34).
+      await (await import("./delivery-jobs")).writeDeliveryJobs(forge, config.doc, io);
+      return table.done;
+    };
+    const pullRequest = async (): Promise<number> => {
+      const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: withWrittenWaves(plan.options, waveJobs?.spec) });
+      const code = written.status === "failed" ? table.failed : table.done;
+      if (!json && written.kept.length) io.err(`  kept your own: ${written.kept.join(", ")}`);
+      if (written.root?.notice) io.err(written.root.notice);
+      if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept, ...(written.root ? { root: written.root } : {}) }));
+      if (code !== table.done) io.err(`${PRODUCT} ci: chant's generator wrote no ${output}, and any file there before is as it was: ${written.error}`);
+      return code;
+    };
+    // GitLab's root file admits the pipelines of the files it includes, so it is written after them.
+    const steps = forge === "gitlab" ? [others, pullRequest] : [pullRequest, others];
+    for (const step of steps) {
+      const code = await step();
+      if (code !== table.done) return code;
     }
-    const wavesCode = promoted
-      ? await pipelineJobs(false)
-      : waveJobs
-        ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, wavesEngine(toChantSettings(config).pipeline))
-        : table.done;
-    if (wavesCode !== table.done) return wavesCode;
-    // The scheduled drift jobs, when plywood.yml sets drift.schedule (plywood#8).
-    const driftCode = await writeDriftJobs(chant, forge, config.doc, plan.words, table, io, env);
-    if (driftCode !== table.done) return driftCode;
-    // The review agent's jobs, when plywood.yml sets review (plywood#19).
-    const reviewCode = await writeReviewJobs(chant, forge, config.doc, plan.words, table, io);
-    if (reviewCode !== table.done) return reviewCode;
-    // The agent's jobs, when plywood.yml sets agent.comment (plywood#19, chant#4616).
-    const agentCode = await writeAgentJobs(chant, forge, env, config.doc, plan.words, table, io);
-    if (agentCode !== table.done) return agentCode;
-    // The agents a production alert, a failed update and a schedule start, when plywood.yml sets them (plywood#157, chant#5329, chant#5357).
-    return writeTriggerAgentJobs(chant, forge, config.doc, plan.words, table, io);
+    return table.done;
   });
 }
 
-/** What a workflow is generated from: the jobs chant names for the words, and the build argv (without --output). */
+/** `spec` with each wave that took the pull request's approval on `approval`, or on chant's default, the ledger. */
+function perWaveApproval(spec: OpWavesSpec, approval: ReturnType<typeof wavesApprovalOf>): OpWavesSpec {
+  const { approvals, ...rest } = spec;
+  const { pullRequest: _gate, ...kept } = approvals ?? {};
+  return {
+    ...rest,
+    ...(Object.keys(kept).length ? { approvals: kept } : {}),
+    waves: spec.waves.map((w) => {
+      if (w.approval !== "pull-request") return w;
+      const { approval: _pullRequest, ...wave } = w;
+      return approval ? { ...wave, approval } : wave;
+    }),
+  };
+}
+
+/** How chant matches a hook's `targets` against a wave's stacks: by the component's name, `shop-dev` for `shop/dev`. */
+export const STACK_NAMES = Object.freeze({ nameOf: (stack: string): string => componentName({ key: stack }) });
+
+/** What a workflow is generated from: the jobs chant names for the words, and the options its generator takes. */
 export interface WorkflowPlan {
   jobs: ProductPipelineJobs;
   /** The words for every job, the waves' included. */
   words: ProductWordsInput;
-  /** The words of the pull request workflow: without `/plywood up` unless it updates before merge. */
-  prWords: ProductWordsInput;
-  argv: string[];
+  /** chant's product plan generator's options for the pull request workflow. */
+  options: WorkflowOptions;
   /** What plywood ci says about the jobs plywood.yml asks for, one line each. */
   notes: string[];
-  /** The merge after an update before merge plywood asked chant's generator for (chant#4636). */
-  applyMerge?: { tokenEnv: string; method?: string };
+}
+
+/** The settings of plywood.yml that decide what the repository's declaration is read for. */
+export function repositoryUses(doc: RawConfig, image: string | undefined): NonNullable<Parameters<typeof repositoryPipeline>[3]> {
+  return { applyBeforeMerge: applyWhenOf(doc) === "pull-request", reviewStacks: doc.review_stacks !== undefined, ...(image ? { image } : {}) };
 }
 
 /**
- * Lines about the file chant's generator wrote: the merge after an update
- * before merge when `apply.merge: auto` asked for it and the file carries
- * none, since chant's `build --pr-loop` maps no merge flags before it does.
+ * The jobs beside the waves of a plan that runs them on merge: the stale marking, and the job after each wave that posts `plywood/up` on the merged commit (chant#4987).
+ * With them, on GitLab, the model keys the wave jobs unset.
  */
-export function writtenNotes(plan: Pick<WorkflowPlan, "applyMerge">, file: string): string[] {
-  if (!plan.applyMerge || !existsSync(file) || readFileSync(file, "utf8").includes("--merge-token-env")) return [];
-  return [`apply.merge is auto, and chant's generator wrote the update before merge without the merge, so a person still merges after /${PRODUCT} up in CI; '${PRODUCT} up --pr <n>' run by hand merges`];
+export function mergeJobsOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "staleNotes" | "applyStatus" | "modelKeys"> {
+  const { staleNotes, applyStatus, modelKeys } = plan.jobs.waves?.pipeline ?? {};
+  return { ...(staleNotes ? { staleNotes } : {}), ...(applyStatus ? { applyStatus } : {}), ...(modelKeys ? { modelKeys } : {}) };
+}
+
+/** On GitLab, the note poll's schedule, which the waves' resume job leaves to the poll. */
+export function noteScheduleOf(plan: Pick<WorkflowPlan, "jobs">): Pick<NonNullable<ProductPipelineJobs["waves"]>["pipeline"], "noteSchedule"> {
+  const noteSchedule = plan.jobs.waves?.pipeline.noteSchedule;
+  return noteSchedule ? { noteSchedule } : {};
+}
+
+/** The job that records a merge which updates nothing, as the pull request workflow on `forge` names it. */
+export function recordJobOf(plan: Pick<WorkflowPlan, "jobs" | "options">, forge: ForgeKind): { recordJob?: string } {
+  const name = plan.options.productPlan.recordOnMerge ? plan.jobs.record?.jobName : undefined;
+  const { member } = plan.options;
+  return name === undefined ? {} : { recordJob: forge === "gitlab" && member !== undefined ? `${member}-${name}` : name };
 }
 
 /**
- * The jobs and chant's build argv for plywood.yml on `forge`, shared by
- * `plywood ci` and `plywood init`. productPipelineJobs checks the words
- * against the jobs and throws when they disagree. `extra` goes on the build
- * line (`--image`, `--before-script`, from src/images.ts).
+ * The jobs and chant's generator options for plywood.yml on `forge`, shared
+ * by `plywood ci` and `plywood init`. productPipelineJobs checks the words
+ * against the jobs and throws when they disagree. `repository` is what
+ * chant.workspace.json says (src/init/workflow.ts `repositoryPipeline`), and
+ * `engine` the image and install lines (src/images.ts).
  */
 export function workflowPlan(
   chant: ChantProduct,
   doc: RawConfig,
   forge: ForgeKind,
   env: string,
-  waves: unknown,
-  extra: string[] = [],
-  opts: { control?: unknown; prJobs?: { options: Record<string, unknown>; flags: string[] } } = {},
+  waves: OpWavesSpec | undefined,
+  opts: { control?: ControlTarget; engine?: ChantEngineOptions; repository?: RepositoryPipeline } = {},
 ): WorkflowPlan {
   const shape = pipelineShape(doc, forge, waves);
   const notes: string[] = [];
-  const pipeline = toChantSettings({ doc }).pipeline;
-  // chant#4629: the responses to a refused wave, a failed update and the description.
-  const respond = respondOptions(pipeline, notes);
-  // chant#4636: apply.merge: auto merges after the update before merge.
-  const applyMerge = shape.applyBeforeMerge ? pipeline.applyMerge : undefined;
-  // plywood#39: with actions declared, chant's action job answers /plywood action and a dispatch with stack and action inputs (chant#4654).
-  const actionJob = actionJobFor(doc, forge, notes);
-  const jobsWanted: ChantCommand[] = actionJob ? [...shape.jobs, "action"] : shape.jobs;
-  const words = wordsForJobs(jobsWanted);
-  // chant#4607: apply.requires reaches pr-apply --before-merge as --requires.
-  const requires = shape.applyBeforeMerge ? requiresArgv(chant, doc) : [];
-  const jobs = chant.productPipelineJobs(forge, env, {
+  const { pipeline, ci: declared } = toChantSettings({ doc });
+  const runtime = beforeMergeRuntime(forge, doc, declared.identity?.cloud);
+  const { member, reportUrl, options: repository } = opts.repository ?? { options: {} };
+  // plywood#39: with actions declared, chant's action job answers /plywood action, and a dispatch or a GitLab pipeline with the stack and the action.
+  const actionJob = hasActions(doc);
+  // On GitLab the note poll starts the agent's jobs too, which src/agent-jobs.ts writes to a file of their own.
+  const polled = forge === "gitlab" ? agentOf(doc) : undefined;
+  const pollsAgent = polled?.comment === true;
+  // And the commit job, which src/commit-jobs.ts writes.
+  const pollsCommit = forge === "gitlab" && commitOf(doc);
+  const jobsWanted: ChantCommand[] = [...shape.jobs, ...(actionJob ? ["action" as const] : []), ...(pollsAgent ? ["agent" as const] : []), ...(pollsCommit ? ["commit" as const] : [])];
+  const words = withMergeApproval(wordsForJobs(jobsWanted), doc);
+  const requires = shape.applyBeforeMerge ? requiredChecks(chant, doc) : undefined;
+  const facts = shape.applyBeforeMerge ? applyFailedFacts(pipeline.agent) : undefined;
+  const reviewStacks = doc.review_stacks !== undefined;
+  const allow = commentAllowFor(doc, "preview", ...(pollsAgent ? ["agent" as const] : []), ...(pollsCommit ? ["commit" as const] : []));
+  const options: WorkflowOptions = {
     words,
-    ...(shape.applyBeforeMerge ? { applyBeforeMerge: true } : {}),
+    ...repository,
+    ...(member !== undefined ? { member } : {}),
+    productPlan: {
+      command: [
+        BIN, "preview", "--output", "{output}", "--no-status", "--env", env,
+        ...(member !== undefined ? ["--member", member] : []),
+        ...(reportUrl !== undefined ? ["--report-url", JSON.stringify(reportUrl)] : []),
+        "{flags}",
+      ].join(" "),
+      // chant#4620: `/plywood preview` previews the pull request again, with the flags the comment gives.
+      replan: { flags: true },
+      record: true,
+      // A merge that updates nothing records its preview; with waves on merge the waves record.
+      ...(!shape.applyBeforeMerge && !shape.waves ? { recordOnMerge: true } : {}),
+      jobNames: previewJobNames(doc, forge, member),
+      ...(member !== undefined ? { workflow: `chant-pr.${member}.${env}` } : {}),
+      // plywood#51: Forgejo cancels an older run of the same workflow and branch. A group per pull request keeps that to
+      // previews; an update of a review stack runs to its end.
+      ...(forge === "forgejo" ? { concurrency: { cancelInProgress: !reviewStacks } } : {}),
+    },
+    ...(member !== undefined
+      ? {
+          header: [
+            // chant's marker, read by code; the two lines after it are for the reader.
+            `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`,
+            "# This file is yours, generated from plywood.yml.",
+            "# The next `plywood ci` rewrites the generated jobs, so change plywood.yml and keep jobs of your own beside them.",
+          ],
+        }
+      : {}),
+    ...(shape.waves ? { waves, applyStatus: true } : {}),
     ...(shape.locks ? { locks: shape.locks } : {}),
-    ...(shape.waves ? { waves } : {}),
-    ...(requires.length ? { applyRequires: requires[1]!.split(",") } : {}),
-    // chant#4620: `/plywood preview` previews the pull request again.
-    previewComment: true,
-    // chant#4619: the note job's read of the control repo comes back as post.control.
+    // chant#4607, chant#4636, chant#5399: an update before merge asks apply.requires, merges after it under
+    // apply.merge: auto, and records a failed update for agent.apply-failed, as a wave job does. It runs on apply.runtime's machine when set.
+    ...(shape.applyBeforeMerge ? { applyBeforeMerge: true } : {}),
+    ...(runtime ? { applyRuntime: runtime } : {}),
+    ...(requires ? { applyRequires: requires } : {}),
+    ...(shape.applyBeforeMerge && pipeline.applyMerge ? { applyMerge: pipeline.applyMerge } : {}),
+    ...(facts ? { agentFacts: { triggers: ["apply-failed" as const], ...facts } } : {}),
+    // Review stacks (plywood#15): chant's pr-env jobs, and when one of them takes the up identity.
+    ...(reviewStacks ? { prEnvironment: true, prEnvironmentIdentity: reviewIdentityOf(doc) } : {}),
+    // chant#4619: the note job reads the control repo's records.
     ...(opts.control !== undefined ? { control: { target: opts.control } } : {}),
     // plywood#29: runners, env, pass and parallelism on the pull request jobs, with chant#4625 (src/jobs.ts).
-    ...(opts.prJobs?.options ?? {}),
+    ...prLoopJobOptions(pipeline.jobs, pipeline.runner),
     // chant#4628: the note names the target commit it was previewed against, and a push marks older notes stale.
     staleNotes: true,
-    ...respond.options,
-    ...(applyMerge ? { applyMerge } : {}),
+    // chant#4629: the responses to a refused wave, a failed update and the description.
+    ...respondOptions(pipeline, notes),
     ...(actionJob ? { actionJob: true } : {}),
+    // comment_allow: who may preview again from a comment, checked before the job checks anything out. The note poll
+    // answers /plywood agent as well, so it takes that list beside this one.
+    ...(allow ? { commentAllow: allow } : {}),
+    ...(pollsAgent ? { agent: { name: AGENT_OP, ...chantAgentOptions(polled, doc) } } : {}),
+    ...(pollsCommit ? { commits: plywoodCommits(doc) } : {}),
     // chant#4785: GitLab starts no pipeline on a note, so a scheduled note-commands job answers the comments.
-    ...(forge === "gitlab" ? { noteCommands: true } : {}),
+    ...(forge === "gitlab" ? { noteCommands: true, noteCommandsJob: { schedule: { ...NOTE_SCHEDULE } } } : {}),
     // chant#4870, #4869: plywood.yml evidence, the runner identity the plan and policy checks are signed with.
     // chant#4964: with evidence, the check job signs the check hooks and the ref gate job sets chant/ref-gate.
-    ...(pipeline.evidence ? { evidence: pipeline.evidence, checkJob: true, refGateStatus: true } : {}),
-  });
-  const prWords = shape.applyBeforeMerge ? words : wordsForJobs(jobsWanted.filter((j) => j !== "apply"));
-  const argv = [
-    "build", ".", "--components", "--generate", forge, "--pr-loop", "--env", env, "--gate", jobs.words.prGate,
-    ...(shape.applyBeforeMerge ? ["--apply-before-merge", ...requires] : []),
-    ...(applyMerge ? applyMergeArgv(applyMerge) : []),
-    // chant#5399: the update before merge records a failed update for agent.apply-failed, as a wave job does.
-    ...(shape.applyBeforeMerge ? agentFactsArgv(pipeline.agent) : []),
-    ...respond.argv,
-    "--preview-comment",
-    "--stale-notes",
-    ...(actionJob ? ["--action-job"] : []),
-    ...(forge === "gitlab" ? ["--note-commands"] : []),
-    // Review stacks (plywood#15): chant's pr-env jobs.
-    ...(doc.review_stacks !== undefined ? ["--pr-env"] : []),
-    ...(opts.prJobs?.flags ?? []),
-    // chant#4964: a member's pull request pipeline signs plan:<member> and policy:<member> in its note job.
-    ...(pipeline.evidence ? evidenceBuildArgv(pipeline.evidence) : []),
-    // chant#4772: the control repo, so the note job the build writes reads its records (plywood#28).
-    ...(opts.control !== undefined ? controlBuildArgv(doc, (opts.control as { member: string }).member) : []),
-    ...extra,
-  ];
-  return { jobs, words, prWords, argv, notes, ...(applyMerge ? { applyMerge } : {}) };
+    ...(pipeline.evidence ? { evidence: pipeline.evidence, refGateStatus: true } : {}),
+    // The check hooks run in a job of their own on every pull request; with evidence it signs each one that passed (chant#4964).
+    checkJob: true,
+    // GitLab hands a CI/CD variable to every job, so chant has each job that runs the merge request's code unset the model keys.
+    ...modelKeysOptions(doc, forge),
+    ...(opts.engine?.image ? { image: opts.engine.image } : {}),
+    ...withDrops(repository.engineSetup, opts.engine?.beforeScript ?? [], dropOtherJobsSecrets(forge, doc, member !== undefined ? `${member}-` : "")),
+  };
+  const { image: _image, beforeScript: _lines, header: _header, ...asked } = options;
+  // Under apply.when: release chant names the waves' spec for the pipeline, and no job of this workflow runs them.
+  const jobs = chant.productPipelineJobs(forge, env, { ...asked, ...(shape.fromRelease && waves ? { waves, applyMode: "release" as const } : {}) });
+  return { jobs, words, options: promotionOf(doc) && shape.waves ? withoutWaves(options, jobsWanted) : options, notes };
 }
 
-/** What plywood ci says when plywood.yml declares actions on GitLab. */
-export const ACTIONS_NOT_ON_GITLAB =
-  "plywood.yml declares actions, and chant's GitLab pipeline has no action job: GitLab has no dispatch with inputs, and the note-commands job answers no /plywood action; run 'plywood action <stack> <name>' from a pipeline of your own";
-
-/** Whether the workflow gets chant's action job: actions declared, GitHub or Forgejo, `notes` says why not. */
-export function actionJobFor(doc: RawConfig, forge: ForgeKind, notes: string[]): boolean {
-  if (!hasActions(doc)) return false;
-  if (forge === "gitlab") return (notes.push(ACTIONS_NOT_ON_GITLAB), false);
-  return true;
+/** The setup lines with `drops` in front of the first that runs: chant's image runs the engine's before the others, and an image of plywood.yml's own runs those alone. */
+function withDrops(engineSetup: readonly string[] | undefined, beforeScript: readonly string[], drops: readonly string[]): Pick<WorkflowOptions, "engineSetup" | "beforeScript"> {
+  if (engineSetup?.length) return { engineSetup: [...drops, ...engineSetup], ...(beforeScript.length ? { beforeScript: [...beforeScript] } : {}) };
+  const lines = [...drops, ...beforeScript];
+  return lines.length ? { beforeScript: lines } : {};
 }
 
-/** `chant build --pr-loop`'s runner identity, check job and ref gate status job for plywood.yml `evidence` (chant#4964). */
-export function evidenceBuildArgv(e: { runnerKeySecret?: string; identity?: "oidc"; audience?: string }): string[] {
-  const identity = e.identity === "oidc"
-    ? ["--evidence-identity", "oidc", ...(e.audience ? ["--evidence-audience", e.audience] : [])]
-    : ["--evidence-runner-key-secret", e.runnerKeySecret!];
-  return [...identity, "--check-job", "--ref-gate-status"];
+/**
+ * The pull request workflow's options under promotion, where chant's pipeline
+ * generator writes the merge's jobs from .chant/pipeline.ts, the stale marking
+ * among them (`mergeWorkflow`, {@link mergeJobsOf}). With no waves of its own
+ * the pull request workflow answers no `/plywood up`.
+ */
+function withoutWaves(options: WorkflowOptions, jobs: readonly ChantCommand[]): WorkflowOptions {
+  const { waves: _waves, applyStatus: _status, ...rest } = options;
+  return { ...rest, productPlan: { ...rest.productPlan, mergeWorkflow: true }, words: wordsForJobs(jobs.filter((j) => j !== "apply")) };
 }
 
-/** `chant build --pr-loop --agent-facts apply-failed [--agent-facts-key-env <secret>]` for agent.apply-failed (chant#5399). */
-export function agentFactsArgv(agent: AgentSettings | undefined): string[] {
-  const facts = applyFailedFacts(agent);
-  return facts ? ["--agent-facts", "apply-failed", ...(facts.relayKeyEnv ? ["--agent-facts-key-env", facts.relayKeyEnv] : [])] : [];
-}
-
-/** `pr-apply --merge auto` and its token variable and method (chant#4636). */
-export function applyMergeArgv(m: { tokenEnv: string; method?: string }): string[] {
-  return ["--merge", "auto", "--merge-token-env", m.tokenEnv, ...(m.method ? ["--merge-method", m.method] : [])];
+/**
+ * The preview jobs' names, which a repository's branch protection may ask
+ * for: `replan_job`'s and its note job's, and on GitLab, for a project at
+ * the repository's root, each name after the member's.
+ */
+function previewJobNames(doc: RawConfig, forge: ForgeKind, member: string | undefined): NonNullable<NonNullable<ProductPipelineOptions["productPlan"]>["jobNames"]> {
+  const name = replanJobOf(doc);
+  const again = { replan: name, replanNote: `${name}-note` };
+  if (forge !== "gitlab" || member === undefined) return again;
+  return Object.fromEntries(Object.entries({ plan: "plan", note: "plan-note", ...again }).map(([job, name]) => [job, `${member}-${name}`]));
 }
 
 /** chant's responses at their defaults (`CI_RESPOND_DEFAULTS`), in chant's event order; `--respond` lists only the others. */
@@ -572,72 +707,51 @@ export const CHANT_RESPOND_DEFAULTS: Readonly<Record<string, string>> = Object.f
 export const DECIDE_LEFT_OFF = "decide is set and respond.description is not check, so plywood leaves the decide service off the pull request jobs";
 
 /**
- * chant's `respond` and `decide` for plywood.yml's respond keys (chant#4629),
- * and the `build --pr-loop` flags that carry them into the pull request jobs.
- * chant puts the waves' part on the waves spec, which plywood writes. The
- * build takes `--respond <list>` and, only with `description=check`,
- * `--decide-backend` and `--decide-model`; chant refuses the decide flags
- * without the check, so plywood leaves them off then and says so, as its
- * config check warns.
+ * chant's `respond`, `decide` and `waveSummary` for plywood.yml's respond
+ * keys (chant#4629). chant refuses the decide service without the description
+ * check, so plywood leaves it off then and says so, as its config check
+ * warns.
  */
 export function respondOptions(
-  pipeline: { respond?: Record<string, string>; decide?: { backend: string; model: string }; waveSummary?: ChantWaveSummary },
+  pipeline: { respond?: CiResponses; decide?: { backend: string; model: string }; waveSummary?: ChantWaveSummary },
   notes: string[],
-): { options: { respond?: Record<string, string>; decide?: { backend: string; model: string }; waveSummary?: ChantWaveSummary }; argv: string[] } {
+): { respond?: CiResponses; decide?: { backend: string; model: string }; waveSummary?: ChantWaveSummary } {
   const r = pipeline.respond;
   if (pipeline.decide && r?.description !== "check") notes.push(DECIDE_LEFT_OFF);
-  if (!r || Object.keys(r).length === 0) return { options: {}, argv: [] };
-  const keys = Object.keys(r).map((e) => e.replace("-", "_"));
-  const responses = { ...r };
-  const check = responses.description === "check";
-  const decide = check ? pipeline.decide : undefined;
-  if (check && !decide) {
+  if (!r || Object.keys(r).length === 0) return {};
+  const responses: CiResponses = { ...r };
+  const decide = responses.description === "check" ? pipeline.decide : undefined;
+  if (responses.description === "check" && !decide) {
     // chant refuses description=check without its service; plywood's config check makes this an error first.
     delete responses.description;
     notes.push("respond.description is check and decide names no backend and model, so the description check is left off");
   }
-  // chant#5335: with `summary` the waves' jobs carry the model's settings and key; chant fills what is left out.
-  const summary = responses["wave-refused"] === "summary" ? { waveSummary: { ...(pipeline.waveSummary ?? {}) } } : {};
-  const options = { respond: responses, ...(decide ? { decide: { ...decide } } : {}), ...summary };
-  return { options, argv: [...respondArgv(responses, decide), ...waveSummaryArgv(summary.waveSummary)] };
+  return {
+    respond: responses,
+    ...(decide ? { decide: { ...decide } } : {}),
+    // chant#5335: with `summary` a wave job after the merge carries the model's settings and key, and before a merge
+    // `apply-model` does, apart from the job that runs the pull request's code. chant fills what is left out.
+    ...(responses["wave-refused"] === "summary" ? { waveSummary: { ...(pipeline.waveSummary ?? {}) } } : {}),
+  };
 }
 
-/**
- * `--wave-summary <field>=<value>` for each setting of the refused-wave
- * summary (chant#5399), which the pull request apply job carries as the
- * waves' jobs do. The model's key is always named, so the job holds it when
- * plywood.yml sets no other key. Empty when the summary is off.
- */
-export function waveSummaryArgv(settings: ChantWaveSummary | undefined): string[] {
-  if (settings === undefined) return [];
-  const all: Record<string, string | number> = { ...settings, keyEnv: settings.keyEnv ?? DEFAULT_KEY_ENV };
-  return Object.entries(all).flatMap(([field, value]) => ["--wave-summary", `${field}=${value}`]);
-}
-
-/**
- * `--respond <list>` for the responses away from chant's defaults, and the
- * decide flags with `description=check` only (chant's `prLoopFlagsProblem`
- * refuses them otherwise).
- */
-export function respondArgv(responses: Readonly<Record<string, string>>, decide: { backend: string; model: string } | undefined): string[] {
-  const list = Object.keys(CHANT_RESPOND_DEFAULTS)
-    .filter((e) => responses[e] !== undefined && responses[e] !== CHANT_RESPOND_DEFAULTS[e])
-    .map((e) => `${e}=${responses[e]}`)
-    .join(",");
-  const check = responses.description === "check" && decide !== undefined;
-  return [...(list ? ["--respond", list] : []), ...(check ? ["--decide-backend", decide.backend, "--decide-model", decide.model] : [])];
-}
-
-/**
- * `--requires <list>` for `pr-apply --before-merge` and the build that writes
- * its job (chant#4607), when plywood.yml's apply.requires names fewer than
- * the four checks. Empty otherwise: all four are chant's default.
- */
-export function requiresArgv(chant: ChantProduct, doc: RawConfig): string[] {
+/** The checks an update before merge asks (chant#4607), when plywood.yml's apply.requires names fewer than chant's four, its default. */
+function requiredChecks(chant: ChantProduct, doc: RawConfig): NonNullable<ProductPipelineOptions["applyRequires"]> | undefined {
   const listed = applyRequiresOf(doc);
-  if (listed.length === APPLY_REQUIRES.length) return [];
+  if (listed.length === APPLY_REQUIRES.length) return undefined;
   const parsed = chant.parseRequiresList(listed);
-  return "checks" in parsed ? ["--requires", parsed.checks.join(",")] : [];
+  return "checks" in parsed ? parsed.checks : undefined;
+}
+
+/** `--requires <list>` for `pr-apply --before-merge`, or nothing when all four checks are asked. */
+export function requiresArgv(chant: ChantProduct, doc: RawConfig): string[] {
+  const checks = requiredChecks(chant, doc);
+  return checks ? ["--requires", checks.join(",")] : [];
+}
+
+/** `pr-apply --merge auto` and its token variable and method (chant#4636). */
+export function applyMergeArgv(m: { tokenEnv: string; method?: string }): string[] {
+  return ["--merge", "auto", "--merge-token-env", m.tokenEnv, ...(m.method ? ["--merge-method", m.method] : [])];
 }
 
 export function usage(message: string, table: ExitTable, io: StageIo): number {

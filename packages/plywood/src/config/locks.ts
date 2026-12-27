@@ -1,8 +1,8 @@
 /**
  * `locks`: when a pull request takes its locks and what one lock covers.
  *
- *   locks.when preview (default)  ci.locks plan    from the first preview (plywood#2 ruling)
- *   locks.when up                 ci.locks apply   from an update before merge or a /plywood lock comment
+ *   locks.when up (default)       ci.locks apply   when an update runs
+ *   locks.when preview            ci.locks plan    from the first preview, with the /plywood lock and unlock comments
  *   locks.grain resource           ci.lockGrain resource  one lock per resource URN
  *   locks.grain stack              ci.lockGrain target    one lock per stack
  *   locks.grain absent (default)   no ci.lockGrain        each stack's engine decides:
@@ -22,14 +22,17 @@
  * plywood.yml sets `locks.grain`, and refuses `resource` on a stack it knows
  * runs stock Pulumi.
  */
+import { productDefault } from "@intentius/chant/product/defaults";
 import { engineOf, type Engine } from "./engine";
 import { stacksOf } from "./stacks";
 import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
+import type { ForgeKind } from "../chant-product";
 import type { ChantCiLocks, ChantLockGrain } from "../chant-config";
 
 export const LOCKS_WHEN = ["preview", "up"] as const;
 export type LocksWhen = (typeof LOCKS_WHEN)[number];
-export const DEFAULT_LOCKS_WHEN: LocksWhen = "preview";
+/** When locks are taken where plywood.yml does not say: chant's default for every CI product, whose stages plywood names preview and up. */
+export const defaultLocksWhen = (): LocksWhen => (productDefault<"plan" | "apply">("config.locks.when", "plywood") === "plan" ? "preview" : "up");
 
 export const LOCK_GRAINS = ["resource", "stack"] as const;
 export type LockGrain = (typeof LOCK_GRAINS)[number];
@@ -50,9 +53,18 @@ export const LOCK_GRAIN_OF: Readonly<Record<LockGrain, ChantLockGrain>> = { reso
 export function locksOf(doc: RawConfig): { when: LocksWhen; grain?: LockGrain } {
   const l = isObject(doc.locks) ? doc.locks : {};
   return {
-    when: l.when === "up" ? "up" : DEFAULT_LOCKS_WHEN,
+    when: LOCKS_WHEN.find((w) => w === l.when) ?? defaultLocksWhen(),
     ...(l.grain === "stack" || l.grain === "resource" ? { grain: l.grain } : {}),
   };
+}
+
+/** Why a merge request takes no locks at its preview on GitLab. */
+const NO_GITLAB_PREVIEW_LOCKS = "GitLab runs no pipeline from the target branch when a merge request opens or closes, so no job there can take a merge request's locks at its preview and free them";
+
+/** The refusal of `locks.when: preview` on GitLab, or undefined. */
+export function previewLocksRefused(doc: RawConfig, forge: ForgeKind | undefined): ConfigProblem | undefined {
+  if (forge !== "gitlab" || locksOf(doc).when !== "preview") return undefined;
+  return error("locks.when", `is preview and the forge is GitLab. ${NO_GITLAB_PREVIEW_LOCKS}. Set locks.when: up, and an update takes the locks while it runs`);
 }
 
 /** The stacks plywood.yml puts on stock Pulumi: `engine: pulumi`, with no plunge backend of their own. */
@@ -70,7 +82,7 @@ export const locks: ConfigGroup = {
       type: "object",
       additionalProperties: false,
       properties: {
-        when: { type: "string", enum: [...LOCKS_WHEN], default: DEFAULT_LOCKS_WHEN, description: "preview, from the first preview, or up, from an update before merge or a /plywood lock comment." },
+        when: { type: "string", enum: [...LOCKS_WHEN], default: defaultLocksWhen(), description: "up, when an update runs, or preview, from the first preview. An update before merge holds them until the pull request merges or closes." },
         grain: { type: "string", enum: [...LOCK_GRAINS], description: "resource, one lock per resource, or stack, one lock per stack. Absent, resource on plunge and stack on stock Pulumi." },
       },
     },

@@ -1,13 +1,16 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { auditArgv, auditMember, auditTable } from "../src/audit";
 import { toChantSettings } from "../src/chant-config";
+import { setChantProductForTests, type ChantProduct } from "../src/chant-product";
 import { chantNotifyOf } from "../src/config/observe";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { wavesSpec } from "../src/init/render";
 import { CHANT_PASSTHROUGH } from "../src/stages";
-import { telemetryEnv } from "../src/telemetry";
+import { applyTelemetry, telemetryEnv } from "../src/telemetry";
+import { fakeOf } from "./fake-of";
 
 const errors = (text: string) => checkConfig(parseConfig(text)).filter((p) => p.severity === "error");
 
@@ -19,10 +22,21 @@ describe("notify", () => {
   });
 
   it("refuses a URL in place of a variable, an unsigned webhook, an unknown event and no channel", () => {
-    expect(errors("notify: { slack: { webhook: https://hooks.slack.com/x } }")[0]!.key).toBe("notify.slack.webhook");
-    expect(errors("notify: { webhook: { url: HOOK_URL } }").map((p) => p.key)).toEqual(["notify.webhook.key"]);
-    expect(errors("notify: { slack: { webhook: S }, on: [deployed] }")[0]!.key).toBe("notify.on");
+    expect(errors("notify: { slack: { webhook: https://hooks.slack.com/x } }")[0]!.key).toBe("notify.slack");
+    expect(errors("notify: { webhook: { url: HOOK_URL } }").map((p) => p.key)).toEqual(["notify.webhook_key"]);
+    expect(errors("notify: { slack: { webhook: S }, on: [deployed] }")[0]!.key).toBe("notify.events");
     expect(errors("notify: { on: [drift] }")[0]!.key).toBe("notify");
+  });
+
+  it("names the relay as Teams mentions it, in the card chant writes", async () => {
+    const notify = chantNotifyOf(parseConfig("notify: { teams: TEAMS_URL, relay_key: RELAY_KEY, relay_name: plywood relay }").doc);
+    expect(notify).toEqual({ teams: "TEAMS_URL", relay: "RELAY_KEY", relayName: "plywood relay" });
+    const { notifyConfigProblem } = await import("@intentius/chant/notify");
+    expect(notifyConfigProblem(notify, "notify")).toBeUndefined();
+    const keys = (yml: string): string[] => errors(yml).map((p) => `${p.key} ${p.message}`);
+    expect(keys("notify: { teams: T, relay_name: plywood }")[0]).toContain("needs notify.relay_key");
+    expect(keys("notify: { slack: S, relay_key: K, relay_name: plywood }")[0]).toContain("needs notify.teams");
+    for (const name of ["@plywood", "a<b>", " plywood", "x".repeat(81)]) expect(keys(`notify: { teams: T, relay_key: K, relay_name: "${name}" }`)[0], name).toContain("one line of at most 80 characters");
   });
 
   it("goes into the waves spec, where chant's op waves send it", () => {
@@ -47,6 +61,40 @@ describe("telemetry", () => {
 
   it("refuses a credential in the endpoint", () => {
     expect(errors("telemetry: { endpoint: https://user:pw@otel.acme:4318 }")[0]!.key).toBe("telemetry.endpoint");
+  });
+
+  it("takes a trace_url holding {trace_id}, and gives it to the exporter that links each wave's trace", async () => {
+    const at = "https://tempo.acme.internal/trace/{trace_id}";
+    expect(errors(`telemetry: { endpoint: https://a:4318, trace_url: "${at}" }`)).toEqual([]);
+    for (const bad of ["https://tempo.acme.internal/trace", "tempo/{trace_id}"]) expect(errors(`telemetry: { trace_url: "${bad}" }`)[0]!.key).toBe("telemetry.trace_url");
+
+    const cwd = mkdtempSync(join(tmpdir(), "plywood-telemetry-"));
+    writeFileSync(join(cwd, "plywood.yml"), `telemetry: { endpoint: "http://127.0.0.1:4318", trace_url: "${at}" }\n`);
+    const given: unknown[] = [];
+    setChantProductForTests(fakeOf<ChantProduct>({ configureOtlp: (o) => (given.push(o), undefined) }));
+    try {
+      const env = {};
+      await applyTelemetry(cwd, env);
+      expect(given).toEqual([{ prefix: "plywood", env, traceUrl: at }]);
+    } finally {
+      setChantProductForTests("reset");
+    }
+  });
+
+  it("gives the preview's note job plywood.yml's trace_url, with an endpoint or without one", async () => {
+    // The note job runs chant's `components pr-post`, which links the trace a report names with this template.
+    const { activeTraceUrl, resetOtlp } = await import("@intentius/chant/otlp");
+    const at = "https://tempo.acme.internal/trace/{trace_id}";
+    try {
+      for (const endpoint of ["", 'endpoint: "http://127.0.0.1:4318", ']) {
+        const cwd = mkdtempSync(join(tmpdir(), "plywood-telemetry-"));
+        writeFileSync(join(cwd, "plywood.yml"), `telemetry: { ${endpoint}trace_url: "${at}" }\n`);
+        await applyTelemetry(cwd, {});
+        expect(activeTraceUrl({})).toBe(at);
+      }
+    } finally {
+      resetOtlp();
+    }
   });
 
   /**
@@ -74,7 +122,7 @@ describe("telemetry", () => {
 describe("reports", () => {
   it("is chant's ci.reportUrl, on s3, gs, az and file", () => {
     expect(toChantSettings(parseConfig("reports: { url: s3://acme-reports/plywood }")).ci.reportUrl).toBe("s3://acme-reports/plywood");
-    expect(errors("reports: { url: https://x }")[0]!.key).toBe("reports.url");
+    expect(errors("reports: { url: https://x }")[0]!.key).toBe("reports.bucket");
     expect(checkConfig(parseConfig("reports: { bucket: gs://acme/plywood }"))).toEqual([]);
   });
 });

@@ -32,7 +32,7 @@ async function generated(forge: "github" | "forgejo" | "gitlab", yml?: string): 
   if (yml !== undefined) writeFileSync(join(dir, "plywood.yml"), yml);
   const was = process.cwd();
   process.chdir(dir);
-  const r = await runInit({ env: "production", bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} }).finally(() => process.chdir(was));
+  const r = await runInit({ preset: "merge", env: "production", bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, { cwd: dir, env: {}, out: () => {}, err: () => {} }).finally(() => process.chdir(was));
   expect(r.ok, JSON.stringify([r.notes, r.files])).toBe(true);
   const out: Record<string, string> = {};
   for (const sub of [".github/workflows", ".forgejo/workflows", ".chant/op-waves", "."]) {
@@ -55,9 +55,25 @@ describe.runIf(real !== undefined)("approvals.preview is off when plywood.yml sa
       const files = await generated(forge, NO_PREVIEW);
       expect(files[".chant/op-waves/pulumi-up.spec.json"], forge).not.toContain('"preview"');
       const waves = files[forge === "github" ? ".github/workflows/pulumi-up.yml" : forge === "forgejo" ? ".forgejo/workflows/pulumi-up.yml" : "pulumi-up.gitlab-ci.yml"]!;
-      // chant's inline check-job script reads E.GITHUB_TOKEN; the env key is what plywood would write.
-      expect(waves, forge).not.toMatch(/GITHUB_TOKEN:/);
+      // chant's inline check-job script reads E.GITHUB_TOKEN; the env key is what plywood would write. The stale-notes job marks notes, so it has its own.
+      const blocks = forge === "gitlab" ? [waves] : ["wave-1-dev", "wave-2-prod"].map((job) => jobBlock(waves, job));
+      for (const block of blocks) {
+        expect(block.length, forge).toBeGreaterThan(0);
+        expect(block, forge).not.toMatch(/GITHUB_TOKEN:/);
+      }
     }
+  }, 120_000);
+});
+
+describe.runIf(real !== undefined)("apply.approval: pull-request with rules that leave out the change's author", () => {
+  const rules = (notAuthor: boolean): string => `${NO_PREVIEW}approval: ledger\napply: { when: merge, approval: pull-request }\napproval_rules: { "*": { count: 2, not_author: ${notAuthor} } }\n`;
+
+  it.each(["github", "forgejo"] as const)("on %s, each wave has a token that reads the merged pull request, with no preview check", async (forge) => {
+    const waves = (await generated(forge, rules(true)))[`.${forge}/workflows/pulumi-up.yml`]!;
+    if (forge === "github") expect(waves).toMatch(/^permissions:\n(?:  .*\n)*  pull-requests: read\n/m);
+    for (const job of ["wave-1-dev", "wave-2-prod"]) expect(jobBlock(waves, job), job).toMatch(/GITHUB_TOKEN: '\${{ github\.token }}'/);
+    const counted = (await generated(forge, rules(false)))[`.${forge}/workflows/pulumi-up.yml`]!;
+    for (const job of ["wave-1-dev", "wave-2-prod"]) expect(jobBlock(counted, job), job).not.toMatch(/GITHUB_TOKEN:/);
   }, 120_000);
 });
 

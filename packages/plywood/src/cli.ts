@@ -14,9 +14,13 @@
  * Every command takes `--json`, which prints one JSON object on stdout in
  * place of the text.
  */
+import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
+import { productDefault } from "@intentius/chant/product/defaults";
+import { lookupConfig } from "./config/index";
 import { configCheck } from "./config-check";
-import { EXIT, type ExitTable } from "./exit-codes";
+import { EXIT, exitLines, type ExitTable } from "./exit-codes";
 import { action } from "./actions";
+import { request, templates } from "./app-templates";
 import { audit } from "./audit";
 import { mcp } from "./agents";
 import { drift } from "./drift";
@@ -25,16 +29,21 @@ import { notify } from "./notify";
 import { guard } from "./guard";
 import { configIdentities, forgeCheck } from "./identities";
 import { control } from "./control";
+import { checkoutReads } from "./sharing";
 import { applyTelemetry } from "./telemetry";
-import { init, type InitIo } from "./init";
+import { importSettings, init, type InitIo } from "./init";
+import { packages, release } from "./packages";
+import { rollout } from "./rollout";
+import { query } from "./query";
 import { CHANT_PASSTHROUGH, check, ci, passthrough, preview, type StageIo } from "./stages";
 import { tipById, tipLines, TIPS } from "./tips";
 import { approve, override, resume, up } from "./up";
 import { upgrade } from "./upgrade";
 import { viewCommand } from "./view";
-import { cancelStack, exportStack, moveStack, promoteRelease, rollbackStack } from "./stack-ops";
+import { moveStack, promoteRelease, rollbackStack, stackState } from "./stack-ops";
 import { stageCommand } from "./stage-commands";
-import { PRODUCT, TAGLINE, VERBS, type Verb } from "./words";
+import { PRODUCT, PRODUCT_WORDS, TAGLINE, VERBS, type Verb } from "./words";
+import { jsonLine } from "./envelope";
 
 declare const __PLYWOOD_VERSION__: string | undefined;
 
@@ -63,9 +72,11 @@ export function helpText(): string {
     "",
     "Setup:",
     "  init [--preset <name>] [--gate <when>] [--engine pulumi|plunge] [--forge <kind>]",
-    "       [--env <env>] [--from <source>[=<file>]] [--no-bucket-check] [--dry-run] [--yes]",
+    "       [--env <env>] [--no-bucket-check] [--dry-run] [--yes]",
     "                                                      plywood.yml, the stacks and the workflow, from the repository",
-    "                                                      --from reads pulumi-actions, deployments, spacelift or env0 settings",
+    "                                                      --preset is release, merge, before-merge or approve-all",
+    "  import <source> [<file>...]                         init, with plywood.yml read from another pipeline's settings:",
+    "                                                      pulumi-actions, deployments, spacelift or env0; it takes init's flags",
     "  init --print-prompt                                 the prompt that has a coding agent set plywood up",
   "  upgrade [<version>] [--chant <version>] [--forge <kind>] [--env <env>] [--no-install] [--dry-run]",
   "                                                      move plywood and chant to a release, install, and write the workflow again",
@@ -76,7 +87,7 @@ export function helpText(): string {
     "                                                      preview the stacks the change reaches; --forge posts the note",
     "  ci [--forge <kind>] [--env <env>] [--output <file>] [--dry-run]",
     "                                                      write the pull request workflow; with promotion, .chant/pipeline.ts",
-    "                                                      and the pipeline's waves and promote workflows",
+    "                                                      and the workflows that cut a release and promote it",
     "  ci --check                                          whether .chant/pipeline.ts is what plywood.yml writes",
     "  tips [<id>]                                         the tips a preview can name",
     "  up [--wave <k>] [--decide | --share <i> | --group <name>]",
@@ -87,18 +98,21 @@ export function helpText(): string {
     "                                                      read each stack against the cloud; --forge keeps one issue per stack",
     "",
     "Approvals:",
-    "  approve <gate> --plan <digest> [--pr <n>] [--yes]   approve up (a pull request), review (its review stack) or wave-<k>;",
+    "  approve <gate> --plan <digest> [--pr <n>] [--yes]   approve up (a pull request) or wave-<k>;",
     "                                                      up finds its pull request from the digest when --pr is left out",
     "    [--forge <kind>] [--branch <b>]                   then post plywood/approval again on the open pull requests into <b>",
+    "  approve ephemeral --pr <n> --plan <digest>          approve the update of a pull request's review stack",
+    "  approve [--dry-run]                                 with no gate, the wave or environment that waits; --dry-run records nothing",
     "  override <stack> --rule <id>... --reason <text>     override a policy denial, spent once its update runs",
     "",
     "Stack operations (each waits for a second person's approval):",
-    "  export <stack> --out <file> [--version <v>]         the stack's export, or one version of it, to a file on your machine",
-    "  cancel <stack> [--lock <id>]                        release a stuck stack lock; on file:// it reads the id",
+    "  state export <stack> --out <file> [--version <v>]   the stack's export, or one version of it, to a file on your machine",
+    "  state unlock <stack> [--lock <id>]                  release a stuck stack lock; on file:// it reads the id",
     "  move <urn>... --from <stack> --to <stack>           move resources; both stacks preview no change",
     "  move <stack> --onto plunge                          adopt the stacks onto plunge (plywood.adopt.op.ts)",
-    "  promote --to <env> [--release <name>] [--from <env>] [--allow-skip]",
-    "                                                      carry a release to the next environment of promotion, behind its gate",
+    "  promote --to <env> [--release <name>] [--from <env>] [--allow-skip] [--checkout-release]",
+    "                                                      carry a release to the next environment of promotion, behind its gate;",
+    "                                                      --checkout-release runs its waves on the commit the release was cut from",
     "  promote --to <env> --release <name> --urgent --reason <text>",
     "                                                      pass the stage's gate on its urgent rule",
     "  reject <op> <gate> --plan <digest> --reason <text> [--sign]",
@@ -109,19 +123,40 @@ export function helpText(): string {
     "                                                      preview a release's program, then update behind its gate",
     "  action <stack> <name> [--anew]                      run an action plywood.yml declares: replace its command resource",
     "",
+    "Packages:",
+    "  release publish <release> [--yes] [--dry-run]       publish the release's files; with packages.publish, then write the release catalog",
+    "  packages [--registry <url>]                         the packages the catalog lists, with each version's status",
+    "  packages deprecate <package> <version> --reason <text> [--use <version>]",
+    "  packages yank <package> <version> --reason <text> [--use <version>]",
+    "  packages restore <package> <version>                make a deprecated or yanked version active again",
+    "  packages consumers [--check]                        write the versions this repository's projects pin to .chant/packages.json",
+    "  templates [<template>] [--registry <url>]           the templates the catalog lists, or one with its inputs",
+    "  templates apps [--template <t>] [--registry <url>]  the apps made from templates, and the upgrade each has",
+    "  request <template> --name <app> [--app <existing app>] [--version <v>] [--input <name>=<value>]...",
+    "          [--inputs-file <file>] [--registry <url>] [--dry-run]",
+    "                                                      open the pull request that adds the app",
+    "  rollout <package> [<version>] [--from <v>] [--apply]",
+    "                                                      move a package's version as one pull request per wave; a dry run without --apply",
+    "  rollout --continue [--apply]                        the next step of every open rollout, then the releases rollouts.watch follows",
+    "",
     "Ledger:",
     "  audit [approvals|updates|runs|review-stacks] [--stack <s>] [--since <t>] [--where <f>=<v>]...",
     "                                                      the workspace ledger's rows, as chant ledger reads them",
-    "  query \"<sql>\"                                      SQL over the ledger's tables (chant query)",
+    "  audit record [--check] [--bucket <url>] [--config <path>]",
+    "                                                      build the audit record and store it in the reports bucket;",
+    "                                                      --check says whether the stored one is complete and writes nothing",
+    "  query <table> [--where <f>=<v>]... [--since <t>] [--at <rev>] [--config <path>]",
+    "                                                      one table's rows: a ledger table, or audit, the stored audit record",
+    "  query --sql \"<sql>\" [--config <path>]               SQL over the ledger's tables (chant query)",
     "  audit-log unrecorded --audit-log aws[:<region>] --op pulumi-up --since <time>",
     "                                                      the cloud writes no recorded update made (chant's audit-log)",
-    "  estate [--report-url <url>] [--prefix <p>] [--fail-overdue]",
+    "  estate [--bucket <url>] [--prefix <p>] [--fail-overdue]",
     "                                                      the estate page, overdue drift checks and delivery metrics",
     "  notify relay                                        receive Approve clicks from Slack and Teams and record them",
     "",
     "Control repo:",
     "  control init [--forge <kind>]                       in the control repo: the workflow that runs each repository's dependents",
-    "  control put <host/owner/name>|defaults [--approver <glob>=<role>[:<n>]]... [--pin <tool>=<v>]... [--file <yml>]",
+    "  control put <host/owner/name>|defaults [--approver <glob>=<role>[:<n>]]... [--pin <tool>=<v>]... [--settings <yml>]",
     "                                                      one entry's approvers and pins, on the control repo's ledger",
     "  control import <yml> | list | retire <host/owner/name>",
     "  control reconcile [--apply] [--project <key>]       each repository's plywood.yml from its entry, as a pull request",
@@ -129,49 +164,95 @@ export function helpText(): string {
     "",
     "Agents:",
     "  mcp [--report-url <url>] [--propose]                chant's read-only MCP server over stdio, with plywood's read tools;",
-    "                                                      --propose adds request_from_template, which refuses until Pulumi templates exist",
+    "                                                      --propose adds propose, request_plan and request_from_template, which open a pull request or ask for a preview",
     "  guard check <command line>                          whether the agent guard refuses a command",
     "  guard install [--dir <d>]                           the Claude Code hook and the pulumi and plunge wrappers",
     "",
     "View:",
-    "  view [--export <dir>] [--port <n>] [--no-open]      the stacks as one graph in behold, at the version this plywood pins",
+    "  view [--export <dir> [--publish]] [--port <n>] [--no-open]",
+    "                                                      the stacks as one graph in behold, at the version this plywood pins; --publish uploads the export to reports.bucket",
     "",
     "Config:",
-    "  config check [--file <path>]  check plywood.yml and print the settings in force",
-    "  config identities [--file <path>] [--env <env>]",
-    "                                the preview and up identity each stack takes, per cloud",
-    "  forge check [--env <env>] [--forge <kind>] [--repo <owner/name>] [--branch <b>] [--require-clouds]",
+    "  config check [--config <path>]",
+    "                                check plywood.yml and print the settings in force",
+    "  config identities [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>]",
+    "                                the preview and up identity each stack takes, per cloud, and the trust each needs",
+    "  forge check [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>]",
+    "              [--require-clouds]",
     "                                the identities next to the forge, cloud and Pulumi Cloud setup",
     "",
     "Options:",
     "  --json     print one JSON object on stdout",
     "  --help     show this help",
     "  --version  print the version",
+    "",
+    "Exit codes:",
+    ...exitLines(),
   ].join("\n");
+}
+
+/**
+ * The older spellings plywood reads, from chant's alias table: `export`,
+ * `cancel` and `init --from`, `estate --report-url`, `control put --file`,
+ * and `--file` and `--branch` on `config check`, `config identities` and
+ * `forge check`. Each prints one line that names the new one.
+ * `approve review` is read in `approve`, which knows whether promotion has a
+ * stage named `review` (src/up.ts).
+ */
+// chant fills the names with the plan and apply stages' words, the two plywood sets.
+const OLDER_NAMES: readonly ProductNameAlias[] = productAliases(PRODUCT, PRODUCT_WORDS as unknown as Parameters<typeof productAliases>[1]).filter((a) => !a.name.startsWith("approve "));
+
+/**
+ * The commands that print no `using` line for a plywood.yml above the
+ * directory: `init`, `import` and `config` name the file in their output,
+ * `upgrade` names each file it moves a pin in, `tips` and `guard` read none,
+ * and `mcp` is a server that finds the file on each call. `view` reads it
+ * with `--publish` alone.
+ */
+const NAMES_ITS_OWN_CONFIG: readonly string[] = ["init", "import", "config", "tips", "upgrade", "mcp", "guard"];
+
+/** The commands beside plywood's stages and chant's own that read plywood.yml. */
+const READS_CONFIG: readonly string[] = ["action", "audit", "ci", "control", "estate", "forge", "move", "notify", "packages", "pause", "promote", "request", "resume", "rollback", "rollout", "state", "templates", "view"];
+
+/** chant's line for a command that reads a plywood.yml from a directory above `cwd`; undefined when it is in `cwd`, named with a flag, or not read. */
+function configAbove(args: readonly string[], cwd: string): string | undefined {
+  const verb = args[0]!;
+  const reads = VERBS.some((v) => v.verb === verb) || (CHANT_PASSTHROUGH as readonly string[]).includes(verb) || READS_CONFIG.includes(verb);
+  if (!reads || NAMES_ITS_OWN_CONFIG.includes(verb) || args.includes("--config") || (verb === "estate" && args.includes("--file"))) return undefined;
+  if (verb === "view" && !args.includes("--publish")) return undefined;
+  return lookupConfig(cwd)?.notice;
 }
 
 /** Runs one command line (without the node and script arguments) and returns its exit code. */
 export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const table = EXIT;
   const json = argv.includes("--json");
-  const args = argv.filter((a) => a !== "--json");
+  // The aliases see --json, since `audit record --json` is an older line that reads; last, so the command comes first.
+  const older = rewriteProductArgv([...argv.filter((a) => a !== "--json"), ...(json ? ["--json"] : [])], OLDER_NAMES);
+  const notices = older.notices;
+  const args = older.argv.filter((a) => a !== "--json");
+  for (const n of notices) io.err(`${PRODUCT}: ${n}`);
   const verb = args[0];
-  const emit = (envelope: Record<string, unknown>, text: string, toErr = false): void => {
-    if (json) io.out(JSON.stringify(envelope));
+  const emit: Emit = (command, code, fields, text, toErr = false) => {
+    if (json) io.out(jsonLine(command, code, fields));
     else (toErr ? io.err : io.out)(text);
   };
 
   if (verb === undefined || verb === "--help" || verb === "-h" || verb === "help") {
-    emit({ command: "help", ok: true, exitCode: table.done, verbs: VERBS }, helpText());
-    return table.done;
+    // Asked for, the help is the answer. With no command nothing was asked, and a script that lost its arguments must not pass.
+    const code = verb === undefined ? productDefault<number>("exit.no arguments", PRODUCT)! : table.done;
+    emit("help", code, { verbs: VERBS }, helpText());
+    return code;
   }
   if (verb === "--version" || verb === "-v") {
-    emit({ command: "version", ok: true, exitCode: table.done, version: VERSION, exitCodes: "chant" }, VERSION);
+    emit("version", table.done, { version: VERSION, exitCodes: "chant" }, VERSION);
     return table.done;
   }
   const stageIo: StageIo = { out: io.out, err: io.err, cwd: process.cwd(), env: process.env };
   // plywood.yml's telemetry as chant's OTEL_* variables, before the first call into chant (plywood#20).
-  if (verb !== "config" && verb !== "init" && verb !== "tips" && verb !== "upgrade" && verb !== "view") await applyTelemetry(stageIo.cwd, stageIo.env);
+  if (verb !== "config" && verb !== "init" && verb !== "import" && verb !== "tips" && verb !== "upgrade" && verb !== "view") await applyTelemetry(stageIo.cwd, stageIo.env);
+  const above = configAbove(args, stageIo.cwd);
+  if (above !== undefined) io.err(above);
   if (verb === "audit") return audit(args.slice(1), json, table, stageIo);
   if (verb === "config" && args[1] === "identities") return configIdentities(args.slice(2), json, table, stageIo);
   if (verb === "config") return config(args.slice(1), table, emit);
@@ -179,10 +260,10 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   if (verb === "estate") return estate(args.slice(1), json, table, stageIo);
   if (verb === "notify") return notify(args.slice(1), json, table, stageIo);
   if (verb === "control") return control(args.slice(1), json, table, stageIo);
-  if (verb === "init") {
+  if (verb === "init" || verb === "import") {
     const interactive = !json && !args.includes("--yes") && !args.includes("-y") && process.stdin.isTTY === true && process.stderr.isTTY === true;
     const initIo: InitIo = interactive ? { ...stageIo, ask: askOnTerminal } : stageIo;
-    return init(args.slice(1), json, table, initIo);
+    return (verb === "import" ? importSettings : init)(args.slice(1), json, table, initIo);
   }
   if (verb === "view") return viewCommand(args.slice(1), stageIo.cwd, io.err);
   if (verb === "upgrade") return upgrade(args.slice(1), json, table, stageIo);
@@ -195,8 +276,7 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   if (verb === "pause") return stageCommand("pause", args.slice(1), json, table, stageIo);
   if (verb === "approve") return approve(args.slice(1), json, table, stageIo);
   if (verb === "override") return override(args.slice(1), json, table, stageIo);
-  if (verb === "export") return exportStack(args.slice(1), json, table, stageIo);
-  if (verb === "cancel") return cancelStack(args.slice(1), json, table, stageIo);
+  if (verb === "state") return stackState(args.slice(1), json, table, stageIo);
   if (verb === "move") return moveStack(args.slice(1), json, table, stageIo);
   if (verb === "rollback") return rollbackStack(args.slice(1), json, table, stageIo);
   if (verb === "promote") return promoteRelease(args.slice(1), json, table, stageIo);
@@ -209,13 +289,19 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
     const sub = args[1];
     return sub === undefined || sub.startsWith("-") ? ci(args.slice(1), json, table, stageIo) : passthrough(argv, table, stageIo);
   }
+  if (verb === "release") return release(argv, table, stageIo);
+  if (verb === "packages") return packages(args.slice(1), json, table, stageIo);
+  if (verb === "templates") return templates(args.slice(1), json, table, stageIo);
+  if (verb === "request") return request(args.slice(1), json, table, stageIo);
+  if (verb === "rollout") return rollout(args.slice(1), json, table, stageIo);
+  if (verb === "query") return query(args.slice(1), json, table, stageIo);
   if ((CHANT_PASSTHROUGH as readonly string[]).includes(verb)) return passthrough(argv, table, stageIo);
   if (verb === "tips") return tips(args[1], table, emit);
   const known = VERBS.find((v) => v.verb === verb);
   if (!known) {
     // A usage error is chant's `failed`, 1 (chant#4553 ruling C).
     const message = `unknown command '${verb}'. Run '${PRODUCT} --help' for the commands.`;
-    emit({ command: verb, ok: false, exitCode: table.failed, error: message }, `${PRODUCT}: ${message}`, true);
+    emit(verb, table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }
   return notBuilt(known.verb, table.failed, emit);
@@ -241,10 +327,10 @@ async function askOnTerminal(question: string, choices: readonly string[], fallb
 function notBuilt(
   verb: Verb,
   code: number,
-  emit: (envelope: Record<string, unknown>, text: string, toErr?: boolean) => void,
+  emit: Emit,
 ): number {
   const message = `${PRODUCT} ${verb} is not built yet.`;
-  emit({ command: verb, ok: false, exitCode: code, error: message }, `${PRODUCT}: ${message}`, true);
+  emit(verb, code, { error: message }, `${PRODUCT}: ${message}`, true);
   return code;
 }
 
@@ -253,28 +339,28 @@ function tips(id: string | undefined, table: ExitTable, emit: Emit): number {
   const chosen = id === undefined ? TIPS : [tipById(id)].filter((t) => t !== undefined);
   if (chosen.length === 0) {
     const message = `no tip '${id}'. The tips are ${TIPS.map((t) => t.id).join(", ")}.`;
-    emit({ command: "tips", ok: false, exitCode: table.failed, error: message }, `${PRODUCT}: ${message}`, true);
+    emit("tips", table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }
-  emit({ command: "tips", ok: true, exitCode: table.done, tips: chosen }, tipLines(chosen).join("\n"));
+  emit("tips", table.done, { tips: chosen }, tipLines(chosen).join("\n"));
   return table.done;
 }
 
-type Emit = (envelope: Record<string, unknown>, text: string, toErr?: boolean) => void;
+type Emit = (command: string, code: number, fields: object, text: string, toErr?: boolean) => void;
 
-/** `plywood config check [--file <path>]`. A config with an error exits with chant's `failed`. */
-function config(args: string[], table: ExitTable, emit: Emit): number {
+/** `plywood config check [--config <path>]`. A config with an error exits with chant's `failed`. */
+async function config(args: string[], table: ExitTable, emit: Emit): Promise<number> {
   const [sub, ...rest] = args;
   const command = `config ${sub ?? ""}`.trim();
-  const fileAt = rest.indexOf("--file");
+  const fileAt = rest.indexOf("--config");
   const file = fileAt >= 0 ? rest[fileAt + 1] : undefined;
   if (sub !== "check" || (fileAt >= 0 && !file)) {
-    const message = sub !== "check" ? `unknown config command '${sub ?? ""}'. Run '${PRODUCT} config check' or '${PRODUCT} config identities'.` : "--file takes a path";
-    emit({ command, ok: false, exitCode: table.failed, error: message }, `${PRODUCT}: ${message}`, true);
+    const message = sub !== "check" ? `unknown config command '${sub ?? ""}'. Run '${PRODUCT} config check' or '${PRODUCT} config identities'.` : "--config takes a path";
+    emit(command, table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }
-  const r = configCheck(process.cwd(), file);
+  const r = configCheck(process.cwd(), file, await checkoutReads(process.cwd(), file));
   const code = r.ok ? table.done : table.failed;
-  emit({ command, ok: r.ok, exitCode: code, ...r.envelope }, r.lines.join("\n"), !r.ok);
+  emit(command, code, r.envelope, r.lines.join("\n"), !r.ok);
   return code;
 }

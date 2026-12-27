@@ -33,6 +33,8 @@
  * A stack glob is chant's target glob over `project/stack`: `*` stays within
  * one segment, so `shop/*` is every shop stack and `**` every stack.
  */
+import type { CloudIdentityDeclaration } from "@intentius/chant/ci-identity";
+import type { CloudIdentityRule } from "@intentius/chant/product/api";
 import { error, isObject, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type JsonSchema, type RawConfig } from "./types";
 
 export const IDENTITY_CLOUDS = ["aws", "gcp", "azure", "pulumi"] as const;
@@ -67,17 +69,11 @@ export interface StageIdentityRule {
   environments?: string[];
 }
 
-/** One rule of chant's `ci.identity.cloud.<cloud>.rules` (`CloudIdentityRule`). */
-export interface ChantIdentityRule {
-  environments?: string[];
-  targets?: string[];
-  plan: string;
-  apply: string;
-}
+export type { CloudIdentityRule as ChantIdentityRule } from "@intentius/chant/product/api";
 
 /** chant's `ci.identity` as plywood writes it. */
 export interface ChantIdentitySettings {
-  cloud: Partial<Record<IdentityCloud, Record<string, unknown> & { rules: ChantIdentityRule[] }>>;
+  cloud: CloudIdentityDeclaration;
 }
 
 const PULUMI_TOKEN = /^(?:(?:team|user):[^\s:]+|organization|organization:admin)$/;
@@ -112,7 +108,7 @@ export function identityClouds(doc: RawConfig): IdentityCloud[] {
 }
 
 /** One plywood rule as chant's. */
-export function chantRule(r: StageIdentityRule): ChantIdentityRule {
+export function chantRule(r: StageIdentityRule): CloudIdentityRule {
   return {
     ...(r.environments?.length ? { environments: [...r.environments] } : {}),
     ...(r.glob === undefined || EVERY_STACK.has(r.glob) ? {} : { targets: [r.glob] }),
@@ -136,7 +132,7 @@ export function chantIdentityOf(doc: RawConfig): ChantIdentitySettings | undefin
   const clouds = identityClouds(doc);
   if (clouds.length === 0) return undefined;
   const block = isObject(doc.identity) ? doc.identity : {};
-  const cloud: ChantIdentitySettings["cloud"] = {};
+  const cloud: Record<string, unknown> = {};
   for (const c of clouds) {
     const settings: Record<string, unknown> = {};
     if (c === "pulumi") {
@@ -150,7 +146,8 @@ export function chantIdentityOf(doc: RawConfig): ChantIdentitySettings | undefin
     }
     cloud[c] = { ...settings, rules: identityRules(doc, c).map(chantRule) };
   }
-  return { cloud };
+  // Built from CLOUD_SETTINGS; the group's check requires each cloud's own settings (REQUIRED) and their types.
+  return { cloud: cloud as CloudIdentityDeclaration };
 }
 
 /** The identity `stack` takes for each cloud and stage, first match wins as chant reads it. `match` is chant's target glob. */

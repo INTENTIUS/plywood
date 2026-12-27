@@ -5,7 +5,8 @@
  * apart from the golden, which renders the workflow with the installed chant
  * when it has the action job.
  */
-import { CHANT_DEFAULTS } from "./chant-defaults";
+import { renderWorkflow, repositoryPipeline } from "../src/init/workflow";
+import { CHANT_DEFAULTS, productPipelineJobs } from "./chant-defaults";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,8 +19,9 @@ import { checkConfig, parseConfig } from "../src/config/index";
 import { plywoodMcpTools } from "../src/agents";
 import { EXIT } from "../src/exit-codes";
 import { setChantStackOpsForTests } from "../src/stack-ops";
-import { ACTIONS_NOT_ON_GITLAB, ci, workflowPlan, type StageIo } from "../src/stages";
-import { PRODUCT_WORDS, wordsForJobs } from "../src/words";
+import { ci, workflowPlan, type StageIo } from "../src/stages";
+import { COMMENT_WORDS, PRODUCT_WORDS, wordsForJobs } from "../src/words";
+import { fakeOf } from "./fake-of";
 
 const T = EXIT;
 const ROTATE = "urn:pulumi:prod-us::shop::command:local:Command::rotate";
@@ -77,18 +79,11 @@ function fakeLexicon(preview: Array<{ op: string; urn: string }> = [{ op: "repla
 function fakeChant() {
   const pipelines: ProductPipelineOptions[] = [];
   const calls: string[][] = [];
-  const api: ChantProduct = {
+  const api: ChantProduct = fakeOf<ChantProduct>({
     assertProductWords: (w) => w as never,
-    productPipelineJobs: (_forge, _env, options) => {
+    productPipelineJobs: (forge, env, options) => {
       pipelines.push(options);
-      const words = options.words as typeof PRODUCT_WORDS;
-      return {
-        words: { ...words, stages: { ...words.stages } },
-        plan: { jobName: "plan", command: "npx --no-install plywood components pr-plan --gate up" },
-        post: { command: "npx --no-install plywood components pr-post" },
-        comments: {},
-        ...(options.actionJob ? { action: { jobName: "action", comment: "/plywood action", inputs: { member: "stack", action: "action" }, command: "npx --no-install plywood action --from-event" } } : {}),
-      };
+      return productPipelineJobs(forge, env, options);
     },
     approveLine: () => "",
     ...CHANT_DEFAULTS,
@@ -109,7 +104,7 @@ function fakeChant() {
       }
       return env.CHANT_ACTION_MEMBER && env.CHANT_ACTION ? { kind: "action", member: env.CHANT_ACTION_MEMBER, address: env.CHANT_ACTION, from: "dispatch" } : { kind: "refused", reason: "a dispatched action names a stack and an action" };
     },
-  };
+  });
   return { api, pipelines, calls };
 }
 
@@ -126,12 +121,12 @@ describe("plywood.yml's actions", () => {
     const bad = join(repo(), "bad.yml");
     writeFileSync(bad, "stacks:\n  app/prod:\n    actions:\n      - name: rotate\n        urn: urn:pulumi:prod::app::aws:s3/bucket:Bucket::b\n");
     const lines: string[] = [];
-    expect(await main(["config", "check", "--file", bad], { out: (s) => lines.push(s), err: (s) => lines.push(s) })).toBe(1);
+    expect(await main(["config", "check", "--config", bad], { out: (s) => lines.push(s), err: (s) => lines.push(s) })).toBe(1);
     expect(lines.join("\n")).toContain("stacks.app/prod.actions[0].urn");
     expect(lines.join("\n")).toContain("aws:s3/bucket:Bucket");
     const good = join(repo(), "good.yml");
     writeFileSync(good, "stacks:\n  app/prod:\n    actions:\n      - name: rotate\n        urn: urn:pulumi:prod::app::command:local:Command::rotate\n");
-    expect(await main(["config", "check", "--file", good], silent)).toBe(0);
+    expect(await main(["config", "check", "--config", good], silent)).toBe(0);
   });
 
   it("refuses a duplicate name, a bad name, a URN on another stack, and a key it does not know", () => {
@@ -247,18 +242,55 @@ describe("the action job in the pipeline (chant#4654)", () => {
     expect(await ci(["--forge", "github"], false, T, o)).toBe(0);
     expect(chant.pipelines[0]!.actionJob).toBe(true);
     expect((chant.pipelines[0]!.words as typeof PRODUCT_WORDS).commands).toMatchObject({ action: "action" });
-    expect(chant.calls[0]).toContain("--action-job");
+    expect(readFileSync(join(o.cwd, ".github/workflows/plywood.yml"), "utf8")).toContain("npx --no-install plywood action --from-event");
     expect(o.stderr.join("\n")).toContain("action    npx --no-install plywood action --from-event");
   });
 
-  it("leaves it out with no actions, and on GitLab, saying why", () => {
+  it("leaves it out with no actions, and asks for it on every forge with them", () => {
     const doc = parseConfig(YML).doc;
     const plain = workflowPlan(fakeChant().api, parseConfig("stacks:\n  shop/dev: {}\n").doc, "github", "production", undefined);
-    expect(plain.argv).not.toContain("--action-job");
+    expect(plain.options.actionJob).toBeUndefined();
     expect(plain.words.commands).not.toHaveProperty("action");
-    const gitlab = workflowPlan(fakeChant().api, doc, "gitlab", "production", undefined);
-    expect(gitlab.argv).not.toContain("--action-job");
-    expect(gitlab.notes).toContain(ACTIONS_NOT_ON_GITLAB);
+    for (const forge of ["github", "forgejo", "gitlab"] as const) {
+      const plan = workflowPlan(fakeChant().api, doc, forge, "production", undefined);
+      expect(plan.options.actionJob, forge).toBe(true);
+      expect(plan.words.commands, forge).toMatchObject({ action: "action" });
+      expect(plan.notes, forge).toEqual([]);
+    }
+  });
+
+  it("on GitLab a note starts the job by its variables, from the note-commands job (chant#5709)", async () => {
+    setChantProductForTests("reset");
+    const plan = workflowPlan((await chantProduct())!, parseConfig(YML).doc, "gitlab", "production", undefined);
+    const yml = await renderWorkflow("gitlab", "production", plan.options);
+    expect(yml).toMatch(/\naction:\n {2}stage: action\n/);
+    expect(yml).toContain("$CHANT_ACTION_MEMBER && $CHANT_ACTION");
+    expect(yml).toContain("npx --no-install plywood action --from-event");
+    expect(yml).toContain("--action-job");
+  });
+
+  it("on GitLab the requester is the author of the note, which chant reads from GitLab again (chant#5709)", async () => {
+    setChantProductForTests("reset");
+    const { actionRequester } = await import("@intentius/chant/ci-note-commands");
+    const { resolveProductWords } = await import("@intentius/chant/ci-product-words");
+    const plan = workflowPlan((await chantProduct())!, parseConfig(YML).doc, "gitlab", "production", undefined);
+    const yml = await renderWorkflow("gitlab", "production", plan.options);
+    expect(yml).toContain('CHANT_ACTION_BY="$(npx --no-install plywood components pr-notes --forge gitlab --requester)" || exit 1');
+    expect(yml).toContain('export GITLAB_USER_LOGIN="$CHANT_ACTION_BY"');
+
+    const now = new Date("2026-12-01T12:00:00Z");
+    const written = { id: 7, author: "alice", body: "/plywood action shop/prod-us rotate", created: "2026-12-01T11:55:00Z", updated: "2026-12-01T11:55:00Z" };
+    // GITLAB_USER_LOGIN is the owner of the token the note-commands job polls with.
+    const env = { GITLAB_USER_LOGIN: "poll-bot", CHANT_ACTION_PR: "3", CHANT_ACTION_NOTE: "7", CHANT_ACTION_MEMBER: "shop/prod-us", CHANT_ACTION: "rotate" };
+    const asked = (note: object | undefined, words: Parameters<typeof resolveProductWords>[0] = COMMENT_WORDS) =>
+      actionRequester({ words: resolveProductWords(words), env, now, reads: () => ({ pullRequestNotes: async () => (note ? [note] : []) }) as never });
+    expect(await asked(written)).toEqual({ login: "alice" });
+    // The words with no action command name nobody, so the comment jobs' words carry it.
+    expect(await asked(written, PRODUCT_WORDS)).toHaveProperty("refused");
+    expect(await asked(undefined)).toHaveProperty("refused");
+    expect(await asked({ ...written, system: true })).toHaveProperty("refused");
+    expect(await asked({ ...written, updated: "2026-12-01T11:59:00Z" })).toHaveProperty("refused");
+    expect(await asked({ ...written, created: "2026-11-29T11:00:00Z", updated: "2026-11-29T11:00:00Z" })).toHaveProperty("refused");
   });
 
   it("keeps /plywood action out of the words a pipeline without the job gets", () => {
@@ -276,17 +308,10 @@ describe.runIf(real !== undefined)("the rendered action job (golden, chant#4654)
     it(`carries workflow_dispatch inputs stack and action on ${forge}`, async () => {
       setChantProductForTests("reset");
       const chant = (await chantProduct())!;
-      const plan = workflowPlan(chant, parseConfig(YML).doc, forge, "production", undefined);
-      expect(plan.argv).toContain("--action-job");
+      const plan = workflowPlan(chant, parseConfig(YML).doc, forge, "production", undefined, { repository: await repositoryPipeline(repo(), forge, "production") });
+      expect(plan.options.actionJob).toBe(true);
       expect(plan.jobs.action).toMatchObject({ inputs: { member: "stack", action: "action" }, command: "npx --no-install plywood action --from-event" });
-      const dir = repo();
-      writeFileSync(join(dir, "plywood.component.ts"), 'export const shop_prod_us = {"name":"shop-prod-us","dependsOn":[],"deploy":[{"phase":"up","steps":[{"kind":"pulumi-up","dir":".","stack":"prod-us","member":"shop"}]}]};\n');
-      writeFileSync(join(dir, "chant.config.ts"), 'export default { lexicons: ["pulumi"] };\n');
-      const out = join(dir, "workflow.yml");
-      const argv = [...plan.argv.map((a) => (a === "." ? dir : a)), "--output", out];
-      expect(await chant.runChantInProcess(argv, plan.prWords)).toBe(0);
-      expect(existsSync(out)).toBe(true);
-      const yml = readFileSync(out, "utf8");
+      const yml = await renderWorkflow(forge, "production", plan.options);
       const golden = join(GOLDEN, `action-job.${forge}.yml`);
       const job = actionJobText(yml);
       if (!existsSync(golden) || process.env.PLYWOOD_UPDATE_GOLDEN === "1") {

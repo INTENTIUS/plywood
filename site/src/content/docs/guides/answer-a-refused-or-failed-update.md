@@ -17,7 +17,7 @@ A stopped wave gets a comment on the pull request that merged its commit. With n
 
 ```yaml
 respond:
-  wave_refused: summary
+  wave-refused: summary
 agent:
   wave-refused:
     key_secret: SUMMARY_KEY
@@ -26,6 +26,10 @@ agent:
 ```
 
 A reached limit or a failed model run leaves the diff in the comment with a note that the summary was skipped. The summary approves nothing.
+
+With `apply.when: pull-request` the preview and the update run the pull request's code, so their jobs hold no model key. `apply-gate` or `apply-record` hands a refused plan to two more jobs. `apply-model` checks nothing out and holds the key in one step. `apply-summary` writes the comment from the target branch's commit.
+
+`apply-model` runs in the job image and skips the pipeline's setup steps, so the image has to hold the model command. The default command starts Claude Code with `npx`. Both `node:22` and plywood's images carry it. For a `command` of your own, set `image` to an image that holds it.
 
 The description check asks a decide service. Name a `decide.backends` entry of `chant.config.ts` and its pinned model:
 
@@ -39,4 +43,4 @@ decide:
 
 The check reads `chant.config.ts` at the target branch, so a pull request cannot change the service. It only comments and never gates an update.
 
-The waves workflow reads `wave_refused` and `apply_failed` from the waves spec `plywood ci` writes. `plywood ci` also puts all three keys on the pull request's own jobs. `decide` reaches those jobs only with `description: check`; `plywood check` warns when it is set without the check, and `plywood ci` leaves it off.
+The waves workflow reads `wave-refused` and `apply-failed` from the waves spec `plywood ci` writes. `plywood ci` also puts all three keys on the pull request's own jobs. `decide` reaches those jobs only with `description: check`; `plywood check` warns when it is set without the check, and `plywood ci` leaves it off.

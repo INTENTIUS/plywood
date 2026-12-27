@@ -12,6 +12,7 @@
   },
   "include": [
     "ci/**/*.ts",
+    "same-chant/**/*.ts",
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts",
     "e2e/**/*.ts",

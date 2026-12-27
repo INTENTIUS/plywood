@@ -131,10 +131,11 @@
           "type": "string",
           "enum": [
             "merge",
-            "pull-request"
+            "pull-request",
+            "release"
           ],
-          "default": "merge",
-          "description": "merge, or pull-request for /plywood up before merge."
+          "default": "release",
+          "description": "release for plywood promote into every environment of promotion, merge for updates after the merge, or pull-request for /plywood up before it. merge when plywood.yml has no promotion."
         },
         "requires": {
           "type": "array",
@@ -149,6 +150,15 @@
           },
           "uniqueItems": true,
           "description": "What an open pull request needs before /plywood up updates it. All four when absent. Only with when: pull-request."
+        },
+        "approval": {
+          "type": "string",
+          "enum": [
+            "per-wave",
+            "pull-request"
+          ],
+          "default": "per-wave",
+          "description": "The waves one approval of a merged pull request covers: per-wave, each wave's own plan, or pull-request, every wave whose plan the pull request's approval covers. Only with when: merge."
         },
         "merge": {
           "type": "string",
@@ -171,6 +181,73 @@
             "rebase"
           ],
           "description": "merge, squash or rebase. The forge's default when absent."
+        },
+        "resume": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 60,
+          "description": "Minutes between runs of the job that starts a stopped wave again once its approval is recorded. No such job when absent. Only with when: merge."
+        },
+        "point": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "The workspace decision point each wave's gate asks in place of plywood approve. Only with when: merge."
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "on"
+          ],
+          "description": "Runs each update on a machine started for it, with the machine's own identity. The forge's runner when absent.",
+          "properties": {
+            "on": {
+              "type": "string",
+              "enum": [
+                "fly",
+                "k8s",
+                "aws"
+              ],
+              "description": "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons."
+            },
+            "profile": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                },
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+                  }
+                }
+              ],
+              "description": "The runtime's profile in chant.config.ts: the machine's identity, image and region. A map of stack glob to profile gives stacks with different up identities a machine each; the first glob that matches wins. With when: pull-request, one name. The lexicon's default profile when absent."
+            },
+            "secrets": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "description": "The secrets the jobs that start a machine alone are given, each under its own name. FLY_API_TOKEN when absent and on is fly."
+            },
+            "issuer": {
+              "type": "string",
+              "pattern": "^https:\\/\\/[^\\s/?#]+(\\/[^\\s?#]*)?$",
+              "description": "With fly or k8s, the issuer of the machine's token: https://oidc.fly.io/<organization>, or the cluster's. config identities and forge check read it."
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^arn:aws[\\w-]*:iam::\\d{12}:role\\/\\S+$",
+              "description": "With aws, the role the jobs that start a build take. Give it what starting the CodeBuild build needs."
+            }
+          }
         }
       }
     },
@@ -184,8 +261,8 @@
             "preview",
             "up"
           ],
-          "default": "preview",
-          "description": "preview, from the first preview, or up, from an update before merge or a /plywood lock comment."
+          "default": "up",
+          "description": "up, when an update runs, or preview, from the first preview. An update before merge holds them until the pull request merges or closes."
         },
         "grain": {
           "type": "string",
@@ -222,8 +299,35 @@
       "default": true,
       "description": "true (the default): plywood init sets approvals.preview in the waves spec, so a merged wave applies only the plans its pull request previewed, or exits 4. false leaves it out."
     },
+    "approvals": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "involved": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Who else is behind a change, for approval_rules: each login a Requested-by: trailer names, and agents. Read at base.",
+          "properties": {
+            "agents": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "description": "The accounts an agent acts as, as logins or principals such as github:acme-bot."
+            },
+            "exclude": {
+              "type": "boolean",
+              "default": false,
+              "description": "true: an approval by anyone behind the change counts toward no rule."
+            }
+          }
+        }
+      }
+    },
     "approval_rules": {
-      "description": "Approval rules, read at base: stack glob to { roles, count, proven, name }, or a label to a group with all or any of such rules, nested up to three deep. A list of rules covers every stack.",
+      "description": "Approval rules, read at base: stack glob to { roles, count, not_author, proven, name }, or a label to a group with all or any of such rules, nested up to three deep. A list of rules covers every stack.",
       "anyOf": [
         {
           "type": "object",
@@ -304,7 +408,7 @@
             "pattern": "^[a-z][a-z0-9-]*$"
           },
           "uniqueItems": true,
-          "description": "The provider packages a stack may use, such as aws and random; component packages too. plywood init writes the allowlist as a Rego rule into policy.rego and as the CrossGuard pack policy/plywood-providers."
+          "description": "The provider packages a stack may use, such as aws and random; component packages too. plywood init writes the allowlist as a Rego rule into policy.path and as the CrossGuard pack policy/plywood-providers."
         },
         "packs": {
           "type": "array",
@@ -592,7 +696,17 @@
         "ttl": {
           "type": "string",
           "pattern": "^\\d+[mhd]$",
-          "description": "How long a review stack lives after its last update, such as 72h. chant's default when absent."
+          "default": "24h",
+          "description": "How long a review stack lives after its last update, such as 72h."
+        },
+        "identity": {
+          "type": "string",
+          "enum": [
+            "plan-then-apply",
+            "apply"
+          ],
+          "default": "plan-then-apply",
+          "description": "When a job takes the up identity: plan-then-apply, once a person approved the head commit with its preview, or apply, one job that holds it from the start."
         }
       }
     },
@@ -617,7 +731,17 @@
         "ttl": {
           "type": "string",
           "pattern": "^\\d+[mhd]$",
-          "description": "How long a review stack lives after its last update, such as 72h. chant's default when absent."
+          "default": "24h",
+          "description": "How long a review stack lives after its last update, such as 72h."
+        },
+        "identity": {
+          "type": "string",
+          "enum": [
+            "plan-then-apply",
+            "apply"
+          ],
+          "default": "plan-then-apply",
+          "description": "When a job takes the up identity: plan-then-apply, once a person approved the head commit with its preview, or apply, one job that holds it from the start."
         }
       }
     },
@@ -724,6 +848,11 @@
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "description": "The variable holding the relay key."
         },
+        "relay_name": {
+          "type": "string",
+          "pattern": "^[^\\s@<>](?:[^\\r\\n@<>]{0,78}[^\\s@<>])?$",
+          "description": "The relay's name as people mention it in Teams. A waiting wave's Teams card then spells out the whole reply that approves it. Needs relay_key and teams."
+        },
         "on": {
           "type": "array",
           "items": {
@@ -772,6 +901,11 @@
           "type": "boolean",
           "default": true,
           "description": "false turns traces off."
+        },
+        "trace_url": {
+          "type": "string",
+          "pattern": "^https?://\\S*\\{trace_id\\}\\S*$",
+          "description": "The URL one trace is read at in your tracing backend, with {trace_id} for its id. Each wave job logs the link to its trace."
         }
       }
     },
@@ -891,6 +1025,11 @@
           "default": "triage",
           "description": "triage: a failed update posts the stacks and resources that failed, with the error; off: nothing."
         },
+        "commit": {
+          "type": "boolean",
+          "default": false,
+          "description": "true: /plywood fmt on a pull request runs the root package.json's format script on its head and commits what that changed. The push takes PLYWOOD_COMMIT_TOKEN. comment_allow.commit limits who may ask."
+        },
         "description": {
           "type": "string",
           "enum": [
@@ -927,6 +1066,11 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "agent": {
+              "type": "boolean",
+              "default": true,
+              "description": "Review each pull request. false keeps the other keys and turns the review off."
+            },
             "instructions": {
               "type": "string",
               "description": "The instructions file, read from the base branch. Default .chant/review.md."
@@ -989,6 +1133,22 @@
                 "relay_key_secret": {
                   "type": "string",
                   "description": "The secret holding the relay key the facts are signed and checked with. Default CHANT_RELAY_KEY."
+                },
+                "max_runs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The most agent runs per day."
+                },
+                "max_cost_usd": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+                },
+                "max_turns": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 30,
+                  "description": "The turn limit of the default model command."
                 }
               }
             }
@@ -1014,6 +1174,22 @@
                 "relay_key_secret": {
                   "type": "string",
                   "description": "The secret holding the relay key the facts are signed and checked with. Default CHANT_RELAY_KEY."
+                },
+                "max_runs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The most agent runs per day."
+                },
+                "max_cost_usd": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+                },
+                "max_turns": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 30,
+                  "description": "The turn limit of the default model command."
                 }
               }
             }
@@ -1043,6 +1219,22 @@
               "maximum": 1440,
               "default": 15,
               "description": "Minutes in which one member's facts join one agent run."
+            },
+            "max_runs": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The most agent runs per day."
+            },
+            "max_cost_usd": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+            },
+            "max_turns": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 30,
+              "description": "The turn limit of the default model command."
             }
           }
         },
@@ -1066,6 +1258,22 @@
                 "relay_key_secret": {
                   "type": "string",
                   "description": "The secret holding the relay key the facts are signed and checked with. Default CHANT_RELAY_KEY."
+                },
+                "max_runs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The most agent runs per day."
+                },
+                "max_cost_usd": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+                },
+                "max_turns": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 30,
+                  "description": "The turn limit of the default model command."
                 }
               }
             }
@@ -1095,10 +1303,21 @@
           "minimum": 1,
           "description": "The most agent runs per day."
         },
+        "max_cost_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The most US dollars an agent's runs may cost per day, from the costs its runs recorded. Checked before a run starts."
+        },
+        "max_turns": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 30,
+          "description": "The turn limit of the default model command."
+        },
         "wave-refused": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The model run behind respond.wave_refused: summary. Each key is optional; chant's defaults fill the rest.",
+          "description": "The model run behind respond.wave-refused: summary. Each key is optional; chant's defaults fill the rest.",
           "properties": {
             "command": {
               "type": "string",
@@ -1129,6 +1348,40 @@
         "token_env": {
           "type": "string",
           "description": "The secret (GitHub, Forgejo) or protected variable (GitLab) holding the token the push job pushes the agent's branch with. Default: the job token on GitHub and Forgejo, CHANT_FORGE_TOKEN on GitLab. A GitHub push with the job token starts no workflow, so the agent's commit gets no preview."
+        }
+      }
+    },
+    "comment_allow": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Who may run a comment command beyond write access. Read from the workflow on the default branch.",
+      "properties": {
+        "preview": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Who may comment /plywood preview: logins and team:<org>/<team> entries. Everyone with write access when absent."
+        },
+        "agent": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Who may comment /plywood agent: logins and team:<org>/<team> entries. Everyone with write access when absent."
+        },
+        "commit": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Who may comment /plywood fmt: logins and team:<org>/<team> entries. Everyone with write access when absent."
         }
       }
     },
@@ -1222,7 +1475,7 @@
       ]
     },
     "image": {
-      "description": "The image every job runs in, in place of plywood's: a reference pinned by digest, or a map with name and the plugins a prepared image carries.",
+      "description": "The image every job runs in: a reference of your own pinned by digest, or a map with its name, the image set it builds on and the plugins it carries.",
       "anyOf": [
         {
           "type": "string"
@@ -1234,6 +1487,14 @@
             "name": {
               "type": "string",
               "description": "The image reference, built FROM plywood-pulumi or plywood-plunge, pinned by digest."
+            },
+            "base": {
+              "enum": [
+                "debian",
+                "chainguard"
+              ],
+              "default": "debian",
+              "description": "Which of plywood's published image sets the jobs run in: debian (Node 22 on Debian, root) or chainguard (Chainguard's images, Node 26, user 65532). With image.name, the set your own image was built FROM, which picks the install lines a job runs."
             },
             "plugins": {
               "type": "array",
@@ -1253,7 +1514,7 @@
         "chainguard"
       ],
       "default": "debian",
-      "description": "Which of plywood's published image sets the jobs run in: debian (Node 22 on Debian, root) or chainguard (Chainguard's images, Node 26, user 65532). With image, the set your own image was built FROM, which picks the install lines a job runs."
+      "description": "An earlier spelling of image.base."
     },
     "runners": {
       "description": "The runner every job runs on: a label, a list of labels, or a GitHub runner group; or default, preview, up and drift each mapped to one. runs-on on GitHub and Forgejo, tags on GitLab.",
@@ -1593,6 +1854,283 @@
                     }
                   }
                 ]
+              },
+              "hooks": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Commands the stage's waves run at a moment, after the ones ci.hooks in chant.workspace.json names.",
+                "properties": {
+                  "before-observe": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "before-plan": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "after-plan": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "after-gate": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "before-apply": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  },
+                  "after-apply": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "command"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "command": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The argv, run from the repository's root."
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "The hook's name in the log and the note; the command when absent."
+                        },
+                        "on_failure": {
+                          "type": "string",
+                          "enum": [
+                            "fail",
+                            "approve"
+                          ],
+                          "default": "fail",
+                          "description": "fail stops the stage; approve holds the wave at its gate for an approval."
+                        },
+                        "per_run": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Run the command once for each stack."
+                        },
+                        "targets": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The stacks it runs for, as globs of project/stack. Default every stack."
+                        }
+                      }
+                    }
+                  }
+                }
               },
               "forge_environment": {
                 "description": "The forge deployment environment of the stage's jobs: a name, or a map with name and url.",
@@ -2042,6 +2580,14 @@
         ]
       }
     },
+    "replan_job": {
+      "enum": [
+        "replan",
+        "comment-preview"
+      ],
+      "default": "comment-preview",
+      "description": "The name of the job that previews a pull request again on a /plywood preview comment; its note job adds -note. plywood init sets replan in a new plywood.yml."
+    },
     "promotion": {
       "type": "array",
       "minItems": 2,
@@ -2050,7 +2596,7 @@
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
       },
-      "description": "The order a release moves through the environments, first to last. The merge updates the first environment's stacks, and plywood promote carries a release to each next one behind its gate. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
+      "description": "The order a release moves through the environments, first to last. A merge cuts a release, and plywood promote carries it into each one behind its gate; with apply.when: merge, the merge updates the first one's stacks. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
     },
     "risk": {
       "type": "object",
@@ -2107,17 +2653,39 @@
     "release": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The release the merge cuts once the first environment of promotion updated.",
+      "description": "The release a merge cuts: once the first environment of promotion updated, or with apply.when: release once the merge commit's checks passed.",
       "properties": {
         "cut": {
           "type": "boolean",
           "default": true,
-          "description": "Cut a release once the first stage updated. On when plywood writes a pipeline."
+          "description": "Cut a release on merge. On when plywood writes a pipeline."
         },
         "label": {
           "type": "string",
           "default": "auto",
           "description": "The release's label, or auto for the next version."
+        },
+        "first": {
+          "type": "string",
+          "pattern": "^v?[0-9]+\\.[0-9]+\\.[0-9]+$",
+          "description": "The version of the first release, as major.minor.patch. 0.1.0 when absent and the label is auto."
+        }
+      }
+    },
+    "promote": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How a release is approved into an environment. Only with apply.when: release.",
+      "properties": {
+        "approval": {
+          "type": "string",
+          "enum": [
+            "per-wave",
+            "pull-request",
+            "promotion"
+          ],
+          "default": "per-wave",
+          "description": "What one approval covers: the plan of one wave, the plans the pull request showed, or the plans of every wave of the promotion. A plan that moved since its approval stops the promote with exit 4."
         }
       }
     },
@@ -2229,13 +2797,21 @@
               ],
               "description": "The control repo's forge, when its host does not say."
             },
-            "token_secret": {
+            "token_env": {
               "type": "string",
               "description": "The secret holding the dispatch token. Default CHANT_CONTROL_TOKEN."
             },
-            "read_token_secret": {
+            "read_token_env": {
               "type": "string",
               "description": "The secret holding a read-only token for the control repo. Default CHANT_CONTROL_READ_TOKEN."
+            },
+            "token_secret": {
+              "type": "string",
+              "description": "The earlier spelling of token_env."
+            },
+            "read_token_secret": {
+              "type": "string",
+              "description": "The earlier spelling of read_token_env."
             },
             "ref": {
               "type": "string",
@@ -2281,6 +2857,274 @@
           "description": "true: plywood init names the check hooks under local.checks in .chant/trust.json, so a hook proven on a person's machine is skipped in CI."
         }
       }
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The Pulumi packages this repository publishes, and the publishers it trusts.",
+      "properties": {
+        "publish": {
+          "type": "string",
+          "description": "Where plywood release publish writes the release catalog: s3://, gs://, az:// or file://."
+        },
+        "list": {
+          "type": "object",
+          "description": "The packages in this repository, by name.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One package.",
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "The package's directory, from the repository's root."
+              },
+              "source": {
+                "type": "string",
+                "description": "The address Pulumi.yaml names it by, such as github.com/acme/bucket."
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Its names in npm, PyPI or Go."
+              },
+              "type": {
+                "type": "string",
+                "description": "The component a template request makes, such as bucket:index:Bucket.",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*:(?:[A-Za-z0-9_./-]*:)?[A-Za-z_][A-Za-z0-9_]*$"
+              }
+            }
+          }
+        },
+        "attest": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "How each release is signed. The signature is kept in the catalog.",
+          "properties": {
+            "key_secret": {
+              "type": "string",
+              "description": "The variable holding an Ed25519 or ECDSA P-256 private key in PEM.",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "identity": {
+              "type": "string",
+              "description": "oidc signs with the publish job's own identity.",
+              "enum": [
+                "oidc"
+              ]
+            },
+            "audience": {
+              "type": "string",
+              "description": "The audience of the job's token. Default: sigstore."
+            },
+            "fulcio": {
+              "type": "string",
+              "description": "The certificate authority's URL."
+            },
+            "timestamp": {
+              "type": "string",
+              "description": "The timestamp authority's URL."
+            }
+          }
+        },
+        "registry": {
+          "type": "string",
+          "description": "The URL the release catalog is read at. Default: publish."
+        },
+        "token_env": {
+          "type": "string",
+          "description": "The variable holding the token the catalog's host wants.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "trusted": {
+          "type": "array",
+          "description": "The publishers whose packages require checks.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One publisher.",
+            "properties": {
+              "registry": {
+                "type": "string",
+                "description": "The URL the publisher's catalog is read at."
+              },
+              "token_env": {
+                "type": "string",
+                "description": "The variable holding the token that host wants.",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "key": {
+                "type": "string",
+                "description": "The publisher's public key, a file in this repository."
+              },
+              "issuer": {
+                "type": "string",
+                "description": "The OIDC issuer of the identity its releases are signed with."
+              },
+              "subject": {
+                "type": "string",
+                "description": "The subject of that identity; * matches within a segment, ** across them."
+              },
+              "trusted_root": {
+                "type": "string",
+                "description": "The sigstore trusted root the certificates chain to, a file in this repository.",
+                "default": ".chant/trusted_root.json"
+              }
+            },
+            "required": [
+              "registry"
+            ]
+          }
+        },
+        "require": {
+          "type": "string",
+          "description": "attested refuses a project that uses a trusted publisher's package at a release whose signature does not verify.",
+          "enum": [
+            "attested"
+          ]
+        }
+      }
+    },
+    "templates": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The templates this repository makes apps from.",
+      "properties": {
+        "registry": {
+          "type": "string",
+          "description": "The URL of the catalog that lists the templates. Default: packages.registry."
+        },
+        "apps": {
+          "type": "string",
+          "description": "Where a requested app goes, a path with {name} in it.",
+          "default": "apps/{name}"
+        },
+        "require": {
+          "type": "string",
+          "description": "The least attestation a version needs before a request or an upgrade names it.",
+          "enum": [
+            "signed",
+            "any"
+          ],
+          "default": "signed"
+        },
+        "token_env": {
+          "type": "string",
+          "description": "The secret whose token the request job opens pull requests with. Default: the job's own token, or GITLAB_TOKEN on GitLab.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        }
+      }
+    },
+    "rollouts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How a package's version moves across the projects.",
+      "properties": {
+        "schedule": {
+          "type": "string",
+          "description": "The five-field cron the rollout job continues each rollout on. The job is written when this is set.",
+          "pattern": "^\\s*[0-9A-Za-z*,/-]+(?:\\s+[0-9A-Za-z*,/-]+){4}\\s*$"
+        },
+        "token_env": {
+          "type": "string",
+          "description": "The secret whose token the rollout job opens pull requests with. Default: the job's own token, or GITLAB_TOKEN on GitLab.",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\\/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$"
+          },
+          "description": "The other repositories on this forge a rollout moves projects in, such as acme/orders."
+        },
+        "canary": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The repositories of that list whose projects go in the first wave."
+        },
+        "watch": {
+          "type": "array",
+          "description": "The packages a newer release of which starts a rollout.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "One rule.",
+            "properties": {
+              "package": {
+                "type": "string",
+                "description": "The package, as the catalog or a project names it."
+              },
+              "follow": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "patch",
+                    "minor",
+                    "major"
+                  ]
+                },
+                "description": "The bumps to follow. Default: patch and minor."
+              },
+              "min_age": {
+                "type": "string",
+                "description": "The least age of a release, such as 24h."
+              }
+            },
+            "required": [
+              "package"
+            ]
+          }
+        },
+        "soak": {
+          "description": "How long a wave stays updated before the next one opens.",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The duration, with checks and overrides.",
+              "properties": {
+                "duration": {
+                  "type": "string",
+                  "description": "Such as 30m, 24h or 7d."
+                },
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "drift",
+                      "apply"
+                    ]
+                  },
+                  "description": "drift: no open drift issue names the wave's projects. apply: none of their updates failed."
+                },
+                "overrides": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "A package glob to its own duration."
+                }
+              },
+              "required": [
+                "duration"
+              ]
+            }
+          ]
+        }
+      }
     }
   },
   "$defs": {
@@ -2311,6 +3155,11 @@
               "type": "integer",
               "minimum": 1,
               "description": "The older spelling of count."
+            },
+            "not_author": {
+              "type": "boolean",
+              "default": true,
+              "description": "Leave the pull request's author out of the count. false lets the author's own approval count."
             },
             "proven": {
               "type": "boolean",

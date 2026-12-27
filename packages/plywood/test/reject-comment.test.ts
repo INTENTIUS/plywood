@@ -60,6 +60,6 @@ describe("the reject workflow", () => {
 
   it("keeps reject out of the pull request workflow's words", () => {
     expect(PRODUCT_WORDS.commands).not.toHaveProperty("reject");
-    expect(COMMENT_WORDS.commands).toMatchObject({ ...PRODUCT_WORDS.commands, reject: "reject" });
+    expect(COMMENT_WORDS.commands).toEqual({ ...PRODUCT_WORDS.commands, action: "action", reject: "reject" });
   });
 });

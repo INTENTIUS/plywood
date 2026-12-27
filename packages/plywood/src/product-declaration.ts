@@ -71,9 +71,7 @@ const SUPPORT: Readonly<Record<string, Support>> = {
     "command.control init", "command.control init --forge", "command.control put", "command.control put settings",
     "command.control import", "command.control retire", "command.control list", "command.control reconcile", "command.control reconcile write",
     "command.plan", "command.apply", "command.apply --wave", "command.drift", "command.check", "command.check --base", "command.write ci",
-    "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.query", "command.audit", "command.guard",
-    // `guard install`, which this chant's contract lists with an empty name.
-    "command.",
+    "command.import", "command.state export", "command.state export --out", "command.state unlock", "command.query", "command.audit", "command.guard", "command.guard install",
   ),
   ...supported("command.config check --config", "command.config identities --config", "command.forge check --default-branch", "command.approve ephemeral"),
 

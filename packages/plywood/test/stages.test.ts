@@ -201,7 +201,9 @@ describe("plywood ci", () => {
     setChantProductForTests(chant.api);
     const dir = repo("locks: { when: preview }\n");
     expect(await ci(["--forge", "forgejo"], false, EXIT, io(dir))).toBe(0);
-    expect(chant.pipelines).toHaveLength(1);
+    // The second call is the commit job's, which respond.commit turns on (src/commit-jobs.ts).
+    expect(chant.pipelines).toHaveLength(2);
+    expect(chant.pipelines[1]!.options).toMatchObject({ respond: { commit: false } });
     expect(chant.pipelines[0]!.options).toMatchObject({ locks: "plan", words: { commands: { preview: "plan", lock: "lock", unlock: "unlock" } } });
     expect(chant.calls).toEqual([]);
     const text = readFileSync(join(dir, ".forgejo/workflows/plywood.yml"), "utf8");

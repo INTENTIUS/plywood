@@ -51,10 +51,12 @@ import { waveMovedLine } from "./refusals";
 import { writeReviewJobs } from "./agents";
 import { AGENT_OP, chantAgentOptions, writeAgentJobs } from "./agent-jobs";
 import { agentOf } from "./config/agents";
+import { plywoodCommits, writeCommitJobs } from "./commit-jobs";
 import { commentAllowFor } from "./config/comment-allow";
+import { commitOf } from "./config/drift";
 import { applyFailedFacts, writeTriggerAgentJobs } from "./agent-triggers";
 import { jobRuntimeOf, prLoopJobOptions, recordPlansLogin, withJobSettings, type PrLoopJobOptions } from "./jobs";
-import { AGENT_WORDS, BIN, COMMENT_WORDS, NOTE_SCHEDULE, NOTE_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
+import { AGENT_WORDS, BIN, COMMENT_WORDS, COMMIT_NOTE_WORDS, COMMIT_WORDS, NOTE_SCHEDULE, NOTE_WORDS, OP_NAME, PR_GATE, PRODUCT, PRODUCT_WORDS, wordsForJobs, type ChantCommand, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
 export interface StageIo {
@@ -74,9 +76,11 @@ export interface StageIo {
  * stage's spec with `pipeline spec --stage`, the first stage cuts the release
  * with `release cut`, and `reject` turns down a release at a stage's gate.
  * `agent` is chant's agent job (`agent prepare`, `agent run`), which the
- * alert, failure and schedule agents' workflows run (plywood#169).
+ * alert, failure and schedule agents' workflows run (plywood#169), and
+ * `commit` its commit job (`commit prepare`, `run` and `land`), with
+ * respond.commit.
  */
-export const CHANT_PASSTHROUGH = ["components", "run", "lock", "unlock", "query", "ledger", "audit-log", "pipeline", "release", "stage", "reject", "agent"] as const;
+export const CHANT_PASSTHROUGH = ["components", "run", "lock", "unlock", "query", "ledger", "audit-log", "pipeline", "release", "stage", "reject", "agent", "commit"] as const;
 
 /** Flags whose next argument is a value, for splitting a command line. */
 const VALUED = new Set(["--base", "--pr", "--forge", "--env", "--output", "-o", "--stack", "--file", "--head", "--gate", "--branch", "--report-url", "--target", "--member", "--parallelism"]);
@@ -113,8 +117,8 @@ export async function withChant(_what: string, _table: ExitTable, _io: StageIo, 
 export function passthrough(argv: string[], table: ExitTable, io: StageIo): Promise<number> {
   if (argv[0] === "run" && argv[1] === "wave") return runWave(argv, table, io);
   // chant#5354: the comment jobs record `/plywood reject` under words that map it, and the agent's jobs read `/plywood agent` again.
-  const forComments = argv[0] !== "components" ? undefined : argv[1] === "pr-comment" ? COMMENT_WORDS : argv[1] === "pr-notes" ? NOTE_WORDS : undefined;
-  const words = argv[0] === "agent" ? AGENT_WORDS : (forComments ?? PRODUCT_WORDS);
+  const forComments = argv[0] !== "components" ? undefined : argv[1] === "pr-comment" ? COMMENT_WORDS : argv[1] === "pr-notes" ? (argv.includes("--commit-job") ? COMMIT_NOTE_WORDS : NOTE_WORDS) : undefined;
+  const words = argv[0] === "agent" ? AGENT_WORDS : argv[0] === "commit" ? COMMIT_WORDS : (forComments ?? PRODUCT_WORDS);
   return withChant(`${PRODUCT} ${argv[0]}`, table, io, (chant) => chant.runChantInProcess(argv, argv[0] === "components" ? deliveryWords(io.cwd, words) : words));
 }
 
@@ -472,6 +476,9 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       // The agent's jobs, when plywood.yml sets agent.comment (plywood#19, chant#4616).
       const agentCode = await writeAgentJobs(chant, forge, env, config.doc, plan.words, table, io);
       if (agentCode !== table.done) return agentCode;
+      // The commit jobs, when plywood.yml sets respond.commit (plywood#194).
+      const commitCode = await writeCommitJobs(chant, forge, env, config.doc, plan.words, table, io);
+      if (commitCode !== table.done) return commitCode;
       // The agents a production alert, a failed update and a schedule start, when plywood.yml sets them (plywood#157, chant#5329, chant#5357).
       const triggerCode = await writeTriggerAgentJobs(chant, forge, config.doc, plan.words, table, io);
       if (triggerCode !== table.done) return triggerCode;
@@ -575,12 +582,14 @@ export function workflowPlan(
   // On GitLab the note poll starts the agent's jobs too, which src/agent-jobs.ts writes to a file of their own.
   const polled = forge === "gitlab" ? agentOf(doc) : undefined;
   const pollsAgent = polled?.comment === true;
-  const jobsWanted: ChantCommand[] = [...shape.jobs, ...(actionJob ? ["action" as const] : []), ...(pollsAgent ? ["agent" as const] : [])];
+  // And the commit job, which src/commit-jobs.ts writes.
+  const pollsCommit = forge === "gitlab" && commitOf(doc);
+  const jobsWanted: ChantCommand[] = [...shape.jobs, ...(actionJob ? ["action" as const] : []), ...(pollsAgent ? ["agent" as const] : []), ...(pollsCommit ? ["commit" as const] : [])];
   const words = withMergeApproval(wordsForJobs(jobsWanted), doc);
   const requires = shape.applyBeforeMerge ? requiredChecks(chant, doc) : undefined;
   const facts = shape.applyBeforeMerge ? applyFailedFacts(pipeline.agent) : undefined;
   const reviewStacks = doc.review_stacks !== undefined;
-  const allow = commentAllowFor(doc, "preview", ...(pollsAgent ? ["agent" as const] : []));
+  const allow = commentAllowFor(doc, "preview", ...(pollsAgent ? ["agent" as const] : []), ...(pollsCommit ? ["commit" as const] : []));
   const options: WorkflowOptions = {
     words,
     ...repository,
@@ -627,6 +636,7 @@ export function workflowPlan(
     // answers /plywood agent as well, so it takes that list beside this one.
     ...(allow ? { commentAllow: allow } : {}),
     ...(pollsAgent ? { agent: { name: AGENT_OP, ...chantAgentOptions(polled, doc) } } : {}),
+    ...(pollsCommit ? { commits: plywoodCommits(doc) } : {}),
     // chant#4785: GitLab starts no pipeline on a note, so a scheduled note-commands job answers the comments.
     ...(forge === "gitlab" ? { noteCommands: true, noteCommandsJob: { schedule: { ...NOTE_SCHEDULE } } } : {}),
     // chant#4870, #4869: plywood.yml evidence, the runner identity the plan and policy checks are signed with.

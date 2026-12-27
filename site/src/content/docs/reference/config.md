@@ -81,6 +81,7 @@ drift: { schedule: "0 6 * * *" }
 | `respond.wave-refused` | `diff` | `diff`, `summary` (the diff with a model's summary above it) or `off` |
 | `agent.wave-refused` | chant's defaults | the model run behind `summary`: `command`, `key_secret`, `timeout`, `max_runs` and `max_cost_usd`, each optional |
 | `respond.drift` | `issue` | `issue`, `pull-request` (the issue and the drift agent's pull request), `up` (the issue and a gated update) or `off` |
+| `respond.commit` | `false` | `true` has `/plywood fmt` commit the changes of the root `package.json`'s `format` script to the pull request, pushed with `PLYWOOD_COMMIT_TOKEN` ([Format from a comment](/plywood/guides/format-from-a-comment/)) |
 | `review.agent` | off | `true` has a model review each pull request ([guide](/plywood/guides/agent-review-a-pull-request/)); a `review` mapping without the key is on |
 | `review.instructions`, `review.command`, `review.key_secret`, `review.timeout` | `.chant/review.md`, chant's, `ANTHROPIC_API_KEY`, 10 | the instructions file on the base branch, the model command, the secret with its key, and its minutes |
 | `agent.comment` | `false` | answer `/plywood agent <ask>` on a pull request; `plywood ci` writes the agent's workflow, `.chant/ops/plywood-agent.spec.json` and `ops/plywood-agent.op.ts`, the Op the workflow runs under; commit them together |
@@ -92,6 +93,7 @@ drift: { schedule: "0 6 * * *" }
 | `agent.<alert, apply-failed, verify-failed or schedule>.max_runs`, `.max_cost_usd`, `.max_turns` | `agent`'s | that agent's own limits |
 | `agent.token_env` | the job token on GitHub and Forgejo, `CHANT_FORGE_TOKEN` on GitLab | the secret holding the token the agent's push job pushes with; a GitHub push with the job token starts no workflow, so name a user's or app's token here for the agent's commit to get a preview. On GitLab the push job also reads the merge request note with it to name the requester, so it needs the `api` scope |
 | `comment_allow.preview`, `comment_allow.agent` | everyone with write access | the logins and `team:<org>/<team>` entries that may comment `/plywood preview` or `/plywood agent` ([Re-preview from a comment](/plywood/guides/re-preview-from-a-comment/#limit-who-may-ask)) |
+| `comment_allow.commit` | everyone with write access | the same for `/plywood fmt`, with `respond.commit: true` |
 | `branches` | none | branch name to stack globs; a stack a glob matches updates from that branch alone |
 | `labels` | none | pull request label to stack globs; a labelled pull request previews only the stacks its labels match |
 | `forge`, `forge_url` | read from the repository's remote | `github`, `gitlab` or `forgejo`, and the base URL of a self-hosted forge |

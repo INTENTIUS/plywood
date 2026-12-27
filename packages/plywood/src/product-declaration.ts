@@ -38,7 +38,7 @@ import { EXIT } from "./exit-codes";
 import { GUARD } from "./guard";
 import { DEFAULT_PROMOTE_APPROVAL, PROMOTE_APPROVALS } from "./config/stage";
 import { CHANT_RESPOND_DEFAULTS } from "./stages";
-import { COMMENT_WORDS } from "./words";
+import { COMMENT_WORDS, COMMIT_COMMAND } from "./words";
 
 const SRC = dirname(fileURLToPath(import.meta.url));
 const ISSUE = (n: number): string => `INTENTIUS/plywood#${n}`;
@@ -48,7 +48,7 @@ const gap = (n: number, ...ids: string[]): Record<string, Support> => Object.fro
 const MEMBER_JOBS = `${ISSUE(197)}: the job's name starts with the member's, such as shop-plan`;
 
 /** plywood's words with every comment command a plywood pipeline answers. */
-const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: "agent" as const } };
+const WORDS = { ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: "agent" as const, ...COMMIT_COMMAND } };
 
 const SUPPORT: Readonly<Record<string, Support>> = {
   ...supported(
@@ -107,9 +107,8 @@ const SUPPORT: Readonly<Record<string, Support>> = {
 
   ...supported(
     "verb.noun", "verb.approve line", "verb.override line", "verb.reject line",
-    "verb.comment plan", "verb.comment apply", "verb.comment lock", "verb.comment unlock", "verb.comment agent", "verb.comment action", "verb.comment reject", "verb.wave label",
+    "verb.comment plan", "verb.comment apply", "verb.comment lock", "verb.comment unlock", "verb.comment agent", "verb.comment commit", "verb.comment action", "verb.comment reject", "verb.wave label",
   ),
-  ...gap(194, "verb.comment commit"),
 
   ...supported("forge.github", "forge.gitlab", "forge.forgejo"),
   ...supported("artifact.github workflow", "artifact.forgejo workflow", "artifact.gitlab pipeline", "artifact.stage graph", "artifact.agent guard"),
@@ -244,6 +243,7 @@ export const declaration: ProductDeclaration = {
     "policy.engine": "conftest",
     ...Object.fromEntries(Object.entries(CHANT_RESPOND_DEFAULTS).map(([k, v]) => [`respond.${k}`, v])),
     "respond.drift": DEFAULT_DRIFT_RESPONSE,
+    "respond.commit": false,
     "ephemeral.ttl": defaultReviewTtl(),
     "review.key_secret": DEFAULT_KEY_ENV,
     "review.timeout": 10,

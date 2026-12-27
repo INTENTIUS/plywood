@@ -1,21 +1,25 @@
 /**
- * `comment_allow`: who may run `/plywood preview` and `/plywood agent`,
- * beyond write access (plywood#194). Each lists logins and
- * `team:<org>/<team>` entries, and chant's jobs read them from the workflow
- * on the default branch (chant's `commentAllow`), so a pull request cannot
- * add its author. On GitLab the note poll holds both lists and judges the
- * note's author.
+ * `comment_allow`: who may run `/plywood preview`, `/plywood agent` and, as
+ * `commit`, `/plywood fmt`, beyond write access (plywood#194). Each lists
+ * logins and `team:<org>/<team>` entries, and chant's jobs read them from
+ * the workflow on the default branch (chant's `commentAllow`), so a pull
+ * request cannot add its author. On GitLab the note poll holds the lists and
+ * judges the note's author.
  *
- * The two commands are the ones whose jobs make the check. The lock jobs
+ * The three commands are the ones whose jobs make the check. The lock jobs
  * and an update before merge check write access alone, so a list for them
  * would look like a limit and be none; it is refused here. An update's own
  * limit is its approval.
  */
 import { commentAllowProblems, type CommentAllow } from "@intentius/chant/ci-product";
+import { COMMIT_WORD } from "../words";
+import { commitOf } from "./drift";
 import { error, isObject, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 
 /** The commands a list may name, and chant's command for each. */
-export const COMMENT_ALLOW_COMMANDS = { preview: "plan", agent: "agent" } as const;
+export const COMMENT_ALLOW_COMMANDS = { preview: "plan", agent: "agent", commit: "commit" } as const;
+/** The comment each key limits. */
+const COMMENT_OF: Readonly<Record<string, string>> = { commit: COMMIT_WORD };
 /** The secret that holds a token able to read the teams' members. */
 export const TEAM_TOKEN = "PLYWOOD_TEAM_TOKEN";
 
@@ -32,7 +36,7 @@ export function commentAllowFor(doc: RawConfig, ...commands: ReadonlyArray<keyof
   return { allow: Object.fromEntries(lists), ...(lists.some(([, list]) => list.some((e) => e.startsWith("team:"))) ? { tokenSecret: TEAM_TOKEN } : {}) };
 }
 
-const listSchema = (command: string) => ({ type: "array", minItems: 1, items: { type: "string", pattern: "\\S" }, description: `Who may comment /plywood ${command}: logins and team:<org>/<team> entries. Everyone with write access when absent.` });
+const listSchema = (command: string) => ({ type: "array", minItems: 1, items: { type: "string", pattern: "\\S" }, description: `Who may comment /plywood ${COMMENT_OF[command] ?? command}: logins and team:<org>/<team> entries. Everyone with write access when absent.` });
 
 export const commentAllow: ConfigGroup = {
   name: "comment_allow",
@@ -48,7 +52,7 @@ export const commentAllow: ConfigGroup = {
   check(doc) {
     const v = doc.comment_allow;
     if (v === undefined) return [];
-    if (!isObject(v)) return [error("comment_allow", "maps preview and agent to lists of logins and team:<org>/<team> entries")];
+    if (!isObject(v)) return [error("comment_allow", "maps preview, agent and commit to lists of logins and team:<org>/<team> entries")];
     const out: ConfigProblem[] = [];
     for (const [command, list] of Object.entries(v)) {
       const key = `comment_allow.${command}`;
@@ -58,9 +62,10 @@ export const commentAllow: ConfigGroup = {
       else for (const p of commentAllowProblems({ agent: list }, "comment_allow")) out.push(error(key, p.replace(/^comment_allow\.agent(\[\d+\])? /, (_m, i: string | undefined) => (i ? `${i} ` : ""))));
     }
     if (v.agent !== undefined && !(isObject(doc.agent) && doc.agent.comment === true)) out.push(error("comment_allow.agent", "limits /plywood agent, which nothing answers without agent.comment: true"));
+    if (v.commit !== undefined && !commitOf(doc)) out.push(error("comment_allow.commit", `limits /plywood ${COMMIT_WORD}, which nothing answers without respond.commit: true`));
     return out;
   },
   translate() {
-    // The generators read the lists themselves (src/stages.ts workflowPlan, src/agent-jobs.ts writeAgentJobs).
+    // The generators read the lists themselves (src/stages.ts workflowPlan, src/agent-jobs.ts writeAgentJobs, src/commit-jobs.ts writeCommitJobs).
   },
 };

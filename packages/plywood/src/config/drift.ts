@@ -29,6 +29,9 @@
  *   respond.description   off (default) or check: a pull request whose
  *                         description leaves out what its preview deletes or
  *                         replaces is flagged; it asks the `decide` service
+ *   respond.commit        false (default) or true: `/plywood fmt` commits
+ *                         what the repository's format script changes
+ *                         (src/commit-jobs.ts)
  *   decide.backend        the chant.config `decide.backends` entry the
  *                         description check asks, read at the target branch
  *   decide.model          the pinned model id
@@ -59,7 +62,12 @@ export type EventKey = keyof typeof EVENT_RESPONSES;
 const EVENT_KEYS = Object.keys(EVENT_RESPONSES) as EventKey[];
 /** The vocabulary's spelling of `respond.wave_refused` (the key a chant event is named by). */
 export const WAVE_REFUSED_VOCABULARY_KEY = "wave-refused";
-export const RESPOND_KEYS = ["drift", ...EVENT_KEYS, WAVE_REFUSED_VOCABULARY_KEY] as const;
+export const RESPOND_KEYS = ["drift", "commit", ...EVENT_KEYS, WAVE_REFUSED_VOCABULARY_KEY] as const;
+
+/** `respond.commit`: whether a comment may commit what the repository's formatter changes. */
+export function commitOf(doc: RawConfig): boolean {
+  return isObject(doc.respond) && doc.respond.commit === true;
+}
 
 /** The value of `respond.<key>`; `wave_refused` is read under either spelling. */
 function respondValue(r: Record<string, unknown>, k: EventKey): unknown {
@@ -174,6 +182,7 @@ export const drift: ConfigGroup = {
         "apply-failed": { type: "string", enum: [...EVENT_RESPONSES.apply_failed.modes], default: "triage", description: "triage: a failed update posts the stacks and resources that failed, with the error; off: nothing." },
         wave_refused: { type: "string", enum: [...EVENT_RESPONSES.wave_refused.modes], default: "diff", description: "diff: a refused wave posts the diff against the approved preview; summary: the diff with a model's summary above it, the model set under agent.wave-refused; off: nothing." },
         apply_failed: { type: "string", enum: [...EVENT_RESPONSES.apply_failed.modes], default: "triage", description: "triage: a failed update posts the stacks and resources that failed, with the error; off: nothing." },
+        commit: { type: "boolean", default: false, description: "true: /plywood fmt on a pull request runs the root package.json's format script on its head and commits what that changed. The push takes PLYWOOD_COMMIT_TOKEN. comment_allow.commit limits who may ask." },
         description: { type: "string", enum: [...EVENT_RESPONSES.description.modes], default: "off", description: "check: flag a pull request whose description leaves out what its preview deletes or replaces. Needs decide." },
       },
     },
@@ -210,6 +219,7 @@ export const drift: ConfigGroup = {
       if (!isObject(doc.respond)) out.push(error("respond", "must be a mapping, such as respond: { drift: issue }"));
       else {
         out.push(...onlyKeys(doc.respond, RESPOND_KEYS, "respond"), ...oneOf(doc.respond.drift, DRIFT_RESPONSES, "respond.drift"));
+        if (doc.respond.commit !== undefined && typeof doc.respond.commit !== "boolean") out.push(error("respond.commit", "is true or false"));
         for (const k of EVENT_KEYS) out.push(...oneOf(respondValue(doc.respond, k), EVENT_RESPONSES[k].modes, `respond.${k}`));
         if (doc.respond.wave_refused !== undefined && doc.respond[WAVE_REFUSED_VOCABULARY_KEY] !== undefined) out.push(error("respond.wave-refused", "is set beside respond.wave_refused; set one of them"));
         if (doc.respond.description === "check" && !decideOf(doc)) out.push(error("respond.description", "is check, which asks a decide service; set decide.backend and decide.model"));

@@ -114,13 +114,23 @@ export const AGENT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PROD
  */
 export const NOTE_WORDS = Object.freeze({ ...COMMENT_WORDS, commands: { ...COMMENT_WORDS.commands, agent: "agent" } } satisfies ProductWordsInput);
 
+/** The word that commits what the repository's formatter changes, with respond.commit (src/commit-jobs.ts). */
+export const COMMIT_WORD = "fmt";
+export const COMMIT_COMMAND: Readonly<Record<string, ChantCommand>> = Object.freeze({ [COMMIT_WORD]: "commit" });
+
+/** plywood's words with the commit command, for `plywood commit prepare`, `run` and `land`, which read the comment again. */
+export const COMMIT_WORDS = Object.freeze({ ...PRODUCT_WORDS, commands: { ...PRODUCT_WORDS.commands, ...COMMIT_COMMAND } } satisfies ProductWordsInput);
+
+/** {@link NOTE_WORDS} with the commit command, for a note poll whose line says the pipeline has the job (`--commit-job`). */
+export const COMMIT_NOTE_WORDS = Object.freeze({ ...NOTE_WORDS, commands: { ...NOTE_WORDS.commands, ...COMMIT_COMMAND } } satisfies ProductWordsInput);
+
 /**
  * The words for a pipeline that has jobs for `jobs` only. chant refuses a
  * comment command with no job to answer it, so `/plywood up` is left out
  * until a pipeline applies, and `/plywood lock` until it locks at preview.
  */
 export function wordsForJobs(jobs: readonly ChantCommand[]): ProductWordsInput {
-  const commands = Object.fromEntries(Object.entries({ ...AGENT_WORDS.commands, ...ACTION_COMMAND }).filter(([, c]) => jobs.includes(c)));
+  const commands = Object.fromEntries(Object.entries({ ...AGENT_WORDS.commands, ...ACTION_COMMAND, ...COMMIT_COMMAND }).filter(([, c]) => jobs.includes(c)));
   return { ...PRODUCT_WORDS, commands };
 }
 

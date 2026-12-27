@@ -106,7 +106,7 @@ Each one is a request on the workspace ledger and runs once a second person appr
 | `plywood guard check <command line>` | prints whether the agent guard refuses a command |
 | `plywood guard install [--dir <d>]` | installs the Claude Code hook and the `pulumi` and `plunge` wrappers |
 
-The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood run`, `plywood lock`, `plywood unlock` and `plywood ledger`, which run chant's commands of the same name with plywood's words. `plywood release` runs chant's [release commands](https://intentius.io/chant/cli/release/cut/), which also [publish a Pulumi package](/plywood/guides/publish-a-pulumi-package/).
+The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood commit`, `plywood run`, `plywood lock`, `plywood unlock` and `plywood ledger`, which run chant's commands of the same name with plywood's words. `plywood release` runs chant's [release commands](https://intentius.io/chant/cli/release/cut/), which also [publish a Pulumi package](/plywood/guides/publish-a-pulumi-package/).
 
 ## Comments
 
@@ -115,6 +115,7 @@ The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood 
 | `/plywood up [wave]` | updates from the pull request, with `apply.when: pull-request` |
 | `/plywood lock`, `/plywood unlock` | takes or frees the pull request's locks, with `locks.when: preview` |
 | `/plywood agent <ask>` | hands the ask to the agent, with `agent.comment: true`; on GitLab the [note-commands job](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) reads the note and starts it |
+| `/plywood fmt` | commits the changes of the repository's `format` script to the pull request, with `respond.commit: true` ([guide](/plywood/guides/format-from-a-comment/)) |
 
 ## Earlier names
 

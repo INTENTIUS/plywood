@@ -1025,6 +1025,11 @@
           "default": "triage",
           "description": "triage: a failed update posts the stacks and resources that failed, with the error; off: nothing."
         },
+        "commit": {
+          "type": "boolean",
+          "default": false,
+          "description": "true: /plywood fmt on a pull request runs the root package.json's format script on its head and commits what that changed. The push takes PLYWOOD_COMMIT_TOKEN. comment_allow.commit limits who may ask."
+        },
         "description": {
           "type": "string",
           "enum": [
@@ -1368,6 +1373,15 @@
             "pattern": "\\S"
           },
           "description": "Who may comment /plywood agent: logins and team:<org>/<team> entries. Everyone with write access when absent."
+        },
+        "commit": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "description": "Who may comment /plywood fmt: logins and team:<org>/<team> entries. Everyone with write access when absent."
         }
       }
     },

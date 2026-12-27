@@ -17,7 +17,7 @@ A stopped wave gets a comment on the pull request that merged its commit. With n
 
 ```yaml
 respond:
-  wave_refused: summary
+  wave-refused: summary
 agent:
   wave-refused:
     key_secret: SUMMARY_KEY
@@ -39,4 +39,4 @@ decide:
 
 The check reads `chant.config.ts` at the target branch, so a pull request cannot change the service. It only comments and never gates an update.
 
-The waves workflow reads `wave_refused` and `apply_failed` from the waves spec `plywood ci` writes. `plywood ci` also puts all three keys on the pull request's own jobs. `decide` reaches those jobs only with `description: check`; `plywood check` warns when it is set without the check, and `plywood ci` leaves it off.
+The waves workflow reads `wave-refused` and `apply-failed` from the waves spec `plywood ci` writes. `plywood ci` also puts all three keys on the pull request's own jobs. `decide` reaches those jobs only with `description: check`; `plywood check` warns when it is set without the check, and `plywood ci` leaves it off.

@@ -47,7 +47,7 @@ import { ForgeFlagError, forgeTargetOptionsFromFlags, forgeTargetWith } from "@i
 import { forgeClient, type PrForge } from "@intentius/chant/pr-forge";
 import { driftOutcome, type DriftIssuePlan, type DriftOutcome, type DriftPolicy } from "@intentius/chant/product/drift-policy";
 import type { SendNotifyOptions } from "@intentius/chant/product/api";
-import { keepDriftIssue, type DriftIssueRecord } from "@intentius/chant/drift-issue";
+import { closeRemovedDriftIssues, keepDriftIssue, type DriftIssueRecord } from "@intentius/chant/drift-issue";
 import { chantAudit, type ChantAudit } from "./chant-next";
 import { globMatches } from "./config/images";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -125,7 +125,7 @@ function observedAt(doc: DriftDoc): string {
 }
 
 /** The part of chant's forge client `plywood drift` calls. */
-export type DriftForge = Pick<PrForge, "trackIssue" | "runUrl">;
+export type DriftForge = Pick<PrForge, "findIssues" | "trackIssue" | "runUrl">;
 
 let forgeOverride: ((kind: ForgeKind, env: NodeJS.ProcessEnv) => Promise<DriftForge>) | undefined;
 
@@ -239,7 +239,9 @@ export async function drift(args: string[], json: boolean, table: ExitTable, io:
 
     const kept: DriftIssueKept[] = [];
     let upkeepFailed = false;
-    if (forge && outcome.issues.length > 0) {
+    // A removed stack has no job of its own to close its issue, so a run of the whole list or of one job's Op does.
+    const closeRemoved = respond !== "none" && named.length === 0 && listed.length > 0;
+    if (forge && (outcome.issues.length > 0 || closeRemoved)) {
       let client: DriftForge | undefined;
       try {
         client = await forgeFor(forge, io.env);
@@ -255,6 +257,14 @@ export async function drift(args: string[], json: boolean, table: ExitTable, io:
           results.find((r) => r.stack === stack)!.issue = issue;
         } catch (e) {
           io.err(`${PRODUCT} drift: ${stack}'s issue: ${(e as Error).message}`);
+          upkeepFailed = true;
+        }
+      }
+      if (client && closeRemoved) {
+        try {
+          for (const c of await closeRemovedDriftIssues(client, { product: PRODUCT, environments: listed })) io.err(`${PRODUCT} drift: ${c.environment} is not under stacks, so closed its issue #${c.number}`);
+        } catch (e) {
+          io.err(`${PRODUCT} drift: the issues of removed stacks: ${(e as Error).message}`);
           upkeepFailed = true;
         }
       }

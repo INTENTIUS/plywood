@@ -135,8 +135,8 @@ export interface WriteWorkflowResult {
 
 /**
  * `options` with the waves as they are written, their control job among them.
- * chant reads the waves' stages from it for GitLab's root, whose list keeps
- * the order it was first written in, so `init` and `ci` have to give the same.
+ * chant reads the waves' stages from it for GitLab's root, so `init` and `ci`
+ * give the same ones and write one list.
  */
 export function withWrittenWaves(options: WorkflowOptions, written: WorkflowOptions["waves"]): WorkflowOptions {
   return options.waves !== undefined && written !== undefined ? { ...options, waves: written } : options;

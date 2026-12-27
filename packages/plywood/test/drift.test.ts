@@ -91,6 +91,9 @@ function fakeForge() {
   const comments: string[] = [];
   const forge: DriftForge = {
     runUrl: "http://127.0.0.1:3000/run/1",
+    async findIssues(prefix) {
+      return [...open].filter(([marker]) => marker.startsWith(prefix)).map(([, issue]) => ({ ...issue }) as Awaited<ReturnType<DriftForge["findIssues"]>>[number]);
+    },
     async trackIssue(marker, finding, opts) {
       const mine = open.get(marker);
       if (finding === null) {
@@ -167,6 +170,23 @@ describe("plywood drift", () => {
     const env = JSON.parse(out.stdout[0]!);
     expect(env.stacks[0]).toMatchObject({ stack: "shop/dev", drifted: 1, rows: [{ urn: URN, attributes: ["visibilityTimeoutSeconds"] }] });
     expect(env.stacks[1]).toMatchObject({ stack: "cart/prod", drifted: 0 });
+  });
+
+  it("closes the issue of a stack that is no longer listed, and leaves it when one stack is named", async () => {
+    const dir = repo(YML);
+    const f = fakeForge();
+    setDriftForgeForTests(async () => f.forge);
+    setChantProductForTests(fakeChant({ shop: DRIFTED, cart: CART_CLEAN }).api);
+    const gone = driftIssueMarker("plywood", "old/dev");
+    f.open.set(gone, { number: 9, title: "plywood: old/dev has drifted", body: `${gone}\nx` });
+    await drift(["shop/dev", "--forge", "forgejo"], false, EXIT, io(dir));
+    expect(f.open.has(gone)).toBe(true);
+    const out = io(dir);
+    await drift(["--forge", "forgejo"], false, EXIT, out);
+    expect(f.open.has(gone)).toBe(false);
+    expect(f.open.has(driftIssueMarker("plywood", "shop/dev"))).toBe(true);
+    expect(f.comments).toEqual(["plywood no longer checks old/dev for drift, so this issue is closed."]);
+    expect(out.stderr.join("\n")).toContain("closed its issue #9");
   });
 
   it("opens one issue naming the URN and attribute, edits it on a new finding, and a clean run closes it", async () => {

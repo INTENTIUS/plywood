@@ -13,7 +13,8 @@
  *
  * The setting, the keys and the trusted root are read at the base commit when
  * it sets `packages.require`, so a pull request cannot turn the check off or
- * trust a key of its own. A pull request may turn it on.
+ * trust a key of its own, nor by moving the file. A pull request may turn it
+ * on. chant's `lifecycle/release-require` reads and decides.
  */
 import { createPublicKey } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -23,12 +24,12 @@ import { parseReleaseCatalog, type CatalogComponent, type CatalogVersion, type R
 import { CATALOG_PATH, readReleaseCatalog, type CatalogFetch } from "@intentius/chant/lifecycle/release-catalog-read";
 import type { ReleasedVersion } from "@intentius/chant/lifecycle/release-catalog-write";
 import { parseReportUrl, reportGet } from "@intentius/chant/pr-report-url";
-import { commitFiles, type TreeFiles } from "@intentius/chant/template-request";
-import { IN_TOTO_PAYLOAD_TYPE, loadRunnerKey, pae, signEnvelope, sshFromKeyObject, verifyEnvelope, type DsseEnvelope, type TrustedSigner } from "@intentius/chant/workspace/trust/dsse";
+import { catalogPublisher, describeRefusal, governingRequire, releaseStatementProblem, requireReleases, type PackageUse } from "@intentius/chant/lifecycle/release-require";
+import { IN_TOTO_PAYLOAD_TYPE, loadRunnerKey, pae, signEnvelope, sshFromKeyObject, type DsseEnvelope, type TrustedSigner } from "@intentius/chant/workspace/trust/dsse";
 import { DEFAULT_FULCIO_URL, DEFAULT_SIGNING_AUDIENCE, DEFAULT_TIMESTAMP_URL, keylessSignature, keylessVerifier, parseTrustedRoot, requestCertificate, signingToken, type KeylessCertificate } from "@intentius/chant/workspace/trust/keyless";
 import { namesPackage, packageConsumers, type PackageConsumer } from "@intentius/chant-lexicon-pulumi/pin";
-import { findConfig, loadConfig, parseConfig, type RawConfig } from "./config/index";
-import { packagesOf, type AttestSettings, type PackageSettings, type TrustedPublisher } from "./config/packages";
+import { CONFIG_NAMES, parseConfig } from "./config/index";
+import { packagesOf, type AttestSettings, type PackageSettings, type PackagesSettings, type TrustedPublisher } from "./config/packages";
 import { findPulumiProjects, posixRel, repoRoot } from "./init/detect";
 import { PRODUCT } from "./words";
 
@@ -84,8 +85,6 @@ export function signRelease(sign: Signer, pkg: PackageSettings, v: ReleasedVersi
 
 // ── verifying ────────────────────────────────────────────────────────────────
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
 /** Who may sign a publisher's releases; `read` gives a file of this repository. */
 export function trustedSigner(t: TrustedPublisher, read: (path: string) => string | undefined): TrustedSigner {
   const file = "key" in t ? t.key : t.trustedRoot;
@@ -101,27 +100,9 @@ export function trustedSigner(t: TrustedPublisher, read: (path: string) => strin
   }
 }
 
-/** Why a version's statement does not verify, or undefined when it does. `used` is the name a project uses the package by. */
-export function untrusted(component: CatalogComponent, version: CatalogVersion, signer: TrustedSigner, used?: (names: readonly string[]) => boolean): string | undefined {
-  const envelope = version.fields[ENGINE]?.attestation;
-  if (envelope === undefined) return "it is not signed";
-  const verdict = verifyEnvelope(envelope, [signer]);
-  if (!verdict.ok) return verdict.reason;
-  let doc: unknown;
-  try {
-    doc = JSON.parse(verdict.payload.toString("utf8"));
-  } catch {
-    return "its signed statement is not JSON";
-  }
-  const definition = isRecord(doc) && isRecord(doc.predicate) && isRecord(doc.predicate.buildDefinition) ? doc.predicate.buildDefinition : {};
-  const said = isRecord(definition.externalParameters) ? definition.externalParameters : {};
-  const built = isRecord(definition.internalParameters) ? definition.internalParameters : {};
-  if (verdict.payloadType !== IN_TOTO_PAYLOAD_TYPE || definition.buildType !== BUILD_TYPE) return "its signed statement is not a package release's";
-  if (said.package !== component.name || said.version !== version.version) return `its signed statement is for ${String(said.package)} ${String(said.version)}`;
-  if (built.artifactDigest !== version.digest || said.sourceRef !== version.commit) return "its signed statement names another release";
-  if (used && !(Array.isArray(said.names) && used(said.names.filter((n): n is string => typeof n === "string")))) return "its signed statement does not name the package the project uses";
-  return undefined;
-}
+/** Why a version's statement does not verify, or undefined when it does. */
+export const untrusted = (component: CatalogComponent, version: CatalogVersion, signer: TrustedSigner): string | undefined =>
+  releaseStatementProblem(version.fields[ENGINE]?.attestation, component, version, { signers: [signer], buildType: BUILD_TYPE });
 
 // ── reading a catalog ────────────────────────────────────────────────────────
 
@@ -145,24 +126,20 @@ export async function readCatalog(registry: string, o: CatalogRead): Promise<Rel
 
 // ── packages.require ─────────────────────────────────────────────────────────
 
-interface Governing {
-  doc: RawConfig;
-  read(path: string): string | undefined;
-}
-
-/** The config whose `packages.require` holds: the base's when it sets it, else the checkout's. */
-function governing(file: string, base: string | undefined): Governing {
-  const dir = dirname(file);
-  const own: Governing = { doc: loadConfig(file).doc, read: (p) => (existsSync(join(dir, p)) ? readFileSync(join(dir, p), "utf8") : undefined) };
-  const root = repoRoot(dir);
-  // Outside a repository there is no base to hold the setting, and chant's own stage says so.
-  if (!base || !existsSync(join(root, ".git"))) return own;
-  const at = (p: string): string => posix.join(posixRel(root, dir) || ".", p);
-  const tree: TreeFiles = commitFiles(root, base);
-  if (tree.list(".").length === 0) throw new PackageTrustError(`packages.require is read at the base commit, and this checkout has no commit ${base}`);
-  const text = tree.read(at(file.split(/[\\/]/).at(-1)!));
-  const doc = text === undefined ? undefined : parseConfig(text).doc;
-  return doc && packagesOf(doc).require ? { doc, read: (p) => tree.read(at(p)) } : own;
+/**
+ * Every path plywood would find its config at from `start`, as `findConfig`
+ * looks: both names, in each directory up to the repository's root. A pull
+ * request that renames, moves or deletes the file leaves the base's at one
+ * of them.
+ */
+function configPaths(repo: string, start: string, file: string | undefined): string[] {
+  const out = file ? [posixRel(repo, file)] : [];
+  let dir = posixRel(repo, start);
+  for (;;) {
+    out.push(...CONFIG_NAMES.map((name) => posix.join(dir, name)));
+    if (dir === "." || dir.startsWith("..")) return [...new Set(out)];
+    dir = posix.dirname(dir);
+  }
 }
 
 export interface RequireInput {
@@ -173,51 +150,41 @@ export interface RequireInput {
   fetch?: CatalogFetch | undefined;
 }
 
-const plain = (v: string | null): string => (v ?? "").replace(/^v/, "");
-
-/** The package pins `packages.require` refuses, one line each; empty when it is unset or every pin verifies. */
-export async function requiredRefusals(o: RequireInput): Promise<string[]> {
-  const file = o.file ?? findConfig(o.cwd);
-  if (!file) return [];
-  const { doc, read } = governing(file, o.base);
-  const settings = packagesOf(doc);
-  if (settings.require !== "attested") return [];
-  const root = dirname(file);
-  const pins = packageConsumers(root, findPulumiProjects(root).map((p) => p.dir));
-  const out: string[] = [];
-  for (const t of settings.trusted) {
-    const signer = trustedSigner(t, read);
-    const catalog = await readCatalog(t.registry, { env: o.env, tokenEnv: t.tokenEnv, fetch: o.fetch });
-    if (!catalog) throw new PackageTrustError(`${t.registry} has no release catalog, so packages.require cannot check its packages`);
-    for (const pin of pins) {
-      const component = catalog.components.find((c) => componentNames(c).some((n) => namesPackage(pin.kind, pin, n)));
-      if (component) out.push(...refusalOf(pin, component, signer));
-    }
-  }
-  return out;
+/** The package pins `packages.require` refuses, one line each; empty when it is unset or every pin verifies. chant's `lifecycle/release-require` decides. */
+export async function requireRefusals(o: RequireInput): Promise<string[]> {
+  const start = o.file ? dirname(o.file) : o.cwd;
+  const repo = repoRoot(start);
+  // Outside a repository there is no base to hold the setting, and chant's own stage says so.
+  const base = existsSync(join(repo, ".git")) ? o.base : undefined;
+  const governing = governingRequire<{ settings: PackagesSettings; dir: string }>({
+    repo,
+    ...(base ? { base } : {}),
+    configs: configPaths(repo, start, o.file),
+    parse: (text, path) => ({ settings: packagesOf(parseConfig(text, path).doc), dir: posix.dirname(path) }),
+    requires: (c) => c.settings.require === "attested",
+  });
+  if (!governing.required || !governing.config) return [];
+  const { settings, dir } = governing.config;
+  const publishers = settings.trusted.map((t) =>
+    catalogPublisher<PackageUse & PackageConsumer>({
+      name: t.registry,
+      engine: ENGINE,
+      catalog: () => readCatalog(t.registry, { env: o.env, tokenEnv: t.tokenEnv, fetch: o.fetch }),
+      signers: [trustedSigner(t, (p) => governing.read(posix.join(dir, p)))],
+      buildType: BUILD_TYPE,
+      matches: (use, names) => names.some((n) => namesPackage(use.kind, use, n)),
+    }),
+  );
+  const root = join(repo, dir);
+  const uses = packageConsumers(root, findPulumiProjects(root).map((p) => p.dir)).map((c) => ({ ...c, package: c.pkg }));
+  return (await requireReleases(uses, publishers)).refused.map((r) => describeRefusal(r, "packages.require: attested"));
 }
 
-/** The names a catalog's component is used by. */
-export function componentNames(c: CatalogComponent): string[] {
-  const f = c.fields[ENGINE] ?? {};
-  return [...(typeof f.address === "string" ? [f.address] : []), ...(Array.isArray(f.names) ? f.names.filter((n): n is string => typeof n === "string") : [])];
-}
-
-function refusalOf(pin: PackageConsumer, component: CatalogComponent, signer: TrustedSigner): string[] {
-  const say = (why: string): string[] => [`${pin.file}: ${pin.pkg}${pin.version ? ` ${pin.version}` : ""}: ${why}; packages.require: attested takes a signed release at an exact version`];
-  if (pin.version === null) return say(pin.unpinned ?? "it names no version");
-  const version = component.versions.find((v) => plain(v.version) === plain(pin.version));
-  if (!version) return say("the publisher's catalog lists no such version");
-  if (version.status.state === "yanked") return say(`the version is yanked${version.status.reason ? ` (${version.status.reason})` : ""}`);
-  const why = untrusted(component, version, signer, (names) => names.some((n) => namesPackage(pin.kind, pin, n)));
-  return why ? say(why) : [];
-}
-
-/** {@link requiredRefusals} for `check` and `preview`: prints the refusals under `command`, and says whether there were any. */
+/** {@link requireRefusals} for `check` and `preview`: prints the refusals under `command`, and says whether there were any. */
 export async function requireRefuses(o: RequireInput, command: string, err: (line: string) => void): Promise<boolean> {
   let refusals: string[];
   try {
-    refusals = await requiredRefusals(o);
+    refusals = await requireRefusals(o);
   } catch (e) {
     refusals = [`packages.require could not be checked: ${(e as Error).message}`];
   }

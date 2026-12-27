@@ -60,7 +60,8 @@ import { jsonLine } from "./envelope";
 import type { ExitTable } from "./exit-codes";
 import { findPulumiProjects, repoRoot } from "./init/detect";
 import { forgeTargetOf } from "./mcp-propose";
-import { componentNames, ENGINE } from "./package-trust";
+import { catalogComponentNames } from "@intentius/chant/lifecycle/release-require";
+import { ENGINE } from "./package-trust";
 import { failed, readConfig } from "./packages";
 import { checkoutReads } from "./sharing";
 import { takeFlag, usage, type StageIo } from "./stages";
@@ -217,7 +218,7 @@ async function step(s: Session, move: Move): Promise<RolloutResult> {
   const component = s.component(move.name);
   // One rollout has one name, whichever of the package's names it was asked for by: its branches carry it.
   const name = component ? templateAddress(component, ENGINE) : move.name;
-  const names = component ? [...new Set([...componentNames(component), name])] : [name];
+  const names = component ? [...new Set([...catalogComponentNames(component, ENGINE), name])] : [name];
   const to =plain(move.to ?? component?.latest ?? null);
   if (!to) throw new RolloutError(`the version to move ${move.name} to is not given, and ${component ? "every version in the catalog is withdrawn" : "no catalog lists the package"}`);
   const settings = templatesOf(s.doc);
@@ -274,7 +275,7 @@ function watched(s: Session): WatchSubject[] {
   return rolloutsOf(s.doc).watch.map((rule) => {
     const component = s.component(rule.package);
     const name = component ? templateAddress(component, ENGINE) : rule.package;
-    const names = new Set([name, ...(component ? componentNames(component) : [])]);
+    const names = new Set([name, ...(component ? catalogComponentNames(component, ENGINE) : [])]);
     const pins = new Map<string, string[]>();
     const ranges: string[] = [];
     for (const u of uses) {

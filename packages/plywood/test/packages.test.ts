@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { FAKE_FULCIO_URL, FAKE_GITHUB_ISSUER, FAKE_TSA_URL, githubClaims, sigstoreFake } from "../../../node_modules/@intentius/chant/dist/workspace/trust/keyless-fixture.js";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { EXIT } from "../src/exit-codes";
-import { requiredRefusals } from "../src/package-trust";
+import { requireRefusals } from "../src/package-trust";
 import { CONSUMERS_FILE, packages } from "../src/packages";
 import { check } from "../src/stages";
 import { DIGEST, ENV, io, KEY, pair, PROJECT, publisher, repo } from "./package-fixtures";
@@ -73,7 +73,7 @@ describe("packages.require: attested", () => {
     await p.write();
     const refusals = async (version: string) => {
       const c = consumer(p.url, "      key: keys/acme.pub\n", { "keys/acme.pub": pub }, version);
-      return requiredRefusals({ cwd: c.dir, base: c.git("rev-parse", "HEAD"), env: {} });
+      return requireRefusals({ cwd: c.dir, base: c.git("rev-parse", "HEAD"), env: {} });
     };
     expect(await refusals("1.2.0")).toEqual([]);
     expect((await refusals('">=1.0.0"'))[0]).toContain("takes a signed release at an exact version");
@@ -89,7 +89,7 @@ describe("packages.require: attested", () => {
     const p = await publisher(KEY, { ...ENV, PACKAGE_KEY: secret });
     await p.write();
     const c = consumer(p.url, "      key: keys/acme.pub\n", { "keys/acme.pub": pub });
-    const refusals = () => requiredRefusals({ cwd: c.dir, base: c.git("rev-parse", "HEAD"), env: {} });
+    const refusals = () => requireRefusals({ cwd: c.dir, base: c.git("rev-parse", "HEAD"), env: {} });
     const signed = p.read();
     const edit = async (change: (v: ReleaseCatalog["components"][number]["versions"][number]) => void) => {
       const doc = structuredClone(signed);
@@ -104,7 +104,7 @@ describe("packages.require: attested", () => {
     expect((await edit((v) => (v.version = "1.4.0")))[0]).toContain("is for bucket 1.2.0");
     p.save(signed);
     const other = consumer(p.url, "      key: keys/acme.pub\n", { "keys/acme.pub": pair().pub });
-    expect(await requiredRefusals({ cwd: other.dir, base: other.git("rev-parse", "HEAD"), env: {} })).toHaveLength(1);
+    expect(await requireRefusals({ cwd: other.dir, base: other.git("rev-parse", "HEAD"), env: {} })).toHaveLength(1);
   }, 60_000);
 
   it("holds the base commit's setting and key against the pull request's", async () => {
@@ -115,14 +115,45 @@ describe("packages.require: attested", () => {
     const base = c.git("rev-parse", "HEAD");
     c.write({ "keys/acme.pub": pub });
     c.commit("trust another key");
-    expect(await requiredRefusals({ cwd: c.dir, base, env: {} })).toHaveLength(1);
+    expect(await requireRefusals({ cwd: c.dir, base, env: {} })).toHaveLength(1);
     c.write({ "plywood.yml": "{}\n" });
     c.commit("no check");
-    expect(await requiredRefusals({ cwd: c.dir, base, env: {} })).toHaveLength(1);
+    expect(await requireRefusals({ cwd: c.dir, base, env: {} })).toHaveLength(1);
     // plywood check stops there, before any hook runs.
     const s = io(c.dir);
     expect(await check(["--base", base], false, EXIT, s)).toBe(EXIT.failed);
     expect(s.said.err.join("\n")).toContain("packages.require: attested");
+  }, 60_000);
+
+  it("holds the base commit's setting when the pull request renames, moves, deletes or shadows the file", async () => {
+    const { secret } = pair();
+    const p = await publisher(KEY, { ...ENV, PACKAGE_KEY: secret });
+    await p.write();
+    const off = "stacks: { shop/dev: {} }\n";
+    const cases: Record<string, { change: (c: ReturnType<typeof consumer>) => void; from?: string; file?: string }> = {
+      renamed: { change: (c) => (c.git("mv", "plywood.yml", "plywood.yaml"), c.write({ "plywood.yaml": off })) },
+      deleted: { change: (c) => void c.git("mv", "plywood.yml", "old.txt") },
+      "moved into the project's directory": { change: (c) => (c.git("mv", "plywood.yml", "shop/plywood.yml"), c.write({ "shop/plywood.yml": off })), from: "shop" },
+      "shadowed by a file nearer the command": { change: (c) => c.write({ "shop/plywood.yml": off }), from: "shop" },
+      "shadowed by one that --file names": { change: (c) => c.write({ "ci/plywood.yml": off }), file: "ci/plywood.yml" },
+    };
+    for (const [name, { change, from, file }] of Object.entries(cases)) {
+      const c = consumer(p.url, "      key: keys/acme.pub\n", { "keys/acme.pub": pair().pub });
+      const base = c.git("rev-parse", "HEAD");
+      change(c);
+      c.commit(name);
+      const refused = await requireRefusals({ cwd: join(c.dir, from ?? "."), ...(file ? { file: join(c.dir, file) } : {}), base, env: {} });
+      expect(refused, name).toHaveLength(1);
+      expect(refused[0], name).toContain("packages.require: attested");
+    }
+    // A pull request may turn the check on.
+    const c = consumer(p.url, "      key: keys/acme.pub\n", { "keys/acme.pub": pair().pub });
+    const on = readFileSync(join(c.dir, "plywood.yml"), "utf8");
+    c.write({ "plywood.yml": off });
+    const base = c.commit("off");
+    expect(await requireRefusals({ cwd: c.dir, base, env: {} })).toEqual([]);
+    c.write({ "plywood.yml": on });
+    expect(await requireRefusals({ cwd: c.dir, base, env: {} })).toHaveLength(1);
   }, 60_000);
 
   it("signs with the job's identity and checks who that was", async () => {
@@ -133,7 +164,7 @@ describe("packages.require: attested", () => {
     await p.write();
     const refusals = (subject: string) => {
       const c = consumer(p.url, `      issuer: ${FAKE_GITHUB_ISSUER}\n      subject: "${subject}"\n`, { ".chant/trusted_root.json": fake.trustedRoot });
-      return requiredRefusals({ cwd: c.dir, base: c.git("rev-parse", "HEAD"), env: {} });
+      return requireRefusals({ cwd: c.dir, base: c.git("rev-parse", "HEAD"), env: {} });
     };
     const signer = "https://github.com/acme/bucket/.github/workflows/chant-release.yml@refs/heads/main";
     expect(await refusals(signer)).toEqual([]);

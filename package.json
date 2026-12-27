@@ -27,8 +27,8 @@
     ]
   },
   "devDependencies": {
-    "@intentius/chant": "0.124.133",
-    "@intentius/chant-lexicon-github": "0.124.105",
+    "@intentius/chant": "0.126.0",
+    "@intentius/chant-lexicon-github": "0.126.0",
     "@types/node": "^24.0.0",
     "esbuild": "0.28.2",
     "tsx": "^4.23.15",

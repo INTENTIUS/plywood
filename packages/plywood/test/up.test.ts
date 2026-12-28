@@ -335,7 +335,7 @@ describe("wave jobs in the generated workflow", () => {
     expect(await ci(["--forge", "github"], false, EXIT, o)).toBe(0);
     expect(spec().approvals).toBeUndefined();
     expect(spec().waves.map((w: { approval?: string }) => w.approval)).toEqual([undefined, undefined]);
-    expect(o.stderr.join("\n")).toContain("set apply.approval: pull-request to keep that");
+    expect(o.stderr.filter((l) => l.includes("set apply.approval: pull-request to keep it"))).toHaveLength(1);
   });
 });
 

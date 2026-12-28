@@ -41,6 +41,7 @@ import { reviewIdentityOf } from "./config/review-stacks";
 import { hasActions } from "./config/stacks";
 import type { ExitTable } from "./exit-codes";
 import { otherForgeRefused, pickForge } from "./forge";
+import { sayMovedDefaults } from "./moved-defaults";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
 import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
@@ -339,6 +340,8 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
   const first = promotionOf(config.doc)?.[0];
   if (first !== undefined && env !== first) return usage(`--env ${env}: the pull request jobs plan in ${first}, the first environment of promotion, and a promote carries the release on; leave --env out`, table, io);
   const output = outFlag.value ?? WORKFLOW_FILE[forge];
+  // chant's defaults that moved for what plywood.yml leaves out, said before any file changes with them.
+  const moved = checkOnly ? [] : sayMovedDefaults(config, forge, io.err);
 
   return withChant(`${PRODUCT} ci`, table, io, async (chant) => {
     let waves: OpWavesSpec | undefined;
@@ -350,7 +353,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     // A spec an earlier plywood wrote names the pull request's approval on each wave, which chant keeps.
     if (waves !== undefined && mergeApprovalOf(config.doc) === "per-wave" && waves.waves.some((w) => w.approval === "pull-request")) {
       waves = perWaveApproval(waves, wavesApprovalOf(config.doc));
-      if (applyWhenOf(config.doc) === "merge") io.err(`${PRODUCT} ci: each wave waits for an approval of its own plan now, and the committed waves took the pull request's; set apply.approval: pull-request to keep that`);
+      if (applyWhenOf(config.doc) === "merge" && !moved.some((m) => m.key === "apply.approval")) io.err(`${PRODUCT} ci: each wave waits for an approval of its own plan now, and the committed waves took the pull request's; set apply.approval: pull-request to keep that`);
     }
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
@@ -444,6 +447,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       ...(jobs.waves && !jobs.record ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
       ...(controlled.repo !== undefined ? { control: controlled.repo } : {}),
       ...(change ? { delivery: { from: change.from, to: change.to } } : {}),
+      ...(moved.length ? { moved } : {}),
       ...(renamed ? { jobNames: { from: renamed.from, to: renamed.to } } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };

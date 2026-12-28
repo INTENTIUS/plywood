@@ -73,6 +73,7 @@ import { replanDependentsOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { forgeOfFiles, otherForgeRefused } from "./forge";
+import { sayMovedDefaults, type MovedDefault } from "./moved-defaults";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
 import { recordPlansLogin, wavesRuntimeOf, withJobSettings } from "./jobs";
@@ -148,6 +149,8 @@ export interface InitResult {
   buckets: BucketReport[];
   /** Each `plunge+` stack's adopt preview (src/init/adopt.ts). */
   adopt: AdoptPreview[];
+  /** chant's defaults that moved for a setting the kept plywood.yml leaves out. */
+  moved?: MovedDefault[];
   /** What `plywood import` read, and each setting it could not carry. */
   imported?: ImportResult;
 }
@@ -459,6 +462,9 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const waves = ordered.waves;
   if (order.edges.length || order.outside.length || ordered.unmet.length) notes.push(...orderLines(order, ordered.unmet));
 
+  // chant's defaults that moved for what a kept plywood.yml leaves out, said before any file changes with them.
+  const moved = kept ? sayMovedDefaults(config, forge.kind, io.err) : [];
+
   // The member picture and the chant project.
   const declaration = declarationStep(root, detected, settings, opts.dryRun);
   files.push(declaration.file);
@@ -557,6 +563,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     notes,
     buckets,
     adopt,
+    ...(moved.length ? { moved } : {}),
     ...(imported ? { imported } : {}),
   };
 }

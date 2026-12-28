@@ -8,11 +8,10 @@
  * the chant settings plywood would hand chant as well.
  */
 import { dirname } from "node:path";
-import { resolveProductWords } from "@intentius/chant/ci-product-words";
-import { movedProductDefaults } from "@intentius/chant/product/defaults";
 import { toChantSettings } from "./chant-config";
 import { applyWhenOf } from "./config/apply";
 import { deliveryChange } from "./delivery";
+import { movedDefaults } from "./moved-defaults";
 import { approvalOf, gateOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
@@ -26,7 +25,7 @@ import { detectForge, repoRoot } from "./init/detect";
 import type { ForgeKind } from "./chant-product";
 import { crossEnvironmentReads, sharedIdentities, sharedRunner } from "./sharing";
 import type { StackEdge } from "./stack-order";
-import { PRODUCT, PRODUCT_WORDS } from "./words";
+import { PRODUCT } from "./words";
 
 export interface ConfigCheckResult {
   ok: boolean;
@@ -72,7 +71,7 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
   // plywood#192: the workflows `plywood ci` writes next would deliver otherwise than the committed ones.
   const change = deliveryChange(dirname(path), doc);
   // chant's defaults that moved for a setting this file leaves out.
-  const moved = movedProductDefaults(vocabularyView(config), { words: resolveProductWords(PRODUCT_WORDS), ...(forge ? { forge } : {}) });
+  const moved = movedDefaults(config, forge);
   lines.push(
     `${path}: ok`,
     `  engine       ${engine ? `${engine.engine} (${engine.because})` : "not set here; chant reads PULUMI_BACKEND_URL, then Pulumi.yaml"}`,
@@ -87,12 +86,6 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
     ...moved.map((m) => m.notice),
   );
   return { ok: true, lines, envelope: { file: path, problems, settings, ...(change ? { delivery: change } : {}), ...(moved.length ? { moved } : {}), chant: toChantSettings(config) } };
-}
-
-/** plywood.yml in the vocabulary's spelling, which chant reads the settings a file leaves out by: `ephemeral` for the block's earlier name. */
-function vocabularyView(config: PlywoodConfig): RawConfig {
-  const { review_stacks, ...rest } = config.written ?? config.doc;
-  return review_stacks === undefined ? rest : { ephemeral: review_stacks, ...rest };
 }
 
 /** Why `apply.when` has its value where plywood.yml leaves it out. */

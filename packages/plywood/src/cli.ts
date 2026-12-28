@@ -242,9 +242,57 @@ function pathsFrom(dir: string, cwd: string, args: readonly string[]): string[] 
 export async function main(argv: string[], io: Io = stdio): Promise<number> {
   const was = process.cwd();
   try {
-    return await runLine(argv, io);
+    return argv.includes("--json") ? await oneObject(argv, io) : await runLine(argv, io);
   } finally {
     if (process.cwd() !== was) process.chdir(was);
+  }
+}
+
+/** The commands whose second word is part of the name in their JSON object. */
+const TWO_WORDS: readonly string[] = ["audit", "config", "control", "forge", "guard", "notify", "packages", "state", "templates"];
+
+/** A command line's name as its JSON object gives it: `check`, `forge check`. */
+function commandOf(argv: readonly string[]): string {
+  const [verb = "help", sub] = argv.filter((a) => a !== "--json");
+  return TWO_WORDS.includes(verb) && sub !== undefined && !sub.startsWith("-") ? `${verb} ${sub}` : verb;
+}
+
+/**
+ * Runs a line with `--json`, and prints the one JSON object when the command
+ * wrote nothing on stdout itself: many refusals say why on stderr alone. The
+ * last line there is the object's `error`. chant writes some objects straight
+ * to the process, so its writes count too. chant's own verbs keep chant's
+ * output, and `mcp` speaks its protocol on stdout.
+ */
+async function oneObject(argv: string[], io: Io): Promise<number> {
+  const args = argv.filter((a) => a !== "--json");
+  if (args[0] === "mcp" || (args[0] !== undefined && passed(args))) return runLine(argv, io);
+  let printed = false;
+  let last = "";
+  const seen: Io = {
+    out: (s) => {
+      printed = true;
+      io.out(s);
+    },
+    err: (s) => {
+      if (s.trim() !== "") last = s.trim();
+      io.err(s);
+    },
+  };
+  const write = process.stdout.write;
+  process.stdout.write = function (this: typeof process.stdout, ...a: Parameters<typeof write>) {
+    printed = true;
+    return write.apply(process.stdout, a);
+  } as typeof write;
+  try {
+    const code = await runLine(argv, seen);
+    if (!printed) io.out(jsonLine(commandOf(argv), code, code === EXIT.done ? {} : { error: last || `${PRODUCT} ${commandOf(argv)} exited ${code}` }));
+    return code;
+  } catch (e) {
+    if (!printed) io.out(jsonLine(commandOf(argv), EXIT.failed, { error: (e as Error).message }));
+    throw e;
+  } finally {
+    process.stdout.write = write;
   }
 }
 

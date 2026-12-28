@@ -395,7 +395,7 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   const result: ForgeCheckResult = uncompared.length
     ? { ...read, rows: [...read.rows, ...uncompared], counts: { ...read.counts, "not-checked": read.counts["not-checked"] + uncompared.length }, ok: read.ok && !requireClouds }
     : read;
-  if (json) io.out(JSON.stringify(result));
+  if (json) io.out(jsonLine("forge check", fc.forgeCheckExit(result), result));
   else io.out(fc.describeForgeCheck(result));
   if (!cloud && !runtimeOf) io.err(`${PRODUCT} forge check: ${path} sets no identity, so no trust was checked`);
   else if (cloud && !covered) io.err(`${PRODUCT} forge check: no identity rule covers environment ${env}, so no trust was checked`);

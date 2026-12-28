@@ -308,7 +308,16 @@ export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown):
  * every line runs `npx --no-install plywood` and answers `/plywood`
  * comments. --dry-run prints the jobs and writes nothing.
  */
-export async function ci(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
+export async function ci(args: string[], json: boolean, table: ExitTable, given: StageIo): Promise<number> {
+  /** The last line on stderr: why a run failed, for its JSON object. */
+  let reason = "";
+  const io: StageIo = {
+    ...given,
+    err: (s) => {
+      reason = s.trim() || reason;
+      given.err(s);
+    },
+  };
   const forgeFlag = takeFlag(args, "--forge");
   const envFlag = takeFlag(forgeFlag.rest, "--env");
   const outFlag = takeFlag(envFlag.rest, "--output");
@@ -441,9 +450,12 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     if (checkOnly) {
       if (!pipelineJobs) {
         io.err(`${PRODUCT} ci --check: plywood.yml sets no promotion, so there is no .chant/pipeline.ts to check`);
+        if (json) io.out(jsonLine("ci", table.done, { check: true, promotion: false }));
         return table.done;
       }
-      return pipelineJobs(true);
+      const code = await pipelineJobs(true);
+      if (json) io.out(jsonLine("ci", code, { check: true, promotion: true, ...(code === table.done ? {} : { error: reason }) }));
+      return code;
     }
     const summary = {
       forge,
@@ -505,12 +517,13 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       await (await import("./delivery-jobs")).writeDeliveryJobs(forge, config.doc, io);
       return table.done;
     };
+    let fields: object = {};
     const pullRequest = async (): Promise<number> => {
       const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: withWrittenWaves(plan.options, waveJobs?.spec) });
       const code = written.status === "failed" ? table.failed : table.done;
       if (!json && written.kept.length) io.err(`  kept your own: ${written.kept.join(", ")}`);
       if (written.root?.notice) io.err(written.root.notice);
-      if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept, ...(written.root ? { root: written.root } : {}) }));
+      fields = { status: written.status, kept: written.kept, ...(written.root ? { root: written.root } : {}) };
       if (code !== table.done) io.err(`${PRODUCT} ci: chant's generator wrote no ${output}, and any file there before is as it was: ${written.error}`);
       return code;
     };
@@ -524,7 +537,9 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       for (const step of steps) {
         const code = await step();
         if (code !== table.done) {
+          const error = reason || `a generator exited ${code}`;
           undo();
+          if (json) io.out(jsonLine("ci", code, { error }));
           return code;
         }
       }
@@ -532,6 +547,8 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       undo();
       throw e;
     }
+    // Printed once every file is written, so the object speaks for all of them.
+    if (json) io.out(jsonLine("ci", table.done, { dryRun, ...summary, ...fields }));
     return table.done;
   });
 }

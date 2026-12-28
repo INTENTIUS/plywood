@@ -37,7 +37,7 @@ const DECL = {
 };
 
 /** A repository plywood init has set up: package.json, chant.workspace.json, plywood.yml and a lock file. */
-function fixtureRepo(plywoodYml = "stacks:\n  dev: {}\n"): string {
+function fixtureRepo(plywoodYml = "forge: github\nstacks:\n  dev: {}\n"): string {
   const root = mkdtempSync(join(tmpdir(), "plywood-upgrade-"));
   writeFileSync(join(root, "package.json"), `${JSON.stringify(PKG, null, 2)}\n`);
   writeFileSync(join(root, "chant.workspace.json"), `${JSON.stringify(DECL, null, 2)}\n`);
@@ -205,6 +205,15 @@ describe("plywood upgrade on a fixture repository", () => {
     const calls: string[] = [];
     expect(await upgrade(["--forge", "gitlab", "--env", "staging"], false, EXIT, io(root, fakeExec(RELEASES, calls, 3)))).toBe(3);
     expect(calls[2]).toBe("npx --no-install plywood ci --forge gitlab --env staging");
+  });
+
+  it("asks for --forge before any pin moves, where plywood ci could not tell the forge", async () => {
+    const root = fixtureRepo("stacks:\n  dev: {}\n");
+    const before = readFileSync(join(root, "package.json"), "utf8");
+    const err: string[] = [];
+    expect(await upgrade([], false, EXIT, io(root, fakeExec(RELEASES, []), [], err))).toBe(EXIT.failed);
+    expect(err.join("\n")).toContain("--forge github, gitlab or forgejo");
+    expect(readFileSync(join(root, "package.json"), "utf8")).toBe(before);
   });
 
   it("refuses a repository with no plywood dependency, and a release npm lacks", async () => {

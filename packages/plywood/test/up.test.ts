@@ -428,14 +428,14 @@ describe("apply.requires on chant#4607 (plywood#26)", () => {
   it("passes a subset to pr-apply --before-merge as --requires", async () => {
     const chant = chant4607();
     setChantProductForTests(chant.api);
-    expect(await up(["--pr", "4"], false, EXIT, io(repo(yml), { BASE_SHA: "abc" }))).toBe(0);
+    expect(await up(["--pr", "4", "--forge", "github"], false, EXIT, io(repo(yml), { BASE_SHA: "abc" }))).toBe(0);
     expect(chant.calls[0]!.argv).toEqual(["components", "pr-apply", "--before-merge", "--base", "abc", "--pr", "4", "--env", "production", "--gate", "up", "--forge", "github", "--requires", "approved,checks"]);
   });
 
   it("passes nothing for all four", async () => {
     const all = chant4607();
     setChantProductForTests(all.api);
-    expect(await up(["--pr", "4"], false, EXIT, io(repo("stacks:\n  shop/dev: {}\napply:\n  when: pull-request\n"), { BASE_SHA: "abc" }))).toBe(0);
+    expect(await up(["--pr", "4", "--forge", "github"], false, EXIT, io(repo("stacks:\n  shop/dev: {}\napply:\n  when: pull-request\n"), { BASE_SHA: "abc" }))).toBe(0);
     expect(all.calls[0]!.argv).not.toContain("--requires");
   });
 });

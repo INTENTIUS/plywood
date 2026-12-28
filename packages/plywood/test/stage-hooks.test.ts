@@ -182,7 +182,7 @@ describe("plywood ci", () => {
     mkdirSync(join(dir, ".chant/op-waves"), { recursive: true });
     writeFileSync(join(dir, SPEC_FILE), JSON.stringify(SPEC));
     setChantProductForTests(writingChant(() => dir));
-    expect(await ci([], false, EXIT, stageIo(dir))).toBe(0);
+    expect(await ci(["--forge", "github"], false, EXIT, stageIo(dir))).toBe(0);
     const spec = unwrapWavesSpec(JSON.parse(readFileSync(join(dir, SPEC_FILE), "utf8"))) as { hooks?: unknown };
     expect(spec.hooks).toEqual({ before: CI_HOOKS.before, after: CI_HOOKS.after });
   });
@@ -196,7 +196,7 @@ describe("plywood ci", () => {
     writeFileSync(join(dir, SPEC_FILE), JSON.stringify(SPEC));
     setChantProductForTests(writingChant(() => dir));
     const out = stageIo(dir);
-    expect(await ci([], false, EXIT, out)).toBe(EXIT.failed);
+    expect(await ci(["--forge", "github"], false, EXIT, out)).toBe(EXIT.failed);
     expect(out.stderr.join("\n")).toMatch(/ci\.hooks: .*hooks\.before\.gate/);
   });
 });

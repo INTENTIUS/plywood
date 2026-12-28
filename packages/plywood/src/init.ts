@@ -72,6 +72,7 @@ import { stacksOf as configuredStacks } from "./config/stacks";
 import { replanDependentsOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
+import { forgeOfFiles, otherForgeRefused } from "./forge";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
 import { recordPlansLogin, wavesRuntimeOf, withJobSettings } from "./jobs";
@@ -296,10 +297,14 @@ export async function newConfigKeys(detected: Detected, opts: InitOptions, io: I
   const engineBackends = engine.keys.backend !== undefined || engine.keys.stacks !== undefined;
 
   let forge: { kind: ForgeKind; because: string };
+  const written = forgeOfFiles(detected.root);
   if (opts.forge) {
     forge = { kind: opts.forge, because: "--forge" };
     if (detected.forge?.kind !== opts.forge) keys.forge = opts.forge;
     else if (detected.forge.url) Object.assign(keys, { forge: opts.forge, forge_url: detected.forge.url });
+  } else if (written && written.kind !== detected.forge?.kind) {
+    forge = written;
+    keys.forge = written.kind;
   } else if (detected.forge) {
     forge = { kind: detected.forge.kind, because: detected.forge.because };
     if (detected.forge.url) Object.assign(keys, { forge: detected.forge.kind, forge_url: detected.forge.url });
@@ -364,11 +369,13 @@ export function initStacks(detected: Detected, doc: RawConfig, members: readonly
   return out;
 }
 
-/** The forge for a kept plywood.yml: its forge.kind, the flag, or detection. */
+/** The forge for a kept plywood.yml, in the order `plywood ci` picks it (src/forge.ts), then github. */
 function forgeFor(doc: RawConfig, detected: Detected, opts: InitOptions): { kind: ForgeKind; because: string } {
   if (opts.forge) return { kind: opts.forge, because: "--forge" };
   const kind = isObject(doc.forge) ? (doc.forge.kind as ForgeKind | undefined) : undefined;
   if (kind) return { kind, because: "plywood.yml says forge" };
+  const files = forgeOfFiles(detected.root);
+  if (files) return files;
   if (detected.forge) return { kind: detected.forge.kind, because: detected.forge.because };
   return { kind: "github", because: "origin names no forge init knows, so github" };
 }
@@ -409,11 +416,15 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     if (ignored.length) notes.push(`${kept} is kept as it is, so ${ignored.join(", ")} changed nothing; set the keys there`);
     if (opts.engine === "plunge" && !onPlunge) notes.push(...keptPlungeLines(kept, detected, io.env));
     forge = forgeFor(config.doc, detected, opts);
+    const beside = otherForgeRefused(root, forge.kind);
+    if (beside) return fail(beside, forge);
   } else {
     const made = await newConfigKeys(detected, opts, io, imported?.keys);
     notes.push(...made.notes);
     forge = made.forge;
     if (made.error !== undefined) return fail(made.error, forge);
+    const beside = otherForgeRefused(root, forge.kind);
+    if (beside) return fail(beside, forge);
     // A workflow already here may have required checks by the earlier job names, so it keeps them (src/config/replan-job.ts).
     if (!replanJobChange(committedWorkflow(root, forge.kind), { replan_job: NEW_REPLAN_JOB })) made.keys.replan_job = NEW_REPLAN_JOB;
     const text = plywoodYml(imported ? mergeKeys(made.keys, imported.keys) : made.keys);

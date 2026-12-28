@@ -30,7 +30,7 @@
  * clears it (./refusals.ts).
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { PendingApproval } from "@intentius/chant/product/api";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { applyMergeOf, applyWhenOf } from "./config/apply";
@@ -41,6 +41,7 @@ import { RELEASE_GATE } from "./init/render";
 import { FORGES } from "./config/routing";
 import { jsonLine } from "./envelope";
 import type { ExitTable } from "./exit-codes";
+import { pickForge } from "./forge";
 import { explainRefusal } from "./refusals";
 import type { ChantProduct, PendingGateByPlan } from "./chant-product";
 import { REVIEW_GATE, REVIEW_GATE_OLD_WORD, REVIEW_GATE_WORD, reviewOp } from "./review-stacks";
@@ -487,9 +488,9 @@ async function upBeforeMerge(number: string, args: string[], json: boolean, tabl
   }
   const at = base.value ?? io.env.BASE_SHA;
   if (!at) return usage("up --pr needs --base <rev>, the target branch's commit (or BASE_SHA)", table, io);
-  const configured = (config.doc.forge as { kind?: string } | undefined)?.kind;
-  const forge = forgeFlag.value ?? configured ?? "github";
-  if (!(FORGES as readonly string[]).includes(forge)) return usage(`--forge ${forge} is not one of ${FORGES.join(", ")}`, table, io);
+  const picked = pickForge(dirname(path), config.doc, forgeFlag.value);
+  if ("error" in picked) return usage(picked.error, table, io);
+  const forge = picked.kind;
   return withChant(`/${PRODUCT} up`, table, io, async (chant) => {
     // chant#4607: apply.requires as --requires.
     const argv = [

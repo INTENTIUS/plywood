@@ -32,6 +32,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { findConfig, loadConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
+import { otherForgeRefused, pickForge } from "./forge";
 import { PRODUCT_REGISTRY } from "@intentius/chant/product/image-ref";
 import { takeFlag, type StageIo } from "./stages";
 import { PRODUCT } from "./words";
@@ -260,8 +261,14 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
   if (existsSync(join(configDir, "chant.workspace.jsonc"))) notes.push(`chant.workspace.jsonc is yours: move its @intentius/chant* pins by hand (chant to ${chant}, each lexicon to the version plywood ${release.version} depends on)`);
   if (configFile) {
     try {
-      const note = imageNote(loadConfig(configFile).doc as Record<string, unknown>, release.version);
+      const { doc } = loadConfig(configFile);
+      const note = imageNote(doc as Record<string, unknown>, release.version);
       if (note) notes.push(note);
+      // `plywood ci` picks the forge the same way, so a repository with none is told before any pin moves.
+      const picked = pickForge(configDir, doc, opts.forge);
+      if ("error" in picked) return fail(picked.error);
+      const beside = otherForgeRefused(configDir, picked.kind);
+      if (beside) return fail(beside);
     } catch {
       // plywood ci reports a plywood.yml it cannot read.
     }

@@ -42,9 +42,9 @@ import { checkConfig, CONFIG_NAMES, findConfig, loadConfig, parseConfig, type Ra
 import { applyWhenOf } from "./config/apply";
 import { controlOf } from "./config/control";
 import { readVocabulary } from "./config/vocabulary";
-import { FORGES } from "./config/routing";
 import { isObject } from "./config/types";
 import type { ExitTable } from "./exit-codes";
+import { pickForge } from "./forge";
 import { repoName } from "./init/detect";
 import type { ForgeKind, ProductPipelineJobs } from "./chant-product";
 import { positionals, takeFlag, usage, type StageIo } from "./stages";
@@ -239,8 +239,11 @@ async function controlInit(chant: CiControlModule, args: string[], emit: Emit, t
   const extra = forgeFlag.rest.filter((a) => a !== "--dry-run");
   if (extra.length) return usage(`control init does not take ${extra.join(" ")}`, table, io);
   const dryRun = forgeFlag.rest.includes("--dry-run");
-  const forge = (forgeFlag.value ?? "github") as ForgeKind;
-  if (!(FORGES as readonly string[]).includes(forge)) return usage(`--forge ${forge} is not one of ${FORGES.join(", ")}`, table, io);
+  // A control repo needs no plywood.yml, so the remote is what names its forge.
+  const picked = pickForge(io.cwd, {}, forgeFlag.value);
+  if ("error" in picked) return usage(picked.error, table, io);
+  const forge = picked.kind;
+  io.err(`${PRODUCT} control init: forge ${forge} (${picked.because})`);
   const generate = await forgeControlPipeline(forge);
   const file = generate({ words: PRODUCT_WORDS });
   const path = join(io.cwd, file.path);

@@ -286,7 +286,7 @@ describe("plywood ci", () => {
     const chant = fakeChant();
     setChantProductForTests(chant.api);
     const o = io(repo());
-    expect(await ci(["--dry-run"], true, EXIT, o)).toBe(0);
+    expect(await ci(["--forge", "github", "--dry-run"], true, EXIT, o)).toBe(0);
     expect(chant.calls).toEqual([]);
     expect(JSON.parse(o.stdout[0]!)).toMatchObject({ command: "ci", forge: "github", comments: { plan: "/plywood preview" } });
   });

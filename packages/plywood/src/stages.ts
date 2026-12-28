@@ -39,8 +39,8 @@ import { planEnvironment, promotionOf } from "./config/promotion";
 import { locksOf, previewLocksRefused } from "./config/locks";
 import { reviewIdentityOf } from "./config/review-stacks";
 import { hasActions } from "./config/stacks";
-import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
+import { otherForgeRefused, pickForge } from "./forge";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
 import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
@@ -324,9 +324,12 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     for (const p of errors) io.err(`${path}: ${p.key} ${p.message}`);
     return table.failed;
   }
-  const configured = (config.doc.forge as { kind?: string } | undefined)?.kind;
-  const forge = (forgeFlag.value ?? configured ?? "github") as ForgeKind;
-  if (!(FORGES as readonly string[]).includes(forge)) return usage(`--forge ${forge} is not one of ${FORGES.join(", ")}`, table, io);
+  const picked = pickForge(io.cwd, config.doc, forgeFlag.value);
+  if ("error" in picked) return usage(picked.error, table, io);
+  const forge = picked.kind;
+  io.err(`${PRODUCT} ci: forge ${forge} (${picked.because})`);
+  const beside = otherForgeRefused(io.cwd, forge);
+  if (beside) return usage(beside, table, io);
   const refused = previewLocksRefused(config.doc, forge);
   if (refused) {
     io.err(`${path}: ${refused.key} ${refused.message}`);

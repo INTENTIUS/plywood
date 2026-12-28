@@ -21,6 +21,7 @@ import { LOCK_GRAIN_OF, CI_LOCKS_OF, lockGrainFor, locksOf, previewLocksRefused 
 import { LOCK_GRAIN_WORDS } from "./words";
 import { chantPolicyOf, policyPacksOf } from "./config/policy";
 import { isObject, type RawConfig } from "./config/types";
+import { pickForge } from "./forge";
 import { detectForge, repoRoot } from "./init/detect";
 import type { ForgeKind } from "./chant-product";
 import { crossEnvironmentReads, sharedIdentities, sharedRunner } from "./sharing";
@@ -100,10 +101,10 @@ function whyWhen(doc: RawConfig): string {
   return doc.promotion === undefined ? " (the default without promotion)" : " (the default with promotion)";
 }
 
-/** The forge plywood.yml names, else the one the repository's origin or CI files name. */
+/** The forge `plywood ci` picks, else the one the repository's own CI files name. */
 function forgeOf(doc: RawConfig, dir: string): ForgeKind | undefined {
-  const named = isObject(doc.forge) ? (doc.forge.kind as ForgeKind | undefined) : undefined;
-  return named ?? detectForge(repoRoot(dir))?.kind;
+  const picked = pickForge(dir, doc);
+  return "error" in picked ? detectForge(repoRoot(dir))?.kind : picked.kind;
 }
 
 /** What plywood.yml's policy key switches on, for the settings line. */

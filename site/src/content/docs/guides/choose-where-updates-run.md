@@ -21,6 +21,24 @@ apply:
 
 `profile` names the runtime's profile in `chant.config.ts`. Leave it out to use the lexicon's default profile.
 
+## Some stacks on a machine
+
+`stacks` lists the stacks the runtime covers. Here production updates on a Fly Machine, and every other stack updates on the forge's runner:
+
+```yaml
+apply:
+  runtime:
+    on: fly
+    stacks: ["*/prod"]
+    profile: prod
+```
+
+Each entry is a stack name or a glob. The machine updates the covered stacks. The job of any other stack takes its up role from `identity`, as it does with no runtime. Give production an up role of its own under `identity.stacks`, so the role on the runner reaches the other stacks alone.
+
+A wave updates in one place. By default each environment is a wave, so `*/prod` covers a whole one. `plywood config check` refuses a wave that holds stacks of both kinds, and names the wave and the stacks. Put them in waves of their own under `waves`. It also refuses an entry that matches no stack.
+
+`stacks` works for updates after the merge and for `plywood promote`. An environment with no covered stack promotes in one job on the forge's runner.
+
 ## Delivery modes
 
 | Delivery | Updates run on |
@@ -29,7 +47,7 @@ apply:
 | `release`, the default with `promotion` | the forge's runner, or a runtime |
 | `pull-request` | the forge's runner, or a runtime |
 
-A runtime holds for every environment. Under `promotion`, `plywood promote` starts a machine for each part of the environment's update. `npx plywood config identities --env prod` prints the machines of an environment named `prod`.
+A runtime holds for every environment, unless `stacks` names the ones it covers. Under `promotion`, `plywood promote` starts a machine for each part of the environment's update. `npx plywood config identities --env prod` prints the machines of an environment named `prod`.
 
 A release carries the update it was cut with. One that was cut before `apply.runtime` was set promotes on the forge's runner. Cut a new release to promote it on a machine.
 
@@ -59,6 +77,7 @@ With `apply.when: pull-request`, a `/plywood up` comment starts [five jobs](/ply
 | Setting | With an update before the merge |
 |---|---|
 | `apply.runtime.profile` | one name. `plywood config check` refuses a map |
+| `apply.runtime.stacks` | left out, since one job updates every stack. `plywood config check` refuses it |
 | up role | one for all the stacks |
 | the project | at the root of its repository |
 | the machine's git token | one that reads, `CHANT_GIT_READ_TOKEN` |
@@ -106,7 +125,7 @@ The jobs that start a machine are the only ones that get them. A name under `sec
 
 ## The cloud's trust
 
-`npx plywood config identities` prints the subject of each machine and the trust to set in the cloud. Remove the forge's update job from the up role's trust once the machine is in it.
+`npx plywood config identities` prints the subject of each machine and the trust to set in the cloud. A stack that `stacks` leaves on the runner gets the trust of its forge job. Remove the forge's update job from a covered stack's up role once the machine is in the trust.
 
 `apply.runtime.issuer` names the issuer of the machine's token on `fly` and `k8s`. With it set, `npx plywood forge check` compares each cloud's trust with the machines. A subject with a placeholder left in it shows as not checked, and `--require-clouds` fails on it.
 

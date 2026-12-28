@@ -14,6 +14,7 @@
  * Every command takes `--json`, which prints one JSON object on stdout in
  * place of the text.
  */
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
 import { productDefault } from "@intentius/chant/product/defaults";
 import { lookupConfig } from "./config/index";
@@ -214,23 +215,46 @@ const NAMES_ITS_OWN_CONFIG: readonly string[] = ["init", "import", "config", "ti
 /** The commands beside plywood's stages and chant's own that read plywood.yml. */
 const READS_CONFIG: readonly string[] = ["action", "audit", "ci", "control", "estate", "forge", "move", "notify", "packages", "pause", "promote", "request", "resume", "rollback", "rollout", "state", "templates", "view"];
 
-/** chant's line for a command that reads a plywood.yml from a directory above `cwd`; undefined when it is in `cwd`, named with a flag, or not read. */
-function configAbove(args: readonly string[], cwd: string): string | undefined {
+/** The plywood.yml a command reads from a directory above `cwd`, with chant's line for it; undefined when it is in `cwd`, named with a flag, or not read. */
+function configAbove(args: readonly string[], cwd: string): { dir: string; notice: string } | undefined {
   const verb = args[0]!;
   const reads = VERBS.some((v) => v.verb === verb) || (CHANT_PASSTHROUGH as readonly string[]).includes(verb) || READS_CONFIG.includes(verb);
   if (!reads || NAMES_ITS_OWN_CONFIG.includes(verb) || args.includes("--config") || (verb === "estate" && args.includes("--file"))) return undefined;
   if (verb === "view" && !args.includes("--publish")) return undefined;
-  return lookupConfig(cwd)?.notice;
+  const found = lookupConfig(cwd);
+  return found?.notice === undefined ? undefined : { dir: dirname(found.path), notice: found.notice };
+}
+
+/** Whether chant runs the line as it is, for a generated job or a person; it reads its own paths. */
+const passed = (args: readonly string[]): boolean =>
+  args[0] === "ci" ? args[1] !== undefined && !args[1].startsWith("-") : (CHANT_PASSTHROUGH as readonly string[]).includes(args[0]!) && args[0] !== "query" && args[0] !== "release";
+
+/** The flags of plywood's commands whose value is a path. `guard` reads its own from the directory it runs in. */
+const PATH_FLAGS: readonly string[] = ["--output", "--file", "--spec", "--out", "--dir", "--inputs-file", "--settings", "--export"];
+
+/** `args` with each path a person typed in `cwd` named from `dir` instead. */
+function pathsFrom(dir: string, cwd: string, args: readonly string[]): string[] {
+  const importFile = args[0] === "control" && args[1] === "import" ? 2 : -1;
+  return args.map((a, i) => ((PATH_FLAGS.includes(args[i - 1]!) || i === importFile) && !a.startsWith("-") && !isAbsolute(a) ? relative(dir, resolve(cwd, a)) || "." : a));
 }
 
 /** Runs one command line (without the node and script arguments) and returns its exit code. */
 export async function main(argv: string[], io: Io = stdio): Promise<number> {
+  const was = process.cwd();
+  try {
+    return await runLine(argv, io);
+  } finally {
+    if (process.cwd() !== was) process.chdir(was);
+  }
+}
+
+async function runLine(argv: string[], io: Io): Promise<number> {
   const table = EXIT;
   const json = argv.includes("--json");
   // The aliases see --json, since `audit record --json` is an older line that reads; last, so the command comes first.
   const older = rewriteProductArgv([...argv.filter((a) => a !== "--json"), ...(json ? ["--json"] : [])], OLDER_NAMES);
   const notices = older.notices;
-  const args = older.argv.filter((a) => a !== "--json");
+  let args = older.argv.filter((a) => a !== "--json");
   for (const n of notices) io.err(`${PRODUCT}: ${n}`);
   const verb = args[0];
   const emit: Emit = (command, code, fields, text, toErr = false) => {
@@ -252,7 +276,15 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
   // plywood.yml's telemetry as chant's OTEL_* variables, before the first call into chant (plywood#20).
   if (verb !== "config" && verb !== "init" && verb !== "import" && verb !== "tips" && verb !== "upgrade" && verb !== "view") await applyTelemetry(stageIo.cwd, stageIo.env);
   const above = configAbove(args, stageIo.cwd);
-  if (above !== undefined) io.err(above);
+  if (above !== undefined) {
+    io.err(above.notice);
+    // The files plywood reads and writes are beside plywood.yml, so its own commands run there.
+    if (!passed(args)) {
+      args = pathsFrom(above.dir, stageIo.cwd, args);
+      process.chdir(above.dir);
+      stageIo.cwd = above.dir;
+    }
+  }
   if (verb === "audit") return audit(args.slice(1), json, table, stageIo);
   if (verb === "config" && args[1] === "identities") return configIdentities(args.slice(2), json, table, stageIo);
   if (verb === "config") return config(args.slice(1), table, emit);
@@ -289,7 +321,7 @@ export async function main(argv: string[], io: Io = stdio): Promise<number> {
     const sub = args[1];
     return sub === undefined || sub.startsWith("-") ? ci(args.slice(1), json, table, stageIo) : passthrough(argv, table, stageIo);
   }
-  if (verb === "release") return release(argv, table, stageIo);
+  if (verb === "release") return release([...args, ...(json ? ["--json"] : [])], table, stageIo);
   if (verb === "packages") return packages(args.slice(1), json, table, stageIo);
   if (verb === "templates") return templates(args.slice(1), json, table, stageIo);
   if (verb === "request") return request(args.slice(1), json, table, stageIo);

@@ -45,7 +45,7 @@ import { readVocabulary } from "./config/vocabulary";
 import { isObject } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { pickForge } from "./forge";
-import { repoName } from "./init/detect";
+import { repoName, repoRoot } from "./init/detect";
 import type { ForgeKind, ProductPipelineJobs } from "./chant-product";
 import { positionals, takeFlag, usage, type StageIo } from "./stages";
 import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
@@ -240,13 +240,14 @@ async function controlInit(chant: CiControlModule, args: string[], emit: Emit, t
   if (extra.length) return usage(`control init does not take ${extra.join(" ")}`, table, io);
   const dryRun = forgeFlag.rest.includes("--dry-run");
   // A control repo needs no plywood.yml, so the remote is what names its forge.
-  const picked = pickForge(io.cwd, {}, forgeFlag.value);
+  const root = repoRoot(io.cwd);
+  const picked = pickForge(root, {}, forgeFlag.value);
   if ("error" in picked) return usage(picked.error, table, io);
   const forge = picked.kind;
   io.err(`${PRODUCT} control init: forge ${forge} (${picked.because})`);
   const generate = await forgeControlPipeline(forge);
   const file = generate({ words: PRODUCT_WORDS });
-  const path = join(io.cwd, file.path);
+  const path = join(root, file.path);
   const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   const status = before === file.content ? "unchanged" : "written";
   if (!dryRun && status === "written") {

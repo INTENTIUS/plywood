@@ -15,9 +15,10 @@
  *                                        pulumi and plunge wrappers in
  *                                        .plywood/agent-bin
  */
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { agentGuard, installAgentGuard, type AgentGuardSpec } from "@intentius/chant/ci-product";
 import type { ExitTable } from "./exit-codes";
+import { repoRoot } from "./init/detect";
 import { takeFlag, usage, type StageIo } from "./stages";
 import { PRODUCT } from "./words";
 import { jsonLine } from "./envelope";
@@ -41,7 +42,7 @@ export async function guard(args: string[], json: boolean, table: ExitTable, io:
   if (sub === "check") {
     const line = (rest[0] === "--" ? rest.slice(1) : rest).join(" ");
     if (!line.trim()) return usage("guard check takes the command line to check", table, io);
-    const v = agentGuard(GUARD, { repo: io.cwd }).checkCommand(line, io.cwd);
+    const v = agentGuard(GUARD, { repo: repoRoot(io.cwd) }).checkCommand(line, io.cwd);
     const refused = v ? { engine: v.bin, subcommand: v.command, message: v.message } : null;
     if (json) io.out(jsonLine("guard check", v ? table.denied : table.done, { refused }));
     else io.out(v ? v.message : `${PRODUCT} guard: '${line}' runs`);
@@ -51,7 +52,7 @@ export async function guard(args: string[], json: boolean, table: ExitTable, io:
     const dirFlag = takeFlag(rest, "--dir");
     if (dirFlag.missing) return usage("--dir takes a directory", table, io);
     if (dirFlag.rest.length) return usage(`guard install does not take ${dirFlag.rest.join(" ")}`, table, io);
-    const root = dirFlag.value ? join(io.cwd, dirFlag.value) : io.cwd;
+    const root = dirFlag.value ? resolve(io.cwd, dirFlag.value) : repoRoot(io.cwd);
     let written: string[];
     try {
       written = installAgentGuard({ ...GUARD, repo: root, install: "project" }).written;

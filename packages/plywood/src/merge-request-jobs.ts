@@ -13,6 +13,7 @@
  * (`@intentius/chant/ci-gitlab-secrets`), so {@link gitlabSecretScopes} says
  * where each secret plywood.yml names belongs.
  */
+import { GITLAB_EVIDENCE_ENVIRONMENT } from "@intentius/chant/ci-evidence-jobs";
 import { gitlabForgeEnvironment, gitlabModelEnvironment } from "@intentius/chant/ci-gitlab-secrets";
 import { AGENT_PUSH_ENVIRONMENT } from "./agent-jobs";
 import { GITLAB_READ_TOKEN } from "./chant-next";
@@ -71,7 +72,8 @@ export function gitlabSecretScopes(doc: RawConfig): SecretScope[] {
   for (const name of startSecrets(runtime)) add(name, ...updates);
   add(runtime && afterMerge && runtime.on !== "aws" ? MACHINE_GIT_TOKEN : undefined, ...updates);
   if (control) for (const name of [control.tokenSecret ?? "CHANT_CONTROL_TOKEN", control.readTokenSecret ?? "CHANT_CONTROL_READ_TOKEN"]) add(name, FORGE_ENVIRONMENT);
-  add(evidenceOf(doc)?.chant.runnerKeySecret, ...updates);
+  // The jobs that sign are apart from the ones that preview and update, in an environment of their own.
+  add(evidenceOf(doc)?.chant.runnerKeySecret, GITLAB_EVIDENCE_ENVIRONMENT);
   for (const fact of [agent?.alert, agent?.applyFailed, agent?.verifyFailed]) if (fact) add(fact.relayKeyEnv ?? "CHANT_RELAY_KEY", ...updates);
   add(agent?.keyEnv, MODEL_ENVIRONMENT);
   // Before a merge a job of its own writes the summary; after one, the wave's job does.

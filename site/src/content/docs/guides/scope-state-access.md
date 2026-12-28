@@ -29,6 +29,37 @@ identity:
 
 The job that runs a pull request's program never holds the token that updates. Stock Pulumi opens a stack's ESC environments with the job's token.
 
+## Set the trust
+
+The preview and the update present different OIDC tokens. Each up identity's policy accepts the update's token alone:
+
+1. Run `npx plywood config identities`. It prints a policy for each identity, with placeholders for the values it cannot read.
+2. Set each one in the cloud. The review stacks' up identity has a policy of its own.
+3. On GitHub, create the environments `plywood-apply` and, with `ephemeral`, `plywood-review`. Limit the deployment branches of each to the default branch.
+4. Say that the trust is in place:
+
+```yaml
+identity:
+  up_trust: separate
+```
+
+5. Run `npx plywood forge check`. It compares each cloud's policy with the printed one, and fails without `up_trust`.
+
+A repository without the key sees the policies again from `init`, `ci`, `upgrade` and `config check`. [Threat model](/plywood/reference/threat-model/#the-up-identity) has the claims per forge.
+
+## Upgrade an existing repository
+
+A pipeline from an earlier plywood presents the older token for its updates. Change the pipeline and the policies together, because an update cannot log in between the two:
+
+1. Run `npx plywood upgrade`. It writes the pipeline and prints each policy.
+2. Open the pull request with the new pipeline. Its preview works before you change a policy.
+3. Add the GitHub environments of the list above.
+4. Wait for running updates to finish. Then set the new policies and merge the pull request.
+5. Add `up_trust: separate` in a second pull request.
+6. On GitLab, give [`CHANT_FORGE_TOKEN`](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) the `api` scope. Rebase the open merge requests.
+
+A project at the root of its repository posts its status as `plywood/preview/<project>`. `npx plywood config check` prints the exact name for your branch rule.
+
 ## Keep environments apart
 
 `plywood config check` warns when two environments share access, and passes. It reads the checkout alone.

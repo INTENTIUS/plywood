@@ -30,7 +30,7 @@
  * clears it (./refusals.ts).
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { PendingApproval } from "@intentius/chant/product/api";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import { applyMergeOf, applyWhenOf } from "./config/apply";
@@ -41,6 +41,7 @@ import { RELEASE_GATE } from "./init/render";
 import { FORGES } from "./config/routing";
 import { jsonLine } from "./envelope";
 import type { ExitTable } from "./exit-codes";
+import { pickForge } from "./forge";
 import { explainRefusal } from "./refusals";
 import type { ChantProduct, PendingGateByPlan } from "./chant-product";
 import { REVIEW_GATE, REVIEW_GATE_OLD_WORD, REVIEW_GATE_WORD, reviewOp } from "./review-stacks";
@@ -388,7 +389,7 @@ export async function override(args: string[], json: boolean, table: ExitTable, 
 
 /** The parts of the waves spec `plywood up` reads before handing it to chant. */
 export interface UpSpec {
-  waves: Array<{ name: string }>;
+  waves: Array<{ name: string; runtime?: unknown }>;
   step?: { kind?: string };
 }
 
@@ -442,6 +443,10 @@ export async function up(args: string[], json: boolean, table: ExitTable, io: St
   if ("error" in spec) return usage(spec.error, table, io);
   const waves = wave.value !== undefined ? [Number(wave.value)] : spec.waves.map((_, i) => i + 1);
   if (waves.some((k) => k > spec.waves.length)) return usage(`${file} has ${spec.waves.length} wave${spec.waves.length === 1 ? "" : "s"}, so there is no wave ${wave.value}`, table, io);
+  // The machine applies a decision only when chant/lifecycle holds the deciding job's record of it.
+  if (switches.includes("--decide") && switches.includes("--no-record") && spec.waves[Number(wave.value) - 1]!.runtime !== undefined) {
+    return usage(`wave ${wave.value} updates on a machine, which reads the decision's record on chant/lifecycle; drop --no-record`, table, io);
+  }
 
   return withChant(`${PRODUCT} up`, table, io, async (chant) => {
     for (const k of waves) {
@@ -487,9 +492,9 @@ async function upBeforeMerge(number: string, args: string[], json: boolean, tabl
   }
   const at = base.value ?? io.env.BASE_SHA;
   if (!at) return usage("up --pr needs --base <rev>, the target branch's commit (or BASE_SHA)", table, io);
-  const configured = (config.doc.forge as { kind?: string } | undefined)?.kind;
-  const forge = forgeFlag.value ?? configured ?? "github";
-  if (!(FORGES as readonly string[]).includes(forge)) return usage(`--forge ${forge} is not one of ${FORGES.join(", ")}`, table, io);
+  const picked = pickForge(dirname(path), config.doc, forgeFlag.value);
+  if ("error" in picked) return usage(picked.error, table, io);
+  const forge = picked.kind;
   return withChant(`/${PRODUCT} up`, table, io, async (chant) => {
     // chant#4607: apply.requires as --requires.
     const argv = [

@@ -7,6 +7,8 @@
  *   identity.up               cloud to identity, for every stack
  *   identity.stacks           stack glob to { preview, up, environments },
  *                             each a cloud-to-identity map, over the two above
+ *   identity.up_trust         separate, once each up identity's trust asks for
+ *                             the token an up job presents (src/up-trust.ts)
  *   identity.aws              region, audience, endpoint
  *   identity.gcp              provider, audience, sts_endpoint, iam_endpoint
  *   identity.azure            tenant_id, subscription_id, audience, authority
@@ -54,7 +56,7 @@ const SETTINGS_CLOUDS = Object.keys(CLOUD_SETTINGS) as SettingsCloud[];
 /** Settings a cloud cannot trade without. */
 const REQUIRED: Readonly<Record<IdentityCloud, readonly string[]>> = { aws: [], gcp: ["identity.gcp.provider"], azure: ["identity.azure.tenant_id"], pulumi: ["pulumi_cloud.org"] };
 
-export const IDENTITY_KEYS = ["preview", "up", "stacks", ...SETTINGS_CLOUDS] as const;
+export const IDENTITY_KEYS = ["preview", "up", "stacks", "up_trust", ...SETTINGS_CLOUDS] as const;
 export const STACK_RULE_KEYS = ["preview", "up", "environments"] as const;
 export const PULUMI_CLOUD_KEYS = ["org", "api_url", "audience"] as const;
 
@@ -74,7 +76,11 @@ export type { CloudIdentityRule as ChantIdentityRule } from "@intentius/chant/pr
 /** chant's `ci.identity` as plywood writes it. */
 export interface ChantIdentitySettings {
   cloud: CloudIdentityDeclaration;
+  applyTrust?: typeof UP_TRUST;
 }
+
+/** The one value of `identity.up_trust`, chant's `APPLY_TRUST_CONFIRMED`. */
+export const UP_TRUST = "separate";
 
 const PULUMI_TOKEN = /^(?:(?:team|user):[^\s:]+|organization|organization:admin)$/;
 
@@ -147,7 +153,7 @@ export function chantIdentityOf(doc: RawConfig): ChantIdentitySettings | undefin
     cloud[c] = { ...settings, rules: identityRules(doc, c).map(chantRule) };
   }
   // Built from CLOUD_SETTINGS; the group's check requires each cloud's own settings (REQUIRED) and their types.
-  return { cloud: cloud as CloudIdentityDeclaration };
+  return { cloud: cloud as CloudIdentityDeclaration, ...(block.up_trust === UP_TRUST ? { applyTrust: UP_TRUST } : {}) };
 }
 
 /** The identity `stack` takes for each cloud and stage, first match wins as chant reads it. `match` is chant's target glob. */
@@ -223,6 +229,7 @@ export const identity: ConfigGroup = {
             },
           },
         },
+        up_trust: { type: "string", enum: [UP_TRUST], description: "separate: each up identity's trust asks for the token an up job presents, as `plywood config identities` prints it, and the secrets that start a machine are in its environment. Until it is set, init, ci, upgrade and config check print the trust, and forge check fails." },
         ...Object.fromEntries(SETTINGS_CLOUDS.map((c) => [c, { type: "object", additionalProperties: false, properties: Object.fromEntries(Object.keys(CLOUD_SETTINGS[c]).map((k) => [k, { type: "string" }])) }])),
       },
     },
@@ -258,6 +265,7 @@ export const identity: ConfigGroup = {
     if (!isObject(block)) return [...out, error("identity", "must be a mapping of preview, up and stacks")];
     out.push(...onlyKeys(block, IDENTITY_KEYS, "identity"));
     out.push(...stageMapProblems(block.preview, "identity.preview"), ...stageMapProblems(block.up, "identity.up"), ...pairProblems(block.preview, block.up, "identity"));
+    if (block.up_trust !== undefined && block.up_trust !== UP_TRUST) out.push(error("identity.up_trust", `is ${UP_TRUST}, once each up identity's trust asks for the token an up job presents; leave it out until then`));
     if (block.stacks !== undefined) {
       if (!isObject(block.stacks)) out.push(error("identity.stacks", "maps a stack glob to { preview, up }"));
       else {

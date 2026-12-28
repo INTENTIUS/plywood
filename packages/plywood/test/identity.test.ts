@@ -117,37 +117,55 @@ describe("the trust config identities prints", () => {
       return [a.role.split("/").pop()!, statements.map((s) => Object.values(s.Condition).flatMap((c) => Object.entries(c)).find(([k]) => k.endsWith(":sub"))![1]).sort()];
     }));
 
-  it("admits the preview jobs to the preview role, and the default branch alone to the up role", async () => {
+  it("admits the preview jobs to the preview role, and the up jobs' own token alone to the up role", async () => {
     expect(subjects(await trustOf(AWS, "--forge", "github"))).toEqual({
       preview: ["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/main"],
-      up: ["repo:acme/infra:ref:refs/heads/main"],
+      up: ["repo:acme/infra:environment:plywood-apply"],
     });
     expect(subjects(await trustOf(AWS, "--forge", "gitlab", "--default-branch", "trunk")).up).toEqual(["project_path:acme/infra:ref_type:branch:ref:trunk"]);
+    // GitLab and Forgejo tell the stages apart by the token's audience.
+    for (const forge of ["gitlab", "forgejo"]) {
+      const aud = (await trustOf(AWS, "--forge", forge)).aws.map((a) => [a.role.split("/").pop(), /:aud":"([^"]+)"/.exec(a.policy)![1]]);
+      expect(Object.fromEntries(aud), forge).toEqual({ preview: "sts.amazonaws.com", up: "sts.amazonaws.com/apply" });
+    }
     const forgejo = await trustOf(AWS, "--forge", "forgejo");
     expect(forgejo.placeholders).toEqual(["host", "owner-id", "repo-id"]);
   });
 
-  it("names the forge environment where the update and drift jobs run in one, and drops the bare branch from the up role", async () => {
+  it("says which subject a repository with numbered subjects has, on github.com alone", async () => {
+    const said = async (forge: string): Promise<string> => {
+      const dir = mkdtempSync(join(tmpdir(), "plywood-subject-"));
+      writeFileSync(join(dir, "plywood.yml"), AWS);
+      const t = io(dir);
+      expect(await configIdentities(["--repo", "acme/infra", "--forge", forge], false, EXIT, t.stageIo)).toBe(0);
+      return t.err.join("\n");
+    };
+    expect(await said("github")).toContain("has repo:acme@<owner-id>/infra@<repo-id> in its tokens");
+    expect(await said("github")).toContain("gh api repos/acme/infra/actions/oidc/customization/sub --jq .sub_claim_prefix");
+    for (const forge of ["gitlab", "forgejo"]) expect(await said(forge), forge).not.toContain("<owner-id>");
+  });
+
+  it("names the forge environment where the update and drift jobs run in one, and plywood-apply where they run in none", async () => {
     const live = `${AWS}forge_environments: { "shop/*": live }\ndrift: { schedule: "0 6 * * *" }\nrespond: { drift: up }\n`;
     const all = await trustOf(live, "--forge", "github");
     expect(subjects(all).up).toEqual(["repo:acme/infra:environment:live"]);
     expect(subjects(all).preview).toContain("repo:acme/infra:environment:live");
     const some = await trustOf(live.replace("shop/*", "shop/prod"), "--forge", "github");
-    expect(subjects(some).up).toEqual(["repo:acme/infra:environment:live", "repo:acme/infra:ref:refs/heads/main"]);
-    // The day-2 action job runs in none, so its stack keeps the default branch.
+    expect(subjects(some).up).toEqual(["repo:acme/infra:environment:live", "repo:acme/infra:environment:plywood-apply"]);
+    // The day-2 action job runs in none, so its stack keeps plywood-apply.
     const action = live.replace("shop/dev: {}", 'shop/dev: { actions: [{ name: rotate, urn: "urn:pulumi:dev::shop::command:local:Command::rotate" }] }');
-    expect(subjects(await trustOf(action, "--forge", "github")).up).toEqual(["repo:acme/infra:environment:live", "repo:acme/infra:ref:refs/heads/main"]);
-    // The update before the merge runs in no forge environment.
-    expect(subjects(await trustOf(`${AWS}forge_environments: { "shop/*": live }\napply: { when: pull-request }\n`, "--forge", "github")).up).toEqual(["repo:acme/infra:ref:refs/heads/main"]);
+    expect(subjects(await trustOf(action, "--forge", "github")).up).toEqual(["repo:acme/infra:environment:live", "repo:acme/infra:environment:plywood-apply"]);
+    // The update before the merge covers every stack, so it runs in plywood-apply.
+    expect(subjects(await trustOf(`${AWS}forge_environments: { "shop/*": live }\napply: { when: pull-request }\n`, "--forge", "github")).up).toEqual(["repo:acme/infra:environment:plywood-apply"]);
   });
 
-  it("admits a pull request to the review stacks' up role alone", async () => {
+  it("admits the review stacks' own jobs to their up role, and to no other", async () => {
     const yml = `${AWS}  stacks:\n    "**":\n      preview: { aws: "${ROLE}/pr-preview" }\n      up: { aws: "${ROLE}/pr-up" }\n      environments: ["pr-*"]\nreview_stacks: { template: shop/dev }\n`;
     const got = subjects(await trustOf(yml, "--forge", "github"));
-    expect(got["pr-up"]).toEqual(["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/main"]);
-    expect(got.up).toEqual(["repo:acme/infra:ref:refs/heads/main"]);
+    expect(got["pr-up"]).toEqual(["repo:acme/infra:environment:plywood-review"]);
+    expect(got.up).toEqual(["repo:acme/infra:environment:plywood-apply"]);
     // The job that plans the review stack takes their preview role, and none does under identity: apply.
-    expect(got["pr-preview"]).toEqual(["repo:acme/infra:pull_request"]);
+    expect(got["pr-preview"]).toEqual(["repo:acme/infra:ref:refs/heads/main"]);
     expect(subjects(await trustOf(yml.replace("{ template: shop/dev }", "{ template: shop/dev, identity: apply }"), "--forge", "github"))).not.toHaveProperty("pr-preview");
   });
 
@@ -165,7 +183,7 @@ describe("the trust config identities prints", () => {
     const t = await trustOf(yml, "--forge", "github");
     expect(t.gcp[0]!.condition).toContain("assertion.sub == 'repo:acme/infra:pull_request'");
     expect(t.azure.map((a) => a.credentials.length)).toEqual([2, 1]);
-    expect(t.pulumi.find((p) => p.token === "team:deployers")!.allow).toEqual([{ issuer: "https://token.actions.githubusercontent.com", sub: "repo:acme/infra:ref:refs/heads/main", aud: "urn:pulumi:org:acme" }]);
+    expect(t.pulumi.find((p) => p.token === "team:deployers")!.allow).toEqual([{ issuer: "https://token.actions.githubusercontent.com", sub: "repo:acme/infra:environment:plywood-apply", aud: "urn:pulumi:org:acme" }]);
     const dir = mkdtempSync(join(tmpdir(), "plywood-trust-"));
     writeFileSync(join(dir, "plywood.yml"), yml);
     const text = io(dir);

@@ -7,7 +7,12 @@
  * stay `comment-preview` and `comment-preview-note`, since branch protection
  * may require a job by name. `plywood ci` and `plywood init` say when the
  * workflow they write names these jobs otherwise than the committed one.
+ *
+ * On GitLab the comment starts a pipeline of the merge request, whose own
+ * plan job previews it again, so neither job is written there and the key
+ * changes nothing.
  */
+import type { ForgeKind } from "../chant-product";
 import { error, type ConfigGroup, type RawConfig } from "./types";
 
 export const REPLAN_JOBS = ["replan", "comment-preview"] as const;
@@ -35,14 +40,20 @@ export interface ReplanJobChange {
 /**
  * The rename the next workflow makes to `committed`, the workflow file's text
  * now. Undefined when it keeps the names or holds neither pair. On GitLab a
- * job's name may start with the member's.
+ * job's name may start with the member's, and both jobs go.
  */
-export function replanJobChange(committed: string | undefined, doc: RawConfig): ReplanJobChange | undefined {
+export function replanJobChange(committed: string | undefined, doc: RawConfig, forge: ForgeKind): ReplanJobChange | undefined {
   if (committed === undefined) return undefined;
   const keys = [...committed.matchAll(/^\s*["']?([\w.-]+)["']?:\s*$/gm)].map((m) => m[1]!);
   const next = replanJobOf(doc);
   const prefixOf = (name: ReplanJob): string | undefined =>
     keys.filter((k) => k === name || k.endsWith(`-${name}`)).map((k) => k.slice(0, k.length - name.length)).find((p) => keys.includes(p + noteOf(name)));
+  if (forge === "gitlab") {
+    const had = REPLAN_JOBS.find((n) => prefixOf(n) !== undefined);
+    if (had === undefined) return undefined;
+    const at = prefixOf(had)!;
+    return { from: [at + had, at + noteOf(had)], to: [], lines: [`the jobs ${at + had} and ${at + noteOf(had)} are gone: a /plywood preview comment starts a pipeline of the merge request, whose ${at}plan job previews it again`] };
+  }
   if (prefixOf(next) !== undefined) return undefined;
   const was = REPLAN_JOBS.find((n) => n !== next && prefixOf(n) !== undefined);
   if (was === undefined) return undefined;
@@ -66,7 +77,7 @@ export const replanJob: ConfigGroup = {
     replan_job: {
       enum: [...REPLAN_JOBS],
       default: DEFAULT_REPLAN_JOB,
-      description: "The name of the job that previews a pull request again on a /plywood preview comment; its note job adds -note. plywood init sets replan in a new plywood.yml.",
+      description: "The name of the job that previews a pull request again on a /plywood preview comment; its note job adds -note. On GitLab the comment starts a merge request pipeline instead. plywood init sets replan in a new plywood.yml.",
     },
   },
   check(doc) {

@@ -25,6 +25,7 @@ import type { ForgeKind } from "./chant-product";
 import type { RawConfig } from "./config/index";
 import { packagesOf, rolloutsOf, templatesOf } from "./config/packages";
 import type { StageIo } from "./stages";
+import { withWorkflowHeader } from "./generated-files";
 import { BIN, PRODUCT } from "./words";
 
 /** The settings of each job plywood.yml asks for. */
@@ -99,7 +100,7 @@ export async function writeDeliveryJobs(forge: ForgeKind, doc: RawConfig, io: St
   const settings = deliveryJobSettings(doc);
   for (const { job, name, yaml } of await deliveryJobFiles(forge, doc)) {
     const file = join(OP_OUTPUT_DIR[forge], name);
-    if (writeIfChanged(io.cwd, file, yaml)) io.err(`${PRODUCT} ci: wrote ${file}`);
+    if (writeIfChanged(io.cwd, file, withWorkflowHeader(yaml))) io.err(`${PRODUCT} ci: wrote ${file}`);
     const token = settings[job]!.tokenEnv;
     const key = job === "request" ? "templates.token_env" : "rollouts.token_env";
     if (forge === "gitlab") io.err(`${PRODUCT} ci: the ${job} job reads its token from ${token ?? "GITLAB_TOKEN"}, a project access token with the api and write_repository scopes; scope the variable to the environment ${PRODUCT}-${job}`);

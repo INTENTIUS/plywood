@@ -18,7 +18,7 @@
  *      Op. The wave jobs plan and apply through the spec's step, so the Op's
  *      own phases are what `chant run pulumi-up` does by hand: a preview of
  *      each stack in wave order, which changes nothing.
- *   2b. The spec file is `{ "waves": <spec>, "options": { image, beforeScript, evidence, staleNotes, applyStatus, recordPlans } }`
+ *   2b. The spec file is `{ "waves": <spec>, "options": { words, image, beforeScript, evidence, staleNotes, applyStatus, recordPlans } }`
  *      with the image plywood.yml names, the engines' install lines
  *      (plywood#22), the runner identity of `evidence` (chant#4870), the
  *      preview identities the plans job logs in with (`recordPlans`) and the
@@ -33,7 +33,7 @@
  *      plans jobs itself (chant#4607, `OpWavesPipelineOptions.bin`), so the
  *      job lines are left as chant wrote them.
  */
-import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ChantProduct, ForgeKind, ProductPipelineJobs } from "./chant-product";
 import type { CloudTradeSpec } from "@intentius/chant/ci-identity";
@@ -44,6 +44,7 @@ import type { AgentSettings } from "./config/agents";
 import { chantPipelineOptions } from "./images";
 import type { ExitTable } from "./exit-codes";
 import type { StageIo } from "./stages";
+import { generatedFor, headedFor, readerLines } from "./generated-files";
 import { OP_NAME, PRODUCT, type ProductWordsInput } from "./words";
 
 /** Where chant's op-waves generator writes for each forge (chant run-generate.ts `DEFAULT_OP_PIPELINE_DIRS`). */
@@ -85,9 +86,11 @@ export function wavesEngine(pipeline: { image?: string; engineSetup?: string[]; 
   return { ...(o.image ? { image: o.image } : {}), ...(o.beforeScript?.length ? { beforeScript: o.beforeScript } : {}), ...(pipeline.evidence ? { evidence: pipeline.evidence } : {}), ...(applyFailedFacts(pipeline.agent) ? { agentFacts: applyFailedFacts(pipeline.agent)! } : {}) };
 }
 
-/** The spec file's text: the bare spec, or `{ waves, options }` when there is an image, a line or a runner identity to hand chant's generator. */
+/** The spec file's text: `{ waves, options }` with what chant's generator is handed beside the spec, or the bare spec when that is nothing. */
 export function wavesSpecText(spec: unknown, engine: WavesEngine = {}): string {
-  const options = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}), ...(engine.evidence ? { evidence: engine.evidence } : {}), ...(engine.agentFacts ? { agentFacts: engine.agentFacts } : {}), ...(engine.staleNotes ? { staleNotes: engine.staleNotes } : {}), ...(engine.applyStatus ? { applyStatus: engine.applyStatus } : {}), ...(engine.recordPlans ? { recordPlans: engine.recordPlans } : {}), ...(engine.noteSchedule ? { noteSchedule: engine.noteSchedule } : {}), ...(engine.modelKeys?.length ? { modelKeys: engine.modelKeys } : {}) };
+  // Outside a control repo's waves chant's generator reads the product's name from the file alone, and names the update jobs' forge environment after it (`plywood-apply`, which the up identity's trust asks for).
+  const words = (spec as { control?: unknown } | undefined)?.control === undefined ? { words: { product: PRODUCT } } : {};
+  const options = { ...words, ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}), ...(engine.evidence ? { evidence: engine.evidence } : {}), ...(engine.agentFacts ? { agentFacts: engine.agentFacts } : {}), ...(engine.staleNotes ? { staleNotes: engine.staleNotes } : {}), ...(engine.applyStatus ? { applyStatus: engine.applyStatus } : {}), ...(engine.recordPlans ? { recordPlans: engine.recordPlans } : {}), ...(engine.noteSchedule ? { noteSchedule: engine.noteSchedule } : {}), ...(engine.modelKeys?.length ? { modelKeys: engine.modelKeys } : {}) };
   return JSON.stringify(Object.keys(options).length ? { waves: spec, options } : spec, null, 2) + "\n";
 }
 
@@ -133,7 +136,7 @@ export function upOpFile(spec: OpWavesSpec): string {
     if (steps.length > 0) phases.push(`    phase(${JSON.stringify(name)}, [${steps.join(", ")}]),`);
   }
   return [
-    `// Written by '${PRODUCT} init' and '${PRODUCT} ci' from .chant/op-waves/${OP_NAME}.spec.json, and written again on each run: edit plywood.yml, not this file.`,
+    ...readerLines("//", "Ops"),
     `// The waves workflow runs under this Op's name: each wave job previews and updates its stacks through the spec's`,
     `// pulumi-up step and records the runs under ${op}. chant's generator needs the Op to exist. Run by hand`,
     `// (npx chant run ${op}), it previews each stack in wave order and changes nothing.`,
@@ -160,15 +163,6 @@ export function writeUpOp(cwd: string, spec: OpWavesSpec): boolean {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
   return true;
-}
-
-/** The files chant's generator wrote for `specFile`: those whose header names `--spec <specFile>`. */
-export function generatedFor(dir: string, specFile: string): string[] {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => /\.ya?ml$/.test(f))
-    .map((f) => join(dir, f))
-    .filter((p) => (readFileSync(p, "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${specFile}`));
 }
 
 /**
@@ -204,7 +198,7 @@ export async function writeWaveJobs(
     unlinkSync(resumeFile);
     io.err(`${PRODUCT} ci: removed ${join(outDir, `${OP_NAME}-resume.yml`)}, since plywood.yml sets no apply.resume`);
   }
-  const files = generatedFor(join(io.cwd, outDir), waves.specFile);
+  const files = headedFor(join(io.cwd, outDir), waves.specFile);
   if (files.length === 0) {
     io.err(`${PRODUCT} ci: chant wrote no waves workflow for ${waves.specFile} under ${outDir}`);
     return table.failed;

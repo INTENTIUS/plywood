@@ -199,7 +199,7 @@
           "required": [
             "on"
           ],
-          "description": "Runs each update on a machine started for it, with the machine's own identity. The forge's runner when absent.",
+          "description": "Runs each update, or those of the stacks it lists, on a machine started for it, with the machine's own identity. The forge's runner when absent.",
           "properties": {
             "on": {
               "type": "string",
@@ -209,6 +209,15 @@
                 "aws"
               ],
               "description": "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons."
+            },
+            "stacks": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "The stacks that update on the machine, by name or glob. The rest update on the forge's runner. A wave holds stacks of one kind. Every stack when absent. Not with when: pull-request."
             },
             "profile": {
               "anyOf": [
@@ -599,6 +608,13 @@
               }
             }
           }
+        },
+        "up_trust": {
+          "type": "string",
+          "enum": [
+            "separate"
+          ],
+          "description": "separate: each up identity's trust asks for the token an up job presents, as `plywood config identities` prints it, and the secrets that start a machine are in its environment. Until it is set, init, ci, upgrade and config check print the trust, and forge check fails."
         },
         "aws": {
           "type": "object",
@@ -2586,7 +2602,7 @@
         "comment-preview"
       ],
       "default": "comment-preview",
-      "description": "The name of the job that previews a pull request again on a /plywood preview comment; its note job adds -note. plywood init sets replan in a new plywood.yml."
+      "description": "The name of the job that previews a pull request again on a /plywood preview comment; its note job adds -note. On GitLab the comment starts a merge request pipeline instead. plywood init sets replan in a new plywood.yml."
     },
     "promotion": {
       "type": "array",
@@ -2596,7 +2612,7 @@
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
       },
-      "description": "The order a release moves through the environments, first to last. A merge cuts a release, and plywood promote carries it into each one behind its gate; with apply.when: merge, the merge updates the first one's stacks. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
+      "description": "The order a release moves through the environments, first to last. Goes with apply.when: release or merge. A merge cuts a release, and plywood promote carries it into each one behind its gate; with apply.when: merge, the merge updates the first one's stacks. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
     },
     "risk": {
       "type": "object",

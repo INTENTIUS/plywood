@@ -131,12 +131,21 @@ describe("the waves spec", () => {
 describe("the drift Ops", () => {
   it("each stack's Op takes the variables and its environment, none on Forgejo", () => {
     const s = jobsOf(YML);
-    expect(driftJobFields("github", s, "shop/prod-eu")).toEqual({
+    const { doc } = parseConfig(YML);
+    expect(driftJobFields(doc, "github", s, "shop/prod-eu")).toEqual({
       variables: { AWS_REGION: "us-east-1", RETRIES: "3", DATADOG_API_KEY: "${{ secrets.DATADOG_API_KEY }}" },
       environment: { name: "production" },
     });
-    expect(driftJobFields("forgejo", s, "shop/prod-eu")).not.toHaveProperty("environment");
-    expect(driftJobFields("github", undefined, "shop/dev")).toEqual({});
+    expect(driftJobFields(doc, "forgejo", s, "shop/prod-eu")).not.toHaveProperty("environment");
+    expect(driftJobFields(doc, "github", undefined, "shop/dev")).toEqual({});
+  });
+
+  it("stay out of an environment whose variables start a machine on GitLab", () => {
+    const { doc } = parseConfig("stacks: { shop/dev: {}, shop/prod: {} }\nforge_environments: { shop/dev: development, shop/prod: live }\napply: { runtime: { on: fly, stacks: [shop/prod] } }\n");
+    const s = { variables: {}, secrets: {}, environments: [{ glob: "shop/dev", environment: { name: "development" } }, { glob: "shop/prod", environment: { name: "live" } }] };
+    expect(driftJobFields(doc, "gitlab", s, "shop/prod")).toEqual({});
+    expect(driftJobFields(doc, "gitlab", s, "shop/dev")).toEqual({ environment: { name: "development" } });
+    expect(driftJobFields(doc, "github", s, "shop/prod")).toEqual({ environment: { name: "live" } });
   });
 });
 

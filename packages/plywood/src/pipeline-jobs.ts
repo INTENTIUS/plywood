@@ -28,7 +28,7 @@ import type { PipelineGenerateOptions } from "@intentius/chant/pipeline/generate
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
 import { agentOf, modelKeysOptions } from "./config/agents";
-import { applyRuntimeOf, applyWhenOf, sharedProfileProblem } from "./config/apply";
+import { applyWhenOf, mixedWaveProblem, runtimeCovers, sharedProfileProblem } from "./config/apply";
 import { ciRiskOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
@@ -40,7 +40,8 @@ import { chantPipeline, PIPELINE_FILE, PIPELINE_NAME, PIPELINE_SOURCE, pipelineF
 import type { StageIo } from "./stages";
 import { verifyFailedFacts } from "./agent-triggers";
 import { rejectCommentWorkflow, REJECT_WORKFLOW } from "./reject-comment";
-import { generatedFor, WAVES_OUTPUT_DIR } from "./waves-workflow";
+import { generatedFor, workflowHeader } from "./generated-files";
+import { WAVES_OUTPUT_DIR } from "./waves-workflow";
 import { BIN, NOTE_SCHEDULE, OP_NAME, PRODUCT, type ProductWordsInput } from "./words";
 
 export interface PipelineJobsInput {
@@ -79,9 +80,13 @@ export async function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings
   const runtime = jobRuntimeOf(i.doc, cloud);
   const shared = runtime && sharedProfileProblem(cloud, Object.fromEntries(Object.entries(waves).map(([env, w]) => [env, targetsOf(w)])), runtime);
   if (shared) return { waves, problems: [...problems, `apply.runtime.profile ${shared}`] };
+  const mixed = runtime && Object.entries(waves).flatMap(([env, w]) => w.flatMap((x) => mixedWaveProblem(runtime, `${x.name} of ${env}`, targetsOf([x])) ?? []))[0];
+  if (mixed) return { waves, problems: [...problems, `apply.runtime.stacks ${mixed}`] };
   for (const [env, w] of Object.entries(waves)) {
-    // plywood#14: a merge's waves log in one identity to a job, and so do a promote's on a runtime, so where the stage's stacks take several, each wave names its own.
-    const identity = cloud && (env === merges || runtime) && !oneIdentity(cloud, env, targetsOf(w)) ? { cloud, env } : undefined;
+    const covered = runtime ? targetsOf(w).filter((stack) => runtimeCovers(runtime, stack)) : [];
+    // plywood#14: a merge's waves log in one identity to a job, and so do a promote's on a runtime, so where the stage's stacks take several, or some update on the forge's runner beside a machine, each wave names its own.
+    const each = covered.length > 0 && covered.length < targetsOf(w).length;
+    const identity = cloud && (env === merges || covered.length > 0) && (each || !oneIdentity(cloud, env, targetsOf(w))) ? { cloud, env } : undefined;
     if (jobs || identity || runtime) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge, identity, runtime).waves;
   }
   return { waves, problems };
@@ -101,19 +106,23 @@ function oneIdentity(cloud: CloudIdentityDeclaration, env: string, targets: read
  * one. A first stage updated on merge whose stacks take several gets none
  * here, since its waves name theirs ({@link pipelineWaves}). A promote on the
  * forge's runner runs a stage in one job, so a stage with several keeps every
- * rule that covers it and is named in `several`.
+ * rule that covers it and is named in `several`. A promote with a wave on
+ * `apply.runtime` has a job for each wave, which names its own up identity,
+ * so the stage's rules give the preview identities alone.
  */
 export function stageIdentities(cloud: CloudIdentityDeclaration, waves: Record<string, SpecWave[]>, merged?: string): { cloud: CloudIdentityDeclaration; several: string[] } {
-  const several = Object.keys(waves).filter((env) => env !== merged && !oneIdentity(cloud, env, targetsOf(waves[env]!)));
+  const hosted = (env: string): boolean => waves[env]!.some((w) => w.runtime !== undefined);
+  const several = Object.keys(waves).filter((env) => env !== merged && !hosted(env) && !oneIdentity(cloud, env, targetsOf(waves[env]!)));
   const out: Record<string, unknown> = {};
   for (const c of IDENTITY_CLOUDS) {
     const own = cloud[c];
     if (!own) continue;
     const rules = Object.entries(waves).flatMap(([env, w]): CloudIdentityRule[] => {
       const targets = targetsOf(w);
-      if (!oneIdentity(cloud, env, targets)) return env === merged ? [] : own.rules.filter((r) => ruleFor([{ ...r, targets: undefined }], env) !== undefined).map((r) => ({ ...r, environments: [env] }));
+      const up = (r: CloudIdentityRule): CloudIdentityRule["apply"] => (env !== merged && hosted(env) ? r.plan : r.apply);
+      if (!oneIdentity(cloud, env, targets)) return env === merged ? [] : own.rules.filter((r) => ruleFor([{ ...r, targets: undefined }], env) !== undefined).map((r) => ({ ...r, environments: [env], apply: up(r) }));
       const rule = targets.length ? ruleFor(own.rules, env, undefined, targets[0]!) : undefined;
-      return rule ? [{ environments: [env], plan: rule.plan, apply: rule.apply }] : [];
+      return rule ? [{ environments: [env], plan: rule.plan, apply: up(rule) }] : [];
     });
     if (rules.length) out[c] = { ...own, rules };
   }
@@ -126,23 +135,28 @@ export async function repositoryStacks(cwd: string, doc: RawConfig, settings: Ch
   return initStacks(detect(cwd), doc, settings.members);
 }
 
+/** The stages' waves and `.chant/pipeline.ts` for plywood.yml and the committed waves spec, or why there are none. Writes nothing. */
+export async function pipelineSource(i: PipelineJobsInput): Promise<{ waves: Record<string, SpecWave[]>; file: Awaited<ReturnType<typeof pipelineFile>> } | { problems: string[] }> {
+  const { waves, problems } = await pipelineWaves(i);
+  if (problems.length) return { problems: problems.map((p) => `promotion: ${p}`) };
+  try {
+    return { waves, file: await pipelineFile({ doc: i.doc, waves, spec: i.spec, ...(i.control ? { control: i.control } : {}) }) };
+  } catch (e) {
+    return { problems: [`${PIPELINE_SOURCE.config}: ${(e as Error).message}`] };
+  }
+}
+
 /**
  * Write (or with `check`, compare) `.chant/pipeline.ts` and the pipeline's
  * workflows. Returns chant's exit code.
  */
 export async function writePipelineJobs(chant: ChantProduct, i: PipelineJobsInput, table: ExitTable, io: StageIo): Promise<number> {
-  const { waves, problems } = await pipelineWaves(i);
-  if (problems.length) {
-    for (const p of problems) io.err(`${PRODUCT} ci: promotion: ${p}`);
+  const source = await pipelineSource(i);
+  if ("problems" in source) {
+    for (const p of source.problems) io.err(`${PRODUCT} ci: ${p}`);
     return table.failed;
   }
-  let file: Awaited<ReturnType<typeof pipelineFile>>;
-  try {
-    file = await pipelineFile({ doc: i.doc, waves, spec: i.spec, ...(i.control ? { control: i.control } : {}) });
-  } catch (e) {
-    io.err(`${PRODUCT} ci: ${PIPELINE_SOURCE.config}: ${(e as Error).message}`);
-    return table.failed;
-  }
+  const { waves, file } = source;
   const helpers = await chantPipeline();
   if (i.check) {
     const r = helpers.checkPipelineFile(io.cwd, file.text, { command: PIPELINE_SOURCE.command });
@@ -196,15 +210,15 @@ export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "sett
 async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, waves: Record<string, SpecWave[]>, i:PipelineJobsInput, table: ExitTable, io: StageIo): Promise<number> {
   const { asPipelineSpec, pipelineStageSpecFile, stageWavesSpec } = await chantPipeline();
   const { generatePipeline } = await import("@intentius/chant/pipeline/generate");
+  const { withProductWords } = await import("@intentius/chant/ci-product-words");
   const { GENERATED_MARKER } = await import("@intentius/chant/discovery/files");
   const { declaredCloudIdentityDeclaration, declaredEnvironmentSets } = await import("@intentius/chant/workspace/ci-cloud-identity");
   const [declared, environmentSets] = await Promise.all([declaredCloudIdentityDeclaration(io.cwd), declaredEnvironmentSets(io.cwd)]);
   const spec = asPipelineSpec(structuredClone(declaration));
   const fromRelease = spec.promote?.first === true;
   const { cloud: identity, several } = declared ? stageIdentities(declared, waves, fromRelease ? undefined : spec.stages[0]!.name) : { cloud: undefined, several: [] };
-  // On a runtime each of the promote's machines holds its own profile's identity.
-  for (const env of applyRuntimeOf(i.doc) ? [] : several) io.err(`${PRODUCT} ci: the stacks of ${env} take several up identities, and its promote is one job that holds them all; give ${env} one pair with identity.stacks and environments`);
-  const result = await generatePipeline(asPipelineSpec(structuredClone(declaration)), i.forge, {
+  for (const env of several) io.err(`${PRODUCT} ci: the stacks of ${env} take several up identities, and its promote is one job that holds them all; give ${env} one pair with identity.stacks and environments`);
+  const options: PipelineGenerateOptions = {
     ...pipelineGenerateOptions(i),
     // GitLab's cut is in the merge's own pipeline, so it names the job there that it counts; chant refuses this elsewhere.
     ...(fromRelease && i.forge === "gitlab" && i.recordJob ? { releaseCut: { ownRunJobs: [i.recordJob] } } : {}),
@@ -214,7 +228,9 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
     // The first stage's pull request job that records the plans. From a release there is none.
     ...(declared && !fromRelease ? recordPlansLogin({ cloud: declared, env: spec.stages[0]!.name }, { waves: waves[spec.stages[0]!.name] ?? [] }) : {}),
     ...(environmentSets ? { environmentSets } : {}),
-  });
+  };
+  // chant names each promote's forge environment after the words in force, `plywood-apply`.
+  const result = await withProductWords(i.words, () => generatePipeline(asPipelineSpec(structuredClone(declaration)), i.forge, options));
   if (!result.success) {
     io.err(`${PRODUCT} ci: chant's pipeline generator: ${result.error ?? "it wrote nothing"}`);
     return table.failed;
@@ -224,13 +240,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
   const write = (name: string, yaml: string, said: string): void => {
     written.add(name);
     const path = join(outDir, name);
-    // The first line is chant's marker, read by code; the two after it are for the reader.
-    const header = [
-      `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`,
-      "# This file is yours, generated from plywood.yml.",
-      "# The next `plywood ci` rewrites the generated jobs, so change plywood.yml and keep jobs of your own in a file beside this one.",
-    ].join("\n");
-    if (writeText(join(io.cwd, path), `${header}\n${yaml}`))io.err(`${PRODUCT} ci: ${said} at ${path.replace(/^\.\//, "")}`);
+    if (writeText(join(io.cwd, path), [...workflowHeader(), yaml].join("\n"))) io.err(`${PRODUCT} ci: ${said} at ${path.replace(/^\.\//, "")}`);
   };
   const remove = (files: readonly string[], why: string): void => {
     for (const at of files) {

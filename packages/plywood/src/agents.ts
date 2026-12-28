@@ -26,10 +26,11 @@
  *       the one note. On GitLab the note job runs from a default-branch
  *       schedule (chant#4544).
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { McpToolContribution, ProductMcpContext, ProductMcpHook } from "@intentius/chant/product/api";
 import { actorOf } from "@intentius/chant/actor";
+import { gitlabForgeEnvironment, gitlabModelEnvironment } from "@intentius/chant/ci-gitlab-secrets";
 import type { CatalogFetch } from "@intentius/chant/lifecycle/release-catalog-read";
 import { ownOpsFile } from "./agent-jobs";
 import { appRows, requestApp, templateRows, templatesCatalog, templatesContext } from "./app-templates";
@@ -44,8 +45,10 @@ import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { proposeTools, type ProposeContext } from "./mcp-propose";
 import { recordTools } from "./mcp-reads";
+import { checkoutReads } from "./sharing";
 import { takeFlag, usage, withChant, type StageIo } from "./stages";
 import { tipLines, TIPS } from "./tips";
+import { headedFor, readerLines } from "./generated-files";
 import { BIN, PR_GATE, PRODUCT, PRODUCT_WORDS, TAGLINE, TEMPLATE_REQUEST_WORDS, VERBS, type ProductWordsInput } from "./words";
 
 /** chant's `McpToolContribution`, as plywood fills it: a read tool, or a tool that opens a pull request (`forgeWrite`, served on `--propose` only, chant#4655). */
@@ -84,7 +87,7 @@ export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string } & ToolI
       inputSchema: none,
       readOnly: true,
       handler: async () => {
-        const r = configCheck(ctx.cwd);
+        const r = configCheck(ctx.cwd, undefined, await checkoutReads(ctx.cwd));
         return { ok: r.ok, ...r.envelope };
       },
     },
@@ -236,7 +239,7 @@ export function reviewOpFile(doc: RawConfig): string {
   };
   const fields = Object.entries(step).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(", ");
   return [
-    `// Written by '${PRODUCT} ci' from plywood.yml's review key, and written again on each run: edit plywood.yml, not this file.`,
+    ...readerLines("//", "Ops"),
     `// The model reviews the pull request against its stacks' previews and posts one note. It approves and gates nothing.`,
     `import { Op, phase, reviewAgent, shell } from "@intentius/chant/op";`,
     "",
@@ -294,17 +297,14 @@ export async function writeReviewJobs(chant: ChantProduct, forge: ForgeKind, doc
   const outDir = OP_OUTPUT_DIR[forge];
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", REVIEW_SPEC_FILE, "--output", outDir], words);
   if (code !== table.done) return code;
-  const dir = join(io.cwd, outDir);
-  const files = existsSync(dir)
-    ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && (readFileSync(join(dir, f), "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${REVIEW_SPEC_FILE}`))
-    : [];
+  const files = headedFor(join(io.cwd, outDir), REVIEW_SPEC_FILE).map((f) => basename(f));
   for (const f of files) io.err(`${PRODUCT} ci: review jobs at ${join(outDir, f).replace(/^\.\//, "")}`);
   const r = reviewOf(doc)!;
   const [from, reach] =
     forge === "gitlab"
-      ? ["CI/CD variable", "GitLab gives a CI/CD variable to every job; the review job, the preview jobs and the other jobs that run the pull request's code unset it first"]
+      ? ["CI/CD variable", `Scope it to environment ${gitlabModelEnvironment(PRODUCT)} and leave it unprotected, since the job is in the merge request's own pipeline. Whoever can push a branch here can read it, so give the review a key of its own, with a spending limit`]
       : ["secret", "No job that runs the pull request's code holds it"];
   io.err(`${PRODUCT} ci: the ${REVIEW_OP}-model job reads the model's key from the ${from} ${r.keyEnv}; set it. ${reach}`);
-  if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab the note job runs on the default branch with CHANT_REVIEW_NOTES=1 from a pipeline schedule, and posts with a protected CHANT_FORGE_TOKEN`);
+  if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab the note job runs on the default branch with CHANT_REVIEW_NOTES=1 from a pipeline schedule, and posts with a protected CHANT_FORGE_TOKEN scoped to environment ${gitlabForgeEnvironment(PRODUCT)}`);
   return table.done;
 }

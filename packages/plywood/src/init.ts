@@ -72,14 +72,20 @@ import { stacksOf as configuredStacks } from "./config/stacks";
 import { replanDependentsOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
+import { forgeOfFiles, otherForgeRefused } from "./forge";
+import { sealedGateOf, sealedGateProblem } from "./sealed-gate";
+import { mergeRequestTokenLine, secretScopesLine } from "./merge-request-jobs";
+import { sayBeforeWriting, type MovedDefault } from "./moved-defaults";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
 import { recordPlansLogin, wavesRuntimeOf, withJobSettings } from "./jobs";
+import { runtimeStacksProblem } from "./runtime-stacks";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
 import { detectedPromotion } from "./init/promotion";
 import { deliveryChange } from "./delivery";
+import { requiredStatus, rootMember, ruleChange } from "./required-check";
 import { NEW_REPLAN_JOB, replanJobChange } from "./config/replan-job";
 import { engineStep, INIT_ENGINES, type InitEngine } from "./init/engine";
 import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type Preset, type PresetName } from "./init/presets";
@@ -147,6 +153,10 @@ export interface InitResult {
   buckets: BucketReport[];
   /** Each `plunge+` stack's adopt preview (src/init/adopt.ts). */
   adopt: AdoptPreview[];
+  /** chant's defaults that moved for a setting the kept plywood.yml leaves out. */
+  moved?: MovedDefault[];
+  /** What init said on stderr before it wrote a file. */
+  notices?: string[];
   /** What `plywood import` read, and each setting it could not carry. */
   imported?: ImportResult;
 }
@@ -296,10 +306,14 @@ export async function newConfigKeys(detected: Detected, opts: InitOptions, io: I
   const engineBackends = engine.keys.backend !== undefined || engine.keys.stacks !== undefined;
 
   let forge: { kind: ForgeKind; because: string };
+  const written = forgeOfFiles(detected.root);
   if (opts.forge) {
     forge = { kind: opts.forge, because: "--forge" };
     if (detected.forge?.kind !== opts.forge) keys.forge = opts.forge;
     else if (detected.forge.url) Object.assign(keys, { forge: opts.forge, forge_url: detected.forge.url });
+  } else if (written && written.kind !== detected.forge?.kind) {
+    forge = written;
+    keys.forge = written.kind;
   } else if (detected.forge) {
     forge = { kind: detected.forge.kind, because: detected.forge.because };
     if (detected.forge.url) Object.assign(keys, { forge: detected.forge.kind, forge_url: detected.forge.url });
@@ -364,11 +378,13 @@ export function initStacks(detected: Detected, doc: RawConfig, members: readonly
   return out;
 }
 
-/** The forge for a kept plywood.yml: its forge.kind, the flag, or detection. */
+/** The forge for a kept plywood.yml, in the order `plywood ci` picks it (src/forge.ts), then github. */
 function forgeFor(doc: RawConfig, detected: Detected, opts: InitOptions): { kind: ForgeKind; because: string } {
   if (opts.forge) return { kind: opts.forge, because: "--forge" };
   const kind = isObject(doc.forge) ? (doc.forge.kind as ForgeKind | undefined) : undefined;
   if (kind) return { kind, because: "plywood.yml says forge" };
+  const files = forgeOfFiles(detected.root);
+  if (files) return files;
   if (detected.forge) return { kind: detected.forge.kind, because: detected.forge.because };
   return { kind: "github", because: "origin names no forge init knows, so github" };
 }
@@ -409,13 +425,17 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     if (ignored.length) notes.push(`${kept} is kept as it is, so ${ignored.join(", ")} changed nothing; set the keys there`);
     if (opts.engine === "plunge" && !onPlunge) notes.push(...keptPlungeLines(kept, detected, io.env));
     forge = forgeFor(config.doc, detected, opts);
+    const beside = otherForgeRefused(root, forge.kind);
+    if (beside) return fail(beside, forge);
   } else {
     const made = await newConfigKeys(detected, opts, io, imported?.keys);
     notes.push(...made.notes);
     forge = made.forge;
     if (made.error !== undefined) return fail(made.error, forge);
+    const beside = otherForgeRefused(root, forge.kind);
+    if (beside) return fail(beside, forge);
     // A workflow already here may have required checks by the earlier job names, so it keeps them (src/config/replan-job.ts).
-    if (!replanJobChange(committedWorkflow(root, forge.kind), { replan_job: NEW_REPLAN_JOB })) made.keys.replan_job = NEW_REPLAN_JOB;
+    if (forge.kind !== "gitlab" && !replanJobChange(committedWorkflow(root, forge.kind), { replan_job: NEW_REPLAN_JOB }, forge.kind)) made.keys.replan_job = NEW_REPLAN_JOB;
     const text = plywoodYml(imported ? mergeKeys(made.keys, imported.keys) : made.keys);
     config = parseConfig(text, "plywood.yml");
     const problems = checkConfig(config).filter((p) => p.severity === "error");
@@ -425,9 +445,15 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const problems = checkConfig(config).filter((p) => p.severity === "error");
   if (problems.length) return fail(problems.map((p) => `${kept}: ${p.key} ${p.message}`).join("\n"), forge);
   const doc = config.doc;
-  notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(committedWorkflow(root, forge.kind), doc)?.lines ?? []));
+  notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(committedWorkflow(root, forge.kind), doc, forge.kind)?.lines ?? []));
+  const rule = ruleChange(committedWorkflow(root, forge.kind), doc, rootMember(root));
+  if (rule) notes.push(rule);
   const refusedLocks = previewLocksRefused(doc, forge.kind);
   if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
+  // init writes the gate's entry into chant.workspace.json, and leaves a chant.workspace.jsonc to the person.
+  const unsealed = sealedGateProblem(root, doc);
+  if (unsealed?.severity === "error" && existsSync(join(root, "chant.workspace.jsonc"))) return fail(`${kept ?? "plywood.yml"}: ${unsealed.key} ${unsealed.message}`, forge);
+  if (unsealed?.severity === "warning") notes.push(`${unsealed.key} ${unsealed.message}`);
   const settings: ChantSettings = toChantSettings(config);
   // Review stacks (plywood#15, chant#4609): ci.prEnvironment's project/stack template and the step's reviewSuffix only on a lexicon that runs them end to end.
   const reviewSuffix = config.doc.review_stacks !== undefined ? reviewSuffixOf(settings.pipeline.reviewStackName) : undefined;
@@ -447,9 +473,14 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const ordered = orderWaves(wavesOf(merged, settings.pipeline.waves), order.edges, settings.pipeline.canary);
   const waves = ordered.waves;
   if (order.edges.length || order.outside.length || ordered.unmet.length) notes.push(...orderLines(order, ordered.unmet));
+  const uncovered = runtimeStacksProblem(doc, stacks, waves);
+  if (uncovered) return fail(`${kept ?? "plywood.yml"}: apply.runtime.stacks ${uncovered}`, forge);
+
+  // chant's defaults that moved for what a kept plywood.yml leaves out, and the trust the up jobs' tokens need, said before any file changes with them.
+  const { moved, notices } = await sayBeforeWriting(config, { root, forge: forge.kind, env: io.env, kept: kept !== undefined }, io.err);
 
   // The member picture and the chant project.
-  const declaration = declarationStep(root, detected, settings, opts.dryRun);
+  const declaration = declarationStep(root, detected, settings, sealedGateOf(doc), opts.dryRun);
   files.push(declaration.file);
   const configText = existsSync(join(root, CHANT_CONFIG_FILE)) ? readFileSync(join(root, CHANT_CONFIG_FILE), "utf8") : undefined;
   if (configText === undefined || chantConfigWrittenByPlywood(configText)) {
@@ -463,7 +494,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   }
   const runtime = applyRuntimeOf(doc);
   if (runtime && !new RegExp(`["']${runtime.on}["']`).test(configText ?? "")) {
-    notes.push(`apply.runtime runs the updates on ${runtime.on}: install @intentius/chant-lexicon-${runtime.on} in the project, and in ${CHANT_CONFIG_FILE} add "${runtime.on}" to lexicons and a profile under ${runtime.on}.profiles`);
+    notes.push(`apply.runtime runs the updates${runtime.stacks ? ` of ${runtime.stacks.join(", ")}` : ""} on ${runtime.on}: install @intentius/chant-lexicon-${runtime.on} in the project, and in ${CHANT_CONFIG_FILE} add "${runtime.on}" to lexicons and a profile under ${runtime.on}.profiles`);
   }
   const byKey = new Map(stacks.map((s) => [s.key, s]));
   const componentsText = promoted
@@ -527,12 +558,13 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   if (evidenceOf(doc)) files.push(...await trustStep(root, detected, doc, forge.kind, declaration.doc, opts.dryRun, todo));
 
   // chant#4964: with evidence, the ref gate's status decides the whole update, so it is the one to require.
-  const required = evidenceOf(doc) ? (await import("@intentius/chant/ref-gate-rules")).REF_GATE_STATUS : `${PRODUCT}/preview`;
+  const required = requiredStatus(doc, memberOfDir(declaration.doc, "."));
   todo.push(...todoLines(detected, doc, forge.kind, io.env, required));
-  // With `preview: true` the waves apply what the pull request previewed, so the wave job reads the merged request: GitLab needs a token for that.
-  if (forge.kind === "gitlab" && stacks.length > 0 && (previewOf(doc) || readsAuthor)) {
+  if (forge.kind === "gitlab") {
+    // A comment starts the merge request's pipeline, and with `preview: true` a wave reads the merged request.
     const without = previewOf(doc) ? "without it the wave refuses" : "without it the merge request's approval does not count and each wave asks at its own gate";
-    todo.push(`Add a ${GITLAB_READ_TOKEN} CI/CD variable (a project access token with the read_api scope, masked and protected) so a wave can read the merge request it applies; ${without}. With the api scope it also posts the ${PRODUCT}/up status`);
+    const wave = stacks.length > 0 && (previewOf(doc) || readsAuthor) ? `. A wave reads the merge request it applies with it; ${without}. It posts the ${PRODUCT}/up status too` : "";
+    todo.push(`Add ${GITLAB_READ_TOKEN}: ${mergeRequestTokenLine(doc)}${wave}`, `Scope the CI/CD variables: ${secretScopesLine(doc)}`);
   }
   const failed = files.find((f) => f.status === "failed");
   return {
@@ -546,12 +578,14 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     notes,
     buckets,
     adopt,
+    notices,
+    ...(moved.length ? { moved } : {}),
     ...(imported ? { imported } : {}),
   };
 }
 
 /** chant.workspace.json: written when absent, merged when there, left alone as .jsonc (it is the person's). */
-function declarationStep(root: string, detected: Detected, settings: ChantSettings, dryRun: boolean): { file: InitFile; doc?: Record<string, unknown> } {
+function declarationStep(root: string, detected: Detected, settings: ChantSettings, sealedGate: string | undefined, dryRun: boolean): { file: InitFile; doc?: Record<string, unknown> } {
   if (existsSync(join(root, "chant.workspace.jsonc"))) {
     return { file: { file: "chant.workspace.jsonc", status: "kept", note: `add a member of kind pulumi for each of ${detected.projects.map((p) => p.dir).join(", ")}, and pin ${PULUMI_LEXICON}@${PULUMI_LEXICON_PIN}` } };
   }
@@ -566,7 +600,7 @@ function declarationStep(root: string, detected: Detected, settings: ChantSettin
       return { file: { file: DECLARATION_FILE, status: "failed", note: `is not JSON init can merge into (${(e as Error).message})` } };
     }
   }
-  const doc = workspaceDeclaration(existing, { name: repoName(root), projects: detected.projects, ci: settings.ci, lexiconVersion: PULUMI_LEXICON_PIN });
+  const doc = workspaceDeclaration(existing, { name: repoName(root), projects: detected.projects, ci: settings.ci, ...(sealedGate !== undefined ? { sealedGate } : {}), lexiconVersion: PULUMI_LEXICON_PIN });
   if (existing && JSON.stringify(existing) === JSON.stringify(doc)) return { file: { file: DECLARATION_FILE, status: "unchanged" }, doc };
   return { file: put(root, DECLARATION_FILE, jsonText(doc), dryRun), doc };
 }
@@ -852,7 +886,7 @@ function todoLines(detected: Detected, doc: RawConfig, forge: ForgeKind, env: No
   } else if (cloud) {
     out.push(`Set pulumi_cloud.org and identity.preview.pulumi and identity.up.pulumi in plywood.yml, so each job trades its OIDC token for its own Pulumi Cloud token, or add PULUMI_ACCESS_TOKEN_PREVIEW and PULUMI_ACCESS_TOKEN_UP to the ${where}`);
   }
-  if (traded.some((c) => c !== "pulumi")) out.push(`Let each role identity names trust this repository's OIDC tokens: the preview role for pull requests, the up role for ${detected.defaultBranch} only`);
+  if (traded.some((c) => c !== "pulumi")) out.push(`Let each role identity names trust this repository's OIDC tokens: each preview role for the preview jobs, and each up role for the up jobs' own token alone. '${PRODUCT} config identities' prints each policy; once they are set, add up_trust: separate to identity`);
   else if (!cloud) out.push("Give the preview job and the update job their cloud access, each its own role through OIDC (identity in plywood.yml); the backend bucket's read and write go with them");
   out.push(`Make ${required} a required status on ${detected.defaultBranch}`);
   return out;

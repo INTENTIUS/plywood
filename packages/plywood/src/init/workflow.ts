@@ -38,6 +38,13 @@ export function committedWorkflow(root: string, forge: ForgeKind, output: string
   return file === undefined ? undefined : readFileSync(file, "utf8");
 }
 
+/** The path of `forge`'s pull request workflow when the repository has it. On GitLab a root file counts when its jobs run plywood. */
+export function workflowFileOf(root: string, forge: ForgeKind): string | undefined {
+  if (existsSync(join(root, WORKFLOW_FILE[forge]))) return WORKFLOW_FILE[forge];
+  if (forge !== "gitlab" || !existsSync(join(root, GITLAB_ROOT_FILE))) return undefined;
+  return new RegExp(`\\b${PRODUCT} (?:preview|components)\\b`).test(readFileSync(join(root, GITLAB_ROOT_FILE), "utf8")) ? GITLAB_ROOT_FILE : undefined;
+}
+
 /** What the repository says about its pull request jobs, in chant's options. */
 export interface RepositoryPipeline {
   options: Pick<ProductPipelineOptions, "identity" | "prEnvIdentity" | "prEnvPlanIdentity" | "environmentSets" | "requireReview" | "requireRunnerStart" | "lockGrain" | "branch" | "engineSetup">;

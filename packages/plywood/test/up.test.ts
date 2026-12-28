@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { readerLines } from "../src/generated-files";
 import { setChantProductForTests, type ChantProduct, type PendingGateByPlan } from "../src/chant-product";
 import { EXIT } from "../src/exit-codes";
 import { refusalLine, refusalOf, REFUSALS } from "../src/refusals";
@@ -245,6 +246,18 @@ describe("plywood up", () => {
     expect(chant.calls[0]!.argv).toEqual(["run", "wave", "--spec", WAVES_SPEC_FILE, "--wave", "2", "--base", "HEAD^1", "--share", "1", "--json"]);
   });
 
+  it("keeps the record of a decision a machine reads", async () => {
+    const chant = fakeChant();
+    setChantProductForTests(chant.api);
+    const dir = repo(undefined, { ...SPEC, waves: [SPEC.waves[0], { ...SPEC.waves[1], runtime: { name: "fly" } }] });
+    const o = io(dir);
+    expect(await up(["--wave", "2", "--decide", "--no-record"], false, EXIT, o)).toBe(EXIT.failed);
+    expect(o.stderr.join("\n")).toContain("drop --no-record");
+    expect(chant.calls).toEqual([]);
+    expect(await up(["--wave", "1", "--decide", "--no-record"], false, EXIT, io(dir))).toBe(0);
+    expect(await up(["--wave", "2", "--decide"], false, EXIT, io(dir))).toBe(0);
+  });
+
   it("refuses a spec that does not apply through the pulumi-up step", () => {
     const dir = repo(undefined, { ...SPEC, step: { kind: "terraform-apply" } });
     expect(readUpSpec(dir)).toHaveProperty("error");
@@ -335,7 +348,7 @@ describe("wave jobs in the generated workflow", () => {
     expect(await ci(["--forge", "github"], false, EXIT, o)).toBe(0);
     expect(spec().approvals).toBeUndefined();
     expect(spec().waves.map((w: { approval?: string }) => w.approval)).toEqual([undefined, undefined]);
-    expect(o.stderr.join("\n")).toContain("set apply.approval: pull-request to keep that");
+    expect(o.stderr.filter((l) => l.includes("set apply.approval: pull-request to keep it"))).toHaveLength(1);
   });
 });
 
@@ -428,20 +441,20 @@ describe("apply.requires on chant#4607 (plywood#26)", () => {
   it("passes a subset to pr-apply --before-merge as --requires", async () => {
     const chant = chant4607();
     setChantProductForTests(chant.api);
-    expect(await up(["--pr", "4"], false, EXIT, io(repo(yml), { BASE_SHA: "abc" }))).toBe(0);
+    expect(await up(["--pr", "4", "--forge", "github"], false, EXIT, io(repo(yml), { BASE_SHA: "abc" }))).toBe(0);
     expect(chant.calls[0]!.argv).toEqual(["components", "pr-apply", "--before-merge", "--base", "abc", "--pr", "4", "--env", "production", "--gate", "up", "--forge", "github", "--requires", "approved,checks"]);
   });
 
   it("passes nothing for all four", async () => {
     const all = chant4607();
     setChantProductForTests(all.api);
-    expect(await up(["--pr", "4"], false, EXIT, io(repo("stacks:\n  shop/dev: {}\napply:\n  when: pull-request\n"), { BASE_SHA: "abc" }))).toBe(0);
+    expect(await up(["--pr", "4", "--forge", "github"], false, EXIT, io(repo("stacks:\n  shop/dev: {}\napply:\n  when: pull-request\n"), { BASE_SHA: "abc" }))).toBe(0);
     expect(all.calls[0]!.argv).not.toContain("--requires");
   });
 });
 
 describe("wave jobs on chant#4607 (plywood#26)", () => {
-  it("leaves the waves workflow as chant wrote it, with plywood's bin from chant's generator", async () => {
+  it("leaves the waves workflow's jobs as chant wrote them, with plywood's bin from chant's generator", async () => {
     const dir = repo();
     const text = `# generated. Regenerate with: chant run --generate github --spec ${WAVES_SPEC_FILE}\njobs:\n  a:\n    steps:\n      - run: npx --no-install plywood run wave --spec ${WAVES_SPEC_FILE} --wave 1\n`;
     const chant = chant4607([], [], (argv) => {
@@ -451,7 +464,8 @@ describe("wave jobs on chant#4607 (plywood#26)", () => {
     });
     setChantProductForTests(chant.api);
     expect(await ci(["--forge", "github"], false, EXIT, io(dir))).toBe(0);
-    expect(readFileSync(join(dir, ".github/workflows/pulumi-up.yml"), "utf8")).toBe(text);
+    const [first, ...jobs] = text.split("\n");
+    expect(readFileSync(join(dir, ".github/workflows/pulumi-up.yml"), "utf8")).toBe([first, ...readerLines("#"), ...jobs].join("\n"));
   });
 });
 

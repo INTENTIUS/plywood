@@ -71,13 +71,13 @@ function jobs(files: Record<string, string>): Record<string, string[]> {
 }
 
 /** The jobs that run a merge request's code, its setup lines included. */
-const RUNS_THE_CHANGE = /^(shop-plan|shop-check|shop-comment-preview|shop-env-plan|shop-env-up|shop-apply-plan|shop-apply|shop-record|shop-plywood-fmt|shop-plywood-review|(pulumi-up|plywood-dev)-record-plans)$/;
+const RUNS_THE_CHANGE = /^(shop-plan|shop-check|shop-env-plan|shop-env-up|shop-apply-plan-run|shop-apply|shop-record|shop-plywood-fmt-run|shop-plywood-review|(pulumi-up|plywood-dev)-record-plans)$/;
 /**
  * The other jobs: they run the target branch's commit, before a merge or
- * after it, or a release's. The jobs that run a model are checked on their
+ * after it, or a release's; two play the job that runs the change. The jobs that run a model are checked on their
  * own.
  */
-const RUNS_NONE_OF_IT = /^(shop-apply-(check|gate|record|summary)|shop-plan-note|shop-comment-preview-note|note-commands|shop-stale-notes|stale-notes|shop-env-(check|post|record|down|sweep)|(pulumi-up|plywood-dev)-(record-plans-write|approval-status)|wave-\d+-(dev|prod)|apply-status-\d+|promote-prod|shop-plywood-(fmt|agent)-push|shop-plywood-review-note)$/;
+const RUNS_NONE_OF_IT = /^(shop-apply-(check|plan|gate|record|summary)|shop-plywood-fmt|shop-plan-note|note-commands|shop-stale-notes|stale-notes|shop-env-(check|post|record|down|sweep)|(pulumi-up|plywood-dev)-(record-plans-write|approval-status)|wave-\d+-(dev|prod)|apply-status-\d+|promote-prod|shop-plywood-(fmt|agent)-push|shop-plywood-agent-prepare|shop-plywood-review-note)$/;
 /** A line that runs something of the checkout: an engine install, plywood or chant. */
 const RUNS = /command -v pulumi|\bplywood (preview|ci|run|commit|components)\b|^chant /;
 
@@ -89,13 +89,12 @@ describe("the model keys on GitLab", () => {
     const agents = ["shop-plywood-agent", "shop-plywood-review-model", "shop-apply-model"];
     const changes = Object.keys(all).filter((name) => RUNS_THE_CHANGE.test(name));
     expect(Object.keys(all).filter((name) => !RUNS_THE_CHANGE.test(name) && !RUNS_NONE_OF_IT.test(name) && !agents.includes(name))).toEqual([]);
-    expect(changes).toEqual(expect.arrayContaining(["shop-plan", "shop-check", "shop-comment-preview", "shop-env-plan", "shop-env-up", "shop-plywood-fmt", "shop-plywood-review"]));
+    expect(changes).toEqual(expect.arrayContaining(["shop-plan", "shop-check", "shop-env-plan", "shop-env-up", "shop-plywood-fmt-run", "shop-plywood-review"]));
     for (const name of changes) {
       const script = all[name]!;
       const unset = script.indexOf(`unset ${KEYS}`);
       expect(unset, name).toBeGreaterThanOrEqual(0);
-      // The commit job starts on the default branch, so its setup is that branch's; `commit prepare` checks out the head.
-      expect(unset, name).toBeLessThan(script.findIndex((l) => (name === "shop-plywood-fmt" ? /\bplywood commit prepare\b/ : RUNS).test(l)));
+      expect(unset, name).toBeLessThan(script.findIndex((l) => RUNS.test(l)));
     }
 
     const model = all["shop-plywood-review-model"]!;
@@ -118,7 +117,7 @@ describe("the model keys on GitLab", () => {
   }, 120_000);
 
   it("has apply before merge and the recorded plans among the jobs it checks", async () => {
-    expect(Object.keys(jobs(await rendered("gitlab", SETUPS["apply before merge"])))).toEqual(expect.arrayContaining(["shop-apply-plan", "shop-apply", "shop-record"]));
+    expect(Object.keys(jobs(await rendered("gitlab", SETUPS["apply before merge"])))).toEqual(expect.arrayContaining(["shop-apply-plan-run", "shop-apply", "shop-record"]));
     expect(Object.keys(jobs(await rendered("gitlab", SETUPS["apply on merge"])))).toContain("pulumi-up-record-plans");
     expect(Object.keys(jobs(await rendered("gitlab", SETUPS.promotion)))).toContain("plywood-dev-record-plans");
   }, 120_000);

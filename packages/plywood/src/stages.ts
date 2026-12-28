@@ -24,7 +24,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readDeclarationText, withDeclarationHooks } from "@intentius/chant/components/product-hooks";
-import { GENERATED_MARKER } from "@intentius/chant/discovery/files";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import type { CiResponses, ControlTarget } from "@intentius/chant/product/api";
 import { chantProduct, type ChantProduct, type ForgeKind, type ProductPipelineJobs, type ProductPipelineOptions } from "./chant-product";
@@ -33,14 +32,21 @@ import { approvalOf, wavesApprovalOf } from "./config/approval";
 import { configCheck } from "./config-check";
 import { deliveryChange } from "./delivery";
 import { replanJobChange, replanJobOf } from "./config/replan-job";
-import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf, mergeApprovalOf, withMergeApproval } from "./config/apply";
+import { APPLY_REQUIRES, applyRequiresOf, applyRuntimeOf, applyWhenOf, mergeApprovalOf, unmatchedStacksProblem, withMergeApproval } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
 import { locksOf, previewLocksRefused } from "./config/locks";
-import { reviewIdentityOf } from "./config/review-stacks";
+import { reviewExposure, reviewIdentityOf } from "./config/review-stacks";
 import { hasActions } from "./config/stacks";
-import { FORGES } from "./config/routing";
 import type { ExitTable } from "./exit-codes";
+import { otherForgeRefused, pickForge } from "./forge";
+import { mergeRequestTokenLine, secretScopesLine } from "./merge-request-jobs";
+import { sayBeforeWriting } from "./moved-defaults";
+import { sealedGateProblem } from "./sealed-gate";
+import { checkoutReads } from "./sharing";
+import { rememberFiles } from "./written-files";
+import { workflowHeader } from "./generated-files";
+import { requiredStatus, rootMember, ruleChange } from "./required-check";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
 import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
@@ -179,7 +185,7 @@ export async function check(args: string[], json: boolean, table: ExitTable, io:
   if (file.missing) return usage("--file takes a path", table, io);
   const base = takeFlag(file.rest, "--base");
   if (base.missing) return usage("--base takes a commit", table, io);
-  const r = configCheck(io.cwd, file.value);
+  const r = configCheck(io.cwd, file.value, await checkoutReads(io.cwd, file.value));
   if (!r.ok) {
     for (const line of r.lines) io.err(line);
     return table.failed;
@@ -305,7 +311,16 @@ export function pipelineShape(doc: RawConfig, forge: ForgeKind, waves: unknown):
  * every line runs `npx --no-install plywood` and answers `/plywood`
  * comments. --dry-run prints the jobs and writes nothing.
  */
-export async function ci(args: string[], json: boolean, table: ExitTable, io: StageIo): Promise<number> {
+export async function ci(args: string[], json: boolean, table: ExitTable, given: StageIo): Promise<number> {
+  /** The last line on stderr: why a run failed, for its JSON object. */
+  let reason = "";
+  const io: StageIo = {
+    ...given,
+    err: (s) => {
+      reason = s.trim() || reason;
+      given.err(s);
+    },
+  };
   const forgeFlag = takeFlag(args, "--forge");
   const envFlag = takeFlag(forgeFlag.rest, "--env");
   const outFlag = takeFlag(envFlag.rest, "--output");
@@ -324,18 +339,33 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     for (const p of errors) io.err(`${path}: ${p.key} ${p.message}`);
     return table.failed;
   }
-  const configured = (config.doc.forge as { kind?: string } | undefined)?.kind;
-  const forge = (forgeFlag.value ?? configured ?? "github") as ForgeKind;
-  if (!(FORGES as readonly string[]).includes(forge)) return usage(`--forge ${forge} is not one of ${FORGES.join(", ")}`, table, io);
-  const refused = previewLocksRefused(config.doc, forge);
+  const picked = pickForge(io.cwd, config.doc, forgeFlag.value);
+  if ("error" in picked) return usage(picked.error, table, io);
+  const forge = picked.kind;
+  io.err(`${PRODUCT} ci: forge ${forge} (${picked.because})`);
+  const beside = otherForgeRefused(io.cwd, forge);
+  if (beside) return usage(beside, table, io);
+  const refused = previewLocksRefused(config.doc, forge) ?? sealedGateProblem(io.cwd, config.doc);
   if (refused) {
     io.err(`${path}: ${refused.key} ${refused.message}`);
-    return table.failed;
+    if (refused.severity === "error") return table.failed;
+  }
+  // The stacks init finds count too: a glob that matches none would leave its stacks on the forge's runner unsaid.
+  const runtime = applyRuntimeOf(config.doc);
+  if (runtime?.stacks) {
+    const { repositoryStacks } = await import("./pipeline-jobs");
+    const none = unmatchedStacksProblem(runtime, (await repositoryStacks(io.cwd, config.doc, toChantSettings(config))).map((s) => s.key));
+    if (none) {
+      io.err(`${path}: apply.runtime.stacks ${none}`);
+      return table.failed;
+    }
   }
   const env = envFlag.value ?? planEnvironment(config.doc);
   const first = promotionOf(config.doc)?.[0];
   if (first !== undefined && env !== first) return usage(`--env ${env}: the pull request jobs plan in ${first}, the first environment of promotion, and a promote carries the release on; leave --env out`, table, io);
   const output = outFlag.value ?? WORKFLOW_FILE[forge];
+  // chant's defaults that moved for what plywood.yml leaves out, and the trust the up jobs' tokens need, said before any file changes with them.
+  const { moved, notices } = checkOnly ? { moved: [], notices: [] } : await sayBeforeWriting(config, { root: io.cwd, forge, env: io.env }, io.err);
 
   return withChant(`${PRODUCT} ci`, table, io, async (chant) => {
     let waves: OpWavesSpec | undefined;
@@ -347,7 +377,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     // A spec an earlier plywood wrote names the pull request's approval on each wave, which chant keeps.
     if (waves !== undefined && mergeApprovalOf(config.doc) === "per-wave" && waves.waves.some((w) => w.approval === "pull-request")) {
       waves = perWaveApproval(waves, wavesApprovalOf(config.doc));
-      if (applyWhenOf(config.doc) === "merge") io.err(`${PRODUCT} ci: each wave waits for an approval of its own plan now, and the committed waves took the pull request's; set apply.approval: pull-request to keep that`);
+      if (applyWhenOf(config.doc) === "merge" && !moved.some((m) => m.key === "apply.approval")) io.err(`${PRODUCT} ci: each wave waits for an approval of its own plan now, and the committed waves took the pull request's; set apply.approval: pull-request to keep that`);
     }
     // plywood#36: the waves run the ci.hooks the pull request jobs run, before and after the preview and the update.
     try {
@@ -385,6 +415,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     }
     const { jobs } = plan;
     for (const note of plan.notes) io.err(`${PRODUCT}: ${note}`);
+    if (forge === "gitlab") for (const line of [mergeRequestTokenLine(config.doc), secretScopesLine(config.doc)]) io.err(`${PRODUCT} ci: ${line}`);
     // The control repo (plywood#18): the waves spec takes plywood.yml's control, and chant's generator adds the job
     // that tells the control repo how the waves ended (chant#4617).
     const { wavesWithControl } = await import("./control");
@@ -396,14 +427,15 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const waveJobs = controlled.waves;
     // plywood#156: under promotion, .chant/pipeline.ts from plywood.yml, and chant's pipeline workflows in place of the waves workflow.
     const promoted = promotionOf(config.doc) !== undefined;
-    const pipelineJobs = async (check: boolean): Promise<number> => {
+    let pipelineJobs: ((check: boolean) => Promise<number>) | undefined;
+    if (promoted) {
       if (!waveJobs) {
         io.err(`${PRODUCT} ci: promotion is set and there is no .chant/op-waves/${OP_NAME}.spec.json to build the stages' waves from; run '${PRODUCT} init' first`);
         return table.failed;
       }
-      const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
+      const { pipelineSource, repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
       const settings = toChantSettings(config);
-      return writePipelineJobs(chant, {
+      const input = {
         doc: config.doc,
         settings,
         forge,
@@ -413,20 +445,34 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         ...recordJobOf(plan, forge),
         env,
         ...(controlled.control ? { control: controlled.control } : {}),
-        check,
+        check: true,
         stacks: await repositoryStacks(io.cwd, config.doc, settings),
-      }, table, io);
-    };
+      };
+      // Read before any file is written: the committed waves may be from before plywood.yml had this promotion.
+      const source = await pipelineSource(input);
+      if ("problems" in source) {
+        for (const p of source.problems) io.err(`${PRODUCT} ci: ${p}`);
+        io.err(`${PRODUCT} ci: nothing was written; the stages are built from .chant/op-waves/${OP_NAME}.spec.json, so where plywood.yml changed since, run '${PRODUCT} init' to write them again`);
+        return table.failed;
+      }
+      pipelineJobs = (check) => writePipelineJobs(chant, { ...input, check }, table, io);
+    }
     // plywood#192: the files written here may deliver otherwise than the committed ones, which is read before any is written.
     const change = deliveryChange(io.cwd, config.doc);
-    const renamed = replanJobChange(committedWorkflow(io.cwd, forge, output), config.doc);
-    for (const line of [...(change?.lines ?? []), ...(renamed?.lines ?? [])]) io.err(`${PRODUCT} ci: ${line}`);
+    const committed = committedWorkflow(io.cwd, forge, output);
+    const renamed = replanJobChange(committed, config.doc, forge);
+    const member = rootMember(io.cwd);
+    const rule = ruleChange(committed, config.doc, member);
+    for (const line of [...(change?.lines ?? []), ...(renamed?.lines ?? []), ...(rule ? [rule] : [])]) io.err(`${PRODUCT} ci: ${line}`);
     if (checkOnly) {
-      if (!promoted) {
+      if (!pipelineJobs) {
         io.err(`${PRODUCT} ci --check: plywood.yml sets no promotion, so there is no .chant/pipeline.ts to check`);
+        if (json) io.out(jsonLine("ci", table.done, { check: true, promotion: false }));
         return table.done;
       }
-      return pipelineJobs(true);
+      const code = await pipelineJobs(true);
+      if (json) io.out(jsonLine("ci", code, { check: true, promotion: true, ...(code === table.done ? {} : { error: reason }) }));
+      return code;
     }
     const summary = {
       forge,
@@ -441,6 +487,9 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       ...(jobs.waves && !jobs.record ? { waves: { specFile: jobs.waves.specFile, jobs: jobs.waves.jobs.map((j) => j.command.join(" ")) } } : {}),
       ...(controlled.repo !== undefined ? { control: controlled.repo } : {}),
       ...(change ? { delivery: { from: change.from, to: change.to } } : {}),
+      notices,
+      ...(moved.length ? { moved } : {}),
+      ...(rule ? { requiredStatus: requiredStatus(config.doc, member) } : {}),
       ...(renamed ? { jobNames: { from: renamed.from, to: renamed.to } } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };
@@ -462,7 +511,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     if (dryRun) return table.done;
     /** The workflow files beside the pull request's. */
     const others = async (): Promise<number> => {
-      const wavesCode = promoted
+      const wavesCode = pipelineJobs
         ? await pipelineJobs(false)
         : waveJobs
           ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...mergeJobsOf(plan), ...noteScheduleOf(plan), ...recordPlansLogin(waveIdentity, waveJobs.spec) })
@@ -487,21 +536,38 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
       await (await import("./delivery-jobs")).writeDeliveryJobs(forge, config.doc, io);
       return table.done;
     };
+    let fields: object = {};
     const pullRequest = async (): Promise<number> => {
       const written = await writeWorkflow({ root: io.cwd, forge, env, output, options: withWrittenWaves(plan.options, waveJobs?.spec) });
       const code = written.status === "failed" ? table.failed : table.done;
       if (!json && written.kept.length) io.err(`  kept your own: ${written.kept.join(", ")}`);
       if (written.root?.notice) io.err(written.root.notice);
-      if (json) io.out(jsonLine("ci", code, { dryRun, ...summary, status: written.status, kept: written.kept, ...(written.root ? { root: written.root } : {}) }));
+      fields = { status: written.status, kept: written.kept, ...(written.root ? { root: written.root } : {}) };
       if (code !== table.done) io.err(`${PRODUCT} ci: chant's generator wrote no ${output}, and any file there before is as it was: ${written.error}`);
       return code;
     };
     // GitLab's root file admits the pipelines of the files it includes, so it is written after them.
     const steps = forge === "gitlab" ? [others, pullRequest] : [pullRequest, others];
-    for (const step of steps) {
-      const code = await step();
-      if (code !== table.done) return code;
+    const restore = rememberFiles(io.cwd, [output]);
+    const undo = (): void => {
+      if (restore()) io.err(`${PRODUCT} ci: the run failed, so every file is as it was before it`);
+    };
+    try {
+      for (const step of steps) {
+        const code = await step();
+        if (code !== table.done) {
+          const error = reason || `a generator exited ${code}`;
+          undo();
+          if (json) io.out(jsonLine("ci", code, { error, notices }));
+          return code;
+        }
+      }
+    } catch (e) {
+      undo();
+      throw e;
     }
+    // Printed once every file is written, so the object speaks for all of them.
+    if (json) io.out(jsonLine("ci", table.done, { dryRun, ...summary, ...fields }));
     return table.done;
   });
 }
@@ -617,16 +683,7 @@ export function workflowPlan(
       // previews; an update of a review stack runs to its end.
       ...(forge === "forgejo" ? { concurrency: { cancelInProgress: !reviewStacks } } : {}),
     },
-    ...(member !== undefined
-      ? {
-          header: [
-            // chant's marker, read by code; the two lines after it are for the reader.
-            `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`,
-            "# This file is yours, generated from plywood.yml.",
-            "# The next `plywood ci` rewrites the generated jobs, so change plywood.yml and keep jobs of your own beside them.",
-          ],
-        }
-      : {}),
+    header: workflowHeader(),
     ...(shape.waves ? { waves, applyStatus: true } : {}),
     ...(shape.locks ? { locks: shape.locks } : {}),
     // chant#4607, chant#4636, chant#5399: an update before merge asks apply.requires, merges after it under
@@ -667,6 +724,8 @@ export function workflowPlan(
   const { image: _image, beforeScript: _lines, header: _header, ...asked } = options;
   // Under apply.when: release chant names the waves' spec for the pipeline, and no job of this workflow runs them.
   const jobs = chant.productPipelineJobs(forge, env, { ...asked, ...(shape.fromRelease && waves ? { waves, applyMode: "release" as const } : {}) });
+  const exposed = reviewExposure(doc, forge);
+  if (exposed) notes.push(exposed);
   return { jobs, words, options: promotionOf(doc) && shape.waves ? withoutWaves(options, jobsWanted) : options, notes };
 }
 

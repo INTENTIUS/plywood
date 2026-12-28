@@ -15,8 +15,7 @@
  * nothing chant or plywood guards: the pipelines, plywood.yml and the policy
  * directory. `comment_allow.commit` limits who may ask.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ProductPipelineOptions } from "@intentius/chant/product/api";
 import { agentGuarded, agentOpSpec, OP_OUTPUT_DIR, writeIfChanged } from "./agent-jobs";
 import type { ChantProduct, ForgeKind } from "./chant-product";
@@ -25,6 +24,7 @@ import { commitOf } from "./config/drift";
 import type { RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import type { StageIo } from "./stages";
+import { generatedFor, headedFor, readerLines } from "./generated-files";
 import { COMMIT_COMMAND, COMMIT_WORD, PRODUCT, type ProductWordsInput } from "./words";
 
 /** The commit job's Op name: its workflow, its jobs and its runs on the ledger. */
@@ -53,7 +53,7 @@ function commitWords(words: ProductWordsInput): ProductWordsInput {
 /** The commit job's Op file. Its workflow runs chant's commit jobs under this Op's name, and chant's generator needs the Op to exist. */
 export function commitOpFile(): string {
   return [
-    `// Written by '${PRODUCT} ci' from plywood.yml's respond.commit, and written again on each run: edit plywood.yml, not this file.`,
+    ...readerLines("//", "Ops"),
     `// The workflow answers /${PRODUCT} ${COMMIT_WORD} under this Op's name and records its runs under ${COMMIT_OP}.`,
     `// chant's generator needs the Op to exist. The commit and push jobs are chant's and do not run this phase.`,
     `import { Op, phase, shell } from "@intentius/chant/op";`,
@@ -71,11 +71,7 @@ export function commitOpFile(): string {
 
 /** The generated files of the commit job at `cwd`, from chant's first line, which names the spec. */
 function commitFiles(cwd: string, forge: ForgeKind): string[] {
-  const dir = join(cwd, OP_OUTPUT_DIR[forge]);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => /\.ya?ml$/.test(f) && (readFileSync(join(dir, f), "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${COMMIT_SPEC_FILE}`))
-    .map((f) => join(OP_OUTPUT_DIR[forge], f).replace(/^\.\//, ""));
+  return generatedFor(join(cwd, OP_OUTPUT_DIR[forge]), COMMIT_SPEC_FILE).map((f) => join(OP_OUTPUT_DIR[forge], basename(f)));
 }
 
 /** The commit job's files, for `plywood ci`: written with respond.commit true, and named for removal when it is no longer. */
@@ -100,6 +96,7 @@ export async function writeCommitJobs(chant: ChantProduct, forge: ForgeKind, env
   if (writeIfChanged(io.cwd, COMMIT_SPEC_FILE, JSON.stringify(agentOpSpec(spec, doc, forge), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${COMMIT_SPEC_FILE}`);
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", COMMIT_SPEC_FILE, "--output", OP_OUTPUT_DIR[forge]], forCommit);
   if (code !== table.done) return code;
+  headedFor(join(io.cwd, OP_OUTPUT_DIR[forge]), COMMIT_SPEC_FILE);
   for (const f of commitFiles(io.cwd, forge)) io.err(`${PRODUCT} ci: commit jobs at ${f}, answering /${PRODUCT} ${COMMIT_WORD} with a commit of what '${FORMAT_COMMAND.join(" ")}' changes`);
   io.err(`${PRODUCT} ci: the push job pushes with ${COMMIT_TOKEN}; set it from a secret holding a user's or app's token for this repository alone`);
   if (forge === "gitlab") {

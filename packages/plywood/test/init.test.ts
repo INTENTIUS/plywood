@@ -208,7 +208,7 @@ describe("golden files", () => {
       name: expect.any(String),
       schema: 1,
       members: [{ name: "shop", dir: "infra", kind: "pulumi" }],
-      pins: [{ package: "@intentius/chant-lexicon-pulumi", version: "0.125.1" }],
+      pins: [{ package: "@intentius/chant-lexicon-pulumi", version: "0.126.0" }],
       ci: { workflow: "trunk-curated+apply-on-merge", locks: "apply" },
     });
     const components = readFileSync(join(root, "plywood.component.ts"), "utf8");
@@ -270,7 +270,7 @@ describe("golden files", () => {
   it.each<[string, string, string | undefined, object]>([
     ["the pull request's approval under apply.approval: pull-request, as before the key", "apply: { when: merge, approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
     ["the approval plywood.yml names under per-wave", "approval: sealed\n", "sealed", { preview: true }],
-    ["the pull request's approval where approval is named too", "approval: sealed\napply: { approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
+    ["the pull request's approval where approval is named too", "approval: ledger\napply: { approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
   ])("gives each wave %s", async (_what, yml, approval, approvals) => {
     setChantProductForTests(fakeChant().api);
     const root = repo("git@github.com:acme/shop.git", ONE_PROJECT);
@@ -334,10 +334,10 @@ describe("a new repository's delivery (plywood#192)", () => {
     ["github", "git@github.com:acme/shop.git", ".github/workflows/", ".yml"],
     ["forgejo", "https://codeberg.org/acme/shop.git", ".forgejo/workflows/", ".yml"],
     ["gitlab", "https://gitlab.com/acme/shop.git", "", ".gitlab-ci.yml"],
-  ])("is by release on %s: init writes the order it read, the release and promote workflows, and no wave on merge", async (_forge, remote, dir, ext) => {
+  ])("is by release on %s: init writes the order it read, the release and promote workflows, and no wave on merge", async (forge, remote, dir, ext) => {
     const { root, r, yml, notes, has } = await init(ONE_PROJECT, {}, remote);
     expect(r.ok, notes).toBe(true);
-    expect(yml).toBe(plywoodYml({ apply: { when: "release" }, promotion: ["dev", "staging", "prod"], replan_job: "replan" }));
+    expect(yml).toBe(plywoodYml({ apply: { when: "release" }, promotion: ["dev", "staging", "prod"], ...(forge === "gitlab" ? {} : { replan_job: "replan" }) }));
     expect(notes).toContain("promotion is dev, staging, prod, the order init read from the stacks' names");
     expect([has(`${dir}plywood-release${ext}`), has(`${dir}plywood-promote${ext}`), has(`${dir}plywood-dev${ext}`), has(`${dir}pulumi-up${ext}`)]).toEqual([true, true, false, false]);
     expect(readFileSync(join(root, `${dir}plywood-promote${ext}`), "utf8")).toContain("promote-dev:");

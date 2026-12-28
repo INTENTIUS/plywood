@@ -24,7 +24,7 @@ The note gives the risk, and any mismatch between the stated intent and the prev
 
 Store the key as a secret (GitHub and Forgejo) or a CI/CD variable (GitLab) named `ANTHROPIC_API_KEY`, or under the name `key_secret` gives. Leave it out of [`pass.secrets`](/plywood/reference/config/), because a secret listed there also reaches the plan, drift and wave steps, which run your programs. `plywood config check` warns when the review agent's key is listed there.
 
-GitLab gives a CI/CD variable to every job of a pipeline. Each generated job that runs the pull request's code unsets the model keys of the review, the agent and the refused-wave summary before that code starts. A protected CI/CD variable is the stronger control. `plywood-review-model` runs in the merge request's pipeline, so give the review a key of its own that is not protected.
+On GitLab, scope the review's key to the environment `plywood-model`, which the job that runs the model names. That job is in the merge request's pipeline, so leave the variable unprotected. Anyone who can push a branch can then read it. Give the review a key of its own with a spending limit. [Scope the variables on GitLab](/plywood/guides/add-to-a-repo/#scope-the-variables-on-gitlab) lists the others.
 
 `review: true` is the earlier spelling, and still works. Four more keys go beside `agent`:
 

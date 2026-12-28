@@ -42,11 +42,12 @@ import { checkConfig, CONFIG_NAMES, findConfig, loadConfig, parseConfig, type Ra
 import { applyWhenOf } from "./config/apply";
 import { controlOf } from "./config/control";
 import { readVocabulary } from "./config/vocabulary";
-import { FORGES } from "./config/routing";
 import { isObject } from "./config/types";
 import type { ExitTable } from "./exit-codes";
-import { repoName } from "./init/detect";
+import { pickForge } from "./forge";
+import { repoName, repoRoot } from "./init/detect";
 import type { ForgeKind, ProductPipelineJobs } from "./chant-product";
+import { sayBeforeWriting } from "./moved-defaults";
 import { positionals, takeFlag, usage, type StageIo } from "./stages";
 import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
@@ -239,11 +240,15 @@ async function controlInit(chant: CiControlModule, args: string[], emit: Emit, t
   const extra = forgeFlag.rest.filter((a) => a !== "--dry-run");
   if (extra.length) return usage(`control init does not take ${extra.join(" ")}`, table, io);
   const dryRun = forgeFlag.rest.includes("--dry-run");
-  const forge = (forgeFlag.value ?? "github") as ForgeKind;
-  if (!(FORGES as readonly string[]).includes(forge)) return usage(`--forge ${forge} is not one of ${FORGES.join(", ")}`, table, io);
+  // A control repo needs no plywood.yml, so the remote is what names its forge.
+  const root = repoRoot(io.cwd);
+  const picked = pickForge(root, {}, forgeFlag.value);
+  if ("error" in picked) return usage(picked.error, table, io);
+  const forge = picked.kind;
+  io.err(`${PRODUCT} control init: forge ${forge} (${picked.because})`);
   const generate = await forgeControlPipeline(forge);
   const file = generate({ words: PRODUCT_WORDS });
-  const path = join(io.cwd, file.path);
+  const path = join(root, file.path);
   const before = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   const status = before === file.content ? "unchanged" : "written";
   if (!dryRun && status === "written") {
@@ -361,14 +366,19 @@ export function controlledConfigText(existing: string | undefined, settings: Set
   );
 }
 
-/** reconcile's generator: the repository's plywood.yml from its entry, then plywood init over it. */
-export function controlGenerator(table: ExitTable, env: NodeJS.ProcessEnv): (dir: string, target: ReconcileTarget) => Promise<ControlFileChange[]> {
+/** reconcile's generator: the repository's plywood.yml from its entry, then plywood init over it. `say` takes what init says before it writes, with the project's name. */
+export function controlGenerator(table: ExitTable, env: NodeJS.ProcessEnv, say: (line: string) => void = () => {}): (dir: string, target: ReconcileTarget) => Promise<ControlFileChange[]> {
   return async (dir, target) => {
     const name = CONFIG_NAMES.find((n) => existsSync(join(dir, n))) ?? "plywood.yml";
     const path = join(dir, name);
     const existing = existsSync(path) ? readFileSync(path, "utf8") : undefined;
     const text = controlledConfigText(existing, target.settings);
     const changes: ControlFileChange[] = [];
+    if (existing !== undefined) {
+      const config = parseConfig(text ?? existing, path);
+      const picked = pickForge(dir, config.doc);
+      if (!("error" in picked)) for (const n of (await sayBeforeWriting(config, { root: dir, forge: picked.kind, env }, () => {})).notices) say(`${n} (project: ${target.key})`);
+    }
     if (text !== undefined) {
       changes.push({ path: name, status: existing === undefined ? "created" : "updated" });
       if (!target.dryRun) writeFileSync(path, text);
@@ -395,15 +405,20 @@ async function controlReconcile(chant: CiControlModule, args: string[], emit: Em
   const entries = await chant.readControlEntries(chant.gitControlLedger({ cwd: io.cwd }), { validate: validateControlSettings });
   const { defaults, projects } = chant.controlConfig(entries);
   const list = Object.entries(projects).map(([key, own]) => ({ key, settings: projectSettings(defaults, own) }));
+  const notices: string[] = [];
+  const say = (line: string): void => {
+    notices.push(line);
+    io.err(line);
+  };
   const outcomes = await chant.reconcileProjects(list, {
     mode,
     words: PRODUCT_WORDS,
-    generate: controlGenerator(table, io.env),
+    generate: controlGenerator(table, io.env, say),
     env: io.env,
     ...(projectFlag.value ? { project: projectFlag.value } : {}),
   });
   const failed = outcomes.some((o) => o.status === "failed");
   const code = failed ? table.failed : table.done;
-  emit(code, { mode, outcomes }, chant.describeReconcile(outcomes, mode).split("\n"));
+  emit(code, { mode, outcomes, notices }, chant.describeReconcile(outcomes, mode).split("\n"));
   return code;
 }

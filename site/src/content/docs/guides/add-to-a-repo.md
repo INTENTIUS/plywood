@@ -23,6 +23,8 @@ It also writes `chant.workspace.json`, `chant.config.ts`, `plywood.component.ts`
 
 The pipeline is chant's [pull request CI](https://intentius.io/chant/guide/pull-request-ci/) with plywood's words on its notes, statuses and comments.
 
+The top of each generated file says that it is yours. It also names the command that generates it. Keep jobs of your own in a file beside it. Jobs you add to the pull request workflow stay through each `plywood ci`.
+
 ## Options
 
 | Flag | Effect |
@@ -53,7 +55,7 @@ Each environment's own gate also asks before a release enters it, unless its `ga
 | GitLab | `.gitlab/plywood.yml` | `plywood/preview` external status |
 | Forgejo | `.forgejo/workflows/plywood.yml` | `plywood/preview` commit status |
 
-Make `plywood/preview` a required status on the default branch, or `chant/ref-gate` when `plywood.yml` has `evidence` ([Sign the checks](/plywood/guides/sign-checks/)). [plywood.yml](/plywood/reference/config/) lists every key.
+A project at the root of its repository adds its name to the status, as in `plywood/preview/shop`. `plywood init` and `plywood config check` print the exact one. Make it a required status on the default branch, or `chant/ref-gate` when `plywood.yml` has `evidence` ([Sign the checks](/plywood/guides/sign-checks/)). [plywood.yml](/plywood/reference/config/) lists every key.
 
 ## The root file on GitLab
 
@@ -93,4 +95,35 @@ Each run reads the merge requests updated in the last day and their notes. It ig
 
 The job calls GitLab's API with `CHANT_GITLAB_TOKEN`, or `GITLAB_TOKEN` when that is unset; the job token cannot list notes or start pipelines. Add a project access token with the `api` scope and a role that may run pipelines on the default branch as a masked, protected CI/CD variable named `CHANT_GITLAB_TOKEN`. The scheduled job runs on a protected branch and sees the variable. A merge request pipeline does not.
 
-With `agent.comment: true`, the job also starts the agent when it reads `/plywood agent <ask>`. The note's author is the requester. An edited note gets a refusal, so write a new note to ask again. You can start the agent by hand too, from Build, Pipelines, New pipeline. Pick the default branch. Set `CHANT_AGENT_PR` to the merge request's number and `CHANT_AGENT_ASK` to the ask. You are then the requester. Pushes use `CHANT_FORGE_TOKEN`, or the variable `agent.token_env` names. Give it a project access token with the `api` scope, and limit the variable to the environment of the push job, `*-plywood-agent-push`.
+A change's code runs in its own merge request pipeline, which `CHANT_FORGE_TOKEN` starts. Add this CI/CD variable, protected and masked, with a token of the `api` scope. Its user may start one and play the manual jobs in it:
+
+| Comment | Starts |
+|---|---|
+| `/plywood preview` | every job of a new one |
+| `/plywood up`, with `apply.when: pull-request` | the manual job `<member>-apply-plan-run` |
+| `/plywood fmt`, with `respond.commit` | the manual job `<member>-plywood-fmt-run` |
+
+A branch keeps the CI files it was opened with. Rebase the open ones once those files change.
+
+With `agent.comment: true`, the job also starts the agent when it reads `/plywood agent <ask>`. The note's author is the requester. An edited note gets a refusal, so write a new note to ask again. You can start the agent by hand too, from Build, Pipelines, New pipeline. Pick the default branch. Set `CHANT_AGENT_PR` to the merge request's number and `CHANT_AGENT_ASK` to the ask. You are then the requester. Pushes use `CHANT_FORGE_TOKEN`, or the variable `agent.token_env` names. Give it a project access token with the `api` scope.
+
+## Scope the variables on GitLab
+
+GitLab gives a CI/CD variable to every job its environment scope matches. Protect and mask each variable, and scope it to the environment of the jobs that read it. `plywood ci` prints the list for your `plywood.yml`:
+
+| Variable | Environment scope |
+|---|---|
+| `CHANT_FORGE_TOKEN` | `plywood-forge`. Also each environment under `forge_environments` for updates after the merge, the environment of a job that starts a machine after the merge, and `*-agent-push` for an agent without `agent.token_env` |
+| `CHANT_GITLAB_TOKEN`, the merge token, the control repository's tokens | `plywood-forge` |
+| the secrets that start a machine, `CHANT_GIT_TOKEN` | the environment of the job that starts it: the wave's under `forge_environments`, else `plywood-apply`. For a promote, `<environment>-apply` |
+| the relay key | `plywood-forge`, and each environment of a job that updates after the merge |
+| the variable `agent.token_env` names | `*-agent-push` |
+| `PLYWOOD_COMMIT_TOKEN` | `*plywood-fmt-push` |
+| the variable `evidence.runner_key_secret` names | `chant-evidence` |
+| the agent's model key | `plywood-model` |
+| the key of the refused-wave summary | `plywood-model` for updates before the merge. For updates after it, `plywood-forge` and each environment under `forge_environments` |
+| the review's model key | `plywood-model`, and left unprotected, since its job runs in the merge request's pipeline |
+
+Add a variable once for each of its scopes. The update before a merge and the agent run a merge request's code in a pipeline of the default branch. Each stops with exit 9 when one of the forge tokens, or a key it has no use for, reaches it. Scope the variables you list under `pass` yourself.
+
+`npx plywood forge check` finds each of the project's variables that is unprotected or scoped to every environment. The review's key is left out of that check.

@@ -17,7 +17,7 @@
  * plywood renders `ci.identity` from plywood.yml, chant's
  * `resolveCloudIdentity` gives each workspace member's trades, and
  * `pipelineContract` turns them into the jobs plywood's pipeline runs, named
- * in plywood's words (`plywood/preview/<member>` is the required status).
+ * in plywood's words.
  * Every request is a read. plywood keeps no copy of the check.
  */
 import type { JobSettings } from "./config/jobs";
@@ -28,7 +28,7 @@ import { resolveCloudIdentity, targetGlobMatch, type CloudIdentityDeclaration } 
 import type { ForgeCheckContract, ForgeCheckRepository } from "@intentius/chant/forge-check";
 import { forgeOfCheckout } from "@intentius/chant/forge-remote";
 import { isOneRunner, toChantSettings, type ChantRunner } from "./chant-config";
-import { chantIdentityOf, IDENTITY_CLOUDS, pulumiCloudOf, stackIdentities, type IdentityCloud } from "./config/identity";
+import { chantIdentityOf, IDENTITY_CLOUDS, identityClouds, pulumiCloudOf, stackIdentities, type IdentityCloud } from "./config/identity";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
 import { stacksOf } from "./config/stacks";
 import type { ExitTable } from "./exit-codes";
@@ -37,8 +37,13 @@ import { CLOUD_NAMES, NO_IDENTITY, PRODUCT, PRODUCT_WORDS } from "./words";
 import type { ContractPipeline, ContractTrust, ForgeCheckModule, ForgeCheckResult, ForgeTarget } from "@intentius/chant/product/api";
 import type { ForgeKind } from "./chant-product";
 import { identityJobs, withStackJobs, type IdentityJobsInput, type JobTokens } from "./identity-jobs";
-import { jsonLine } from "./envelope";
-import { loadRuntimeIdentity, runtimeLines, type RuntimeIdentity } from "./runtime-identity";
+import { jsonLine, jsonObject } from "./envelope";
+import { applyWhenOf } from "./config/apply";
+import { EARLIER_CHECK, requiredStatus, rootMember, ruleRequiringEarlier } from "./required-check";
+import { protectedSecrets } from "./merge-request-jobs";
+import { startSecretPlaces } from "./start-environments";
+import { loadRuntimeIdentity,runtimeLines, type RuntimeIdentity } from "./runtime-identity";
+import { UP_TRUST_KEY, upTrustOf } from "./up-trust";
 
 export interface StackIdentityRow {
   stack: string;
@@ -107,6 +112,17 @@ function printedTarget(config: PlywoodConfig, root: string, flags: { forge?: For
   return { forge, repository: { host: origin?.host ?? PUBLIC_HOSTS[forge], path: flags.repo ?? origin?.repo ?? "<owner>/<repo>", defaultBranch: flags.branch ?? "main" } };
 }
 
+const contractFor = async (config: PlywoodConfig, root: string, env: string, { forge, repository }: PrintedTarget, runtime?: RuntimeIdentity): Promise<ForgeCheckContract> =>
+  identityContract(await chantForgeCheck(), await import("@intentius/chant/forge-check"), { config, root, env, forge, repository, ...(runtime ? { runtime } : {}) });
+
+/** The contract for plywood.yml at `root` in one environment, for src/up-trust.ts; undefined with neither an `identity` nor a secret that starts a machine, or no forge to name a token of. */
+export async function trustContract(config: PlywoodConfig, root: string, environment: string, forge: ForgeKind | undefined, env: NodeJS.ProcessEnv): Promise<ForgeCheckContract | undefined> {
+  const target = printedTarget(config, root, forge ? { forge } : {});
+  if (!target || (identityClouds(config.doc).length === 0 && startSecretPlaces(config.doc, target.forge).length === 0)) return undefined;
+  const runtime = (await loadRuntimeIdentity(config.doc, root, env, environment))?.(target.repository, target.forge);
+  return contractFor(config, root, environment, target, runtime);
+}
+
 /**
  * The trust each cloud must hold for the jobs that log in, from the contract
  * `forge check` compares the live clouds with, for `target`
@@ -117,11 +133,18 @@ export async function identityTrust(config: PlywoodConfig, root: string, env: st
   const identity = toChantSettings(config).ci.identity;
   if (!target || (!identity && !runtime)) return undefined;
   const { forge, repository } = target;
-  const contract = identityContract(await chantForgeCheck(), await import("@intentius/chant/forge-check"), { config, root, env, forge, repository, ...(runtime ? { runtime } : {}) });
+  const contract = await contractFor(config, root, env, target, runtime);
   const { contractTrust } = await import("@intentius/chant/product/trust-policy");
   const trust = contractTrust(contract);
   if (!identity && [trust.aws, trust.gcp, trust.azure, trust.pulumi].every((t) => t.length === 0)) return undefined;
   return { forge, repository, ...trust, placeholders: [...(repository.host.includes("<") ? ["host"] : []), ...trust.placeholders] };
+}
+
+/** On github.com, the other form a subject has. The trust is printed offline with the repository's name, and `forge check` reads which form it has. */
+function numberedSubject({ forge, repository: { host, path } }: PrintedTarget): string | undefined {
+  if (forge !== "github" || host.toLowerCase() !== "github.com") return undefined;
+  const [owner, name] = path.split("/");
+  return `the trust names repo:${path}. A repository created, renamed or transferred after 2026-07-15 has repo:${owner}@<owner-id>/${name}@<repo-id> in its tokens, so write that in its place. 'gh api repos/${path}/actions/oidc/customization/sub --jq .sub_claim_prefix' prints the form this repository has`;
 }
 
 /** The text lines for a trust: per identity, the jobs it admits and the policy, condition, credentials or grants to set. */
@@ -131,7 +154,7 @@ export function trustLines(t: PrintedTrust): string[] {
     lines.push(`    ${CLOUD_NAMES[cloud]} ${id}`, `      jobs  ${jobs.join(", ")}`, ...body.map((l) => `      ${l}`));
   };
   for (const a of t.aws) entry("aws", a.role, a.jobs, ["trust policy", ...JSON.stringify(JSON.parse(a.policy), null, 2).split("\n")]);
-  for (const g of t.gcp) entry("gcp", g.provider, g.jobs, [`audience  ${g.audiences.join(", ")}`, `attribute condition  ${g.condition}`]);
+  for (const g of t.gcp) entry("gcp", g.provider, g.jobs, [`audience  ${g.audiences.join(", ")}`, ...Object.entries(g.mapping).map(([k, v]) => `attribute mapping  ${k} = ${v}`), `attribute condition  ${g.condition}`, ...g.bindings.map((b) => `${b.serviceAccount}  roles/iam.workloadIdentityUser to ${b.members.join(", ")} alone`)]);
   for (const z of t.azure) {
     entry("azure", z.clientId, z.jobs, z.credentials.map((c) => `federated credential  issuer ${c.issuer}, ${c.subject === null ? `expression ${c.expression}` : `subject ${c.subject}`}, audience ${c.audiences.join(", ")}`));
   }
@@ -181,6 +204,8 @@ export async function configIdentities(args: string[], json: boolean, table: Exi
   if (json) io.out(jsonLine("config identities", table.done, { file: path, env: environment, identity, stacks: rows, trust: trust ?? null, ...(runtime ? { runtime } : {}) }));
   else for (const line of [...identityLines(config, environment, rows), ...(runtime ? runtimeLines(runtime) : []), ...(trust ? trustLines(trust) : [])]) io.out(line);
   if (runtime?.problem) io.err(`${PRODUCT} config identities: ${runtime.problem}, so parts of the machine's identity are placeholders`);
+  const numbered = trust && numberedSubject(trust);
+  if (numbered) io.err(`${PRODUCT} config identities: ${numbered}`);
   if ((identity || runtimeOf) && !target) io.err(`${PRODUCT} config identities: cannot tell the forge, so no trust is printed; pass --forge github|gitlab|forgejo`);
   if (trust && Object.keys(stacksOf(config.doc)).length === 0 && toChantSettings(config).pipeline.jobs?.environments.length) {
     io.err(`${PRODUCT} config identities: ${path} lists no stacks, so the trust names no job in a forge environment`);
@@ -271,12 +296,19 @@ function identityContract(
     ...(i.runtime ? { runtime: i.runtime } : {}),
   };
   const own = identityJobs(input, tokens);
+  const pipelines = contractPipelines(fc, cloud, i.env, workspaceMembers(i.root), settings.pipeline.runner, settings.pipeline.jobs);
   const contract = fc.pipelineContract({
     forge: i.forge,
     repository: i.repository,
-    pipelines: contractPipelines(fc, cloud, i.env, workspaceMembers(i.root), settings.pipeline.runner, settings.pipeline.jobs),
+    pipelines,
+    // chant would name a status per pipeline, and the pull request jobs post one, of the root's member or of none. Without identity there is no pipeline, and an update before merge has the branch rule read all the same (src/required-check.ts).
+    requiredStatuses: (pipelines.length > 0 || applyWhenOf(i.config.doc) === "pull-request") && !i.refGateStatus ? [requiredStatus(i.config.doc, rootMember(i.root))] : [],
     jobs: own,
     words: PRODUCT_WORDS,
+    // The secrets that start a machine, each for the applying job's environment alone.
+    startSecrets: startSecretPlaces(i.config.doc, i.forge),
+    // Each secret plywood.yml names, compared with the project's CI/CD variables: protected, and scoped to an environment.
+    ...(i.forge === "gitlab" ? { gitlabSecrets: protectedSecrets(i.config.doc) } : {}),
     ...(i.refGateStatus ? { refGateStatus: i.refGateStatus } : {}),
   });
   return withStackJobs(contract, input, own);
@@ -364,6 +396,9 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
       words: PRODUCT_WORDS,
       file: path,
       ...(requireClouds ? { requireClouds: true } : {}),
+      // A row that fails until plywood.yml confirms the up identities' trust, and one for each identity two stages share.
+      applyTrust: upTrustOf(config.doc),
+      applyTrustKey: UP_TRUST_KEY,
       contract: (live) => {
         const defaultBranch = flags["--default-branch"] ?? live.defaultBranch ?? "main";
         const gate = refGate?.refGateStatusFor(dirname(path), defaultBranch);
@@ -395,8 +430,16 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   const result: ForgeCheckResult = uncompared.length
     ? { ...read, rows: [...read.rows, ...uncompared], counts: { ...read.counts, "not-checked": read.counts["not-checked"] + uncompared.length }, ok: read.ok && !requireClouds }
     : read;
-  if (json) io.out(JSON.stringify(result));
+  const branch = ruleRequiringEarlier(result.rows);
+  const change = branch === undefined ? undefined : { branch, from: EARLIER_CHECK, to: requiredStatus(config.doc, rootMember(dirname(path))) };
+  // The envelope's `schema` is chant's number for every command, and its ok the exit code's, which is this result's. The result's own schema, `plywood.forge-check/v1`, is under `results`.
+  const { schema, ok: _ok, ...fields } = result;
+  if (json) {
+    const said = jsonObject("forge check", fc.forgeCheckExit(result), { ...fields, ...(change ? { requiredStatus: change } : {}) });
+    io.out(JSON.stringify({ ...said, results: { schema, ...(said.results as object) } }));
+  }
   else io.out(fc.describeForgeCheck(result));
+  if (change) io.err(`${PRODUCT} forge check: the branch rule on ${change.branch} requires the check ${change.from}, which an update before merge no longer reports on a pull request; require ${change.to} in its place`);
   if (!cloud && !runtimeOf) io.err(`${PRODUCT} forge check: ${path} sets no identity, so no trust was checked`);
   else if (cloud && !covered) io.err(`${PRODUCT} forge check: no identity rule covers environment ${env}, so no trust was checked`);
   return fc.forgeCheckExit(result);

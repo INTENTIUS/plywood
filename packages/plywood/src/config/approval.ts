@@ -30,8 +30,8 @@
  */
 import type { OpWavesInvolved } from "@intentius/chant/op";
 import { opWavesInvolvedProblems } from "@intentius/chant/op/op-waves";
-import { mergeApprovalOf } from "./apply";
-import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
+import { applyWhenOf, mergeApprovalOf } from "./apply";
+import { error, isObject, oneOf, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantApprovalSource, ChantGatePolicy, ChantQuorumNode, ChantQuorumRule } from "../chant-config";
 
 export const GATES = ["always", "on-destructive", "never"] as const;
@@ -135,6 +135,8 @@ export function approvalOf(doc: RawConfig): ChantApprovalSource {
 }
 
 export function gateOf(doc: RawConfig): ChantGatePolicy {
+  // The gate of an update before merge asks for an approval of every plan that changes something, whatever `gate` says.
+  if (applyWhenOf(doc) === "pull-request") return "always";
   return typeof doc.gate === "string" && (GATES as readonly string[]).includes(doc.gate) ? (doc.gate as ChantGatePolicy) : DEFAULT_GATE;
 }
 
@@ -222,6 +224,28 @@ function involvedProblems(doc: RawConfig): ConfigProblem[] {
   return out;
 }
 
+/**
+ * The settings an approval of the pull request does not keep. Before a merge
+ * chant asks its gate for one ledger approval, signed for `sealed`
+ * (src/sealed-gate.ts), and counts by no rule and no review. Under
+ * `apply.approval: pull-request` a wave takes the pull request's ledger
+ * approval, judged by the rules and by no signature or review.
+ */
+function pullRequestApprovalProblems(doc: RawConfig): ConfigProblem[] {
+  if (applyWhenOf(doc) === "pull-request") {
+    const own = Object.entries(isObject(doc.stacks) ? doc.stacks : {}).filter(([, s]) => isObject(s) && s.gate !== undefined && s.gate !== "always").map(([stack]) => `stacks.${stack}.gate`);
+    return [
+      ...[...(doc.gate !== undefined && doc.gate !== "always" ? ["gate"] : []), ...own].map((key) => warning(key, "is for the waves a merge runs. With apply.when: pull-request every update that changes something waits for one approval of its plan; set gate: always, or leave it out")),
+      ...(doc.approval === "pr-review" ? [error("approval", "is pr-review, which goes with the waves a merge runs, and apply.when: pull-request updates before the merge on an approval of the plan. Set approval to ledger or sealed, or set apply.when: merge")] : []),
+      ...(doc.approval_rules !== undefined ? [error("approval_rules", "count the approvers of a merge's waves and of a release, and apply.when: pull-request updates before the merge on one approval of the plan. Drop approval_rules, or set apply.when to merge or release")] : []),
+    ];
+  }
+  if (applyWhenOf(doc) !== "merge" || mergeApprovalOf(doc) !== "pull-request") return [];
+  if (doc.approval === "sealed" || doc.approval === "pr-review") return [error("approval", `is ${doc.approval}, which each wave asks of an approval of its own plan, and apply.approval: pull-request takes the pull request's ledger approval instead. Set apply.approval: per-wave to keep ${doc.approval}, or approval: ledger`)];
+  if (doc.approval_rules !== undefined && doc.approval === undefined) return [error("approval_rules", "take the merged pull request's reviews when approval is left out, and apply.approval: pull-request takes the pull request's ledger approval. Set approval: ledger to judge that approval by the rules, or apply.approval: per-wave")];
+  return [];
+}
+
 export const approval: ConfigGroup = {
   name: "approval",
   keys: ["gate", "approval", "approval_rules", "approvals", "preview"],
@@ -257,6 +281,7 @@ export const approval: ConfigGroup = {
     const out: ConfigProblem[] = [...oneOf(doc.gate, GATES, "gate"), ...oneOf(doc.approval, APPROVALS, "approval")];
     if (doc.preview !== undefined && typeof doc.preview !== "boolean") out.push(error("preview", "must be true or false"));
     out.push(...involvedProblems(doc));
+    out.push(...pullRequestApprovalProblems(doc));
     const rules = doc.approval_rules;
     if (rules === undefined) return out;
     // plywood#156: a rule no approver can prove is chant's finding (chant#5349), which `plywood check` and `plywood ci` print in chant's words.

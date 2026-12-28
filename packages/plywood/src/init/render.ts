@@ -19,7 +19,8 @@ import type { GateApprovalSource, GateQuorumNode, NotifyConfig, OpWavesSpec } fr
 import type { OpWavesInvolved } from "@intentius/chant/op";
 import { isOneRunner, type ChantCiSettings, type ChantGatePolicy, type ChantRunner, type ChantRunnerSpec } from "../chant-config";
 import type { PolicyPack } from "../config/policy";
-import type { RawConfig } from "../config/types";
+import { isObject, type RawConfig } from "../config/types";
+import { readerLines } from "../generated-files";
 import { fill, template } from "../templates";
 import { OP_NAME, PR_GATE, PRODUCT } from "../words";
 import { environmentOf, slug, type DetectedProject } from "./detect";
@@ -114,9 +115,9 @@ export function stepInput(s: InitStack): Record<string, unknown> {
 export function componentsFile(stacks: readonly InitStack[], after: Readonly<Record<string, readonly string[]>> = {}, opts: { reviewSuffix?: string } = {}): string {
   const taken = new Set<string>();
   const lines = [
-    "// Written by plywood init from the stacks it found; running it again rewrites",
-    "// this file. Each stack is a chant component whose pulumi-up step previews it",
-    "// on a pull request and updates it in its wave.",
+    ...readerLines("//", "components", "init"),
+    "// Each stack is a chant component whose pulumi-up step previews it on a pull",
+    "// request and updates it in its wave.",
     "",
   ];
   for (const s of stacks) {
@@ -163,8 +164,8 @@ export function promotionComponentsFile(
 ): string {
   const taken = new Set<string>();
   const lines = [
-    "// Written by plywood init from the stacks it found and plywood.yml's promotion;",
-    "// running it again rewrites this file. Each project is a chant component whose",
+    ...readerLines("//", "components", "init"),
+    "// Each project is a chant component whose",
     "// pulumi-up step updates the stack of the environment it runs in, and a promote",
     `// waits at the release gate: ${releaseApproveLine}.`,
     "",
@@ -295,6 +296,8 @@ export interface DeclarationInput {
   name: string;
   projects: readonly DetectedProject[];
   ci: ChantCiSettings;
+  /** The gate that counts signed approvals alone, for `identity.gates` (src/sealed-gate.ts). */
+  sealedGate?: string;
   /** The pulumi lexicon's version, pinned like chant itself. */
   lexiconVersion: string;
 }
@@ -315,7 +318,7 @@ function memberName(project: DetectedProject, taken: Set<string>): string {
 /**
  * The workspace declaration: `existing` (parsed chant.workspace.json) with a
  * `pulumi` member for each project it lacks, the pulumi lexicon's pin, and
- * the `ci` keys plywood.yml sets. Every other key is kept as it is.
+ * the `ci` keys plywood.yml sets, and the gate it seals. Every other key is kept as it is.
  */
 export function workspaceDeclaration(existing: Record<string, unknown> | undefined, input: DeclarationInput): Record<string, unknown> {
   const doc: Record<string, unknown> = existing ? structuredClone(existing) : { name: input.name, schema: 1 };
@@ -332,6 +335,12 @@ export function workspaceDeclaration(existing: Record<string, unknown> | undefin
   const ci = doc.ci && typeof doc.ci === "object" && !Array.isArray(doc.ci) ? (doc.ci as Record<string, unknown>) : {};
   for (const [k, v] of Object.entries(input.ci)) if (v !== undefined) ci[k] = v;
   if (Object.keys(ci).length > 0) doc.ci = ci;
+  if (input.sealedGate !== undefined) {
+    const identity = isObject(doc.identity) ? doc.identity : {};
+    const gates = isObject(identity.gates) ? identity.gates : {};
+    // An entry already there may name a class of signers, so it stays as it is.
+    doc.identity = { ...identity, gates: { [input.sealedGate]: {}, ...gates } };
+  }
   return doc;
 }
 

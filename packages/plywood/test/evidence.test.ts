@@ -56,11 +56,11 @@ describe("plywood.yml evidence: the config", () => {
     expect(errors("evidence: oidc\n").map((p) => p.key)).toEqual(["evidence"]);
   });
 
-  it("the waves spec's options carry the runner identity, and a spec without the key is the bare spec as before", () => {
+  it("the waves spec's options carry the runner identity, and a spec without the key carries plywood's name alone", () => {
     const spec = { name: "pulumi-up", waves: [] };
-    expect(wavesSpecText(spec, {})).toBe(JSON.stringify(spec, null, 2) + "\n");
-    expect(wavesSpecText(spec, wavesEngine({}))).toBe(JSON.stringify(spec, null, 2) + "\n");
-    expect(JSON.parse(wavesSpecText(spec, wavesEngine({ evidence: { identity: "oidc" } })))).toEqual({ waves: spec, options: { evidence: { identity: "oidc" } } });
+    const words = { product: "plywood" };
+    for (const engine of [{}, wavesEngine({})]) expect(JSON.parse(wavesSpecText(spec, engine))).toEqual({ waves: spec, options: { words } });
+    expect(JSON.parse(wavesSpecText(spec, wavesEngine({ evidence: { identity: "oidc" } })))).toEqual({ waves: spec, options: { evidence: { identity: "oidc" }, words } });
     // With the engine install lines plywood hands chant, the key adds evidence beside them and changes nothing else.
     const plain = JSON.parse(wavesSpecText(spec, wavesEngine(toChantSettings(parseConfig("gate: always\n")).pipeline)));
     const keyed = JSON.parse(wavesSpecText(spec, wavesEngine(toChantSettings(parseConfig("gate: always\nevidence: { identity: oidc }\n")).pipeline)));
@@ -223,7 +223,7 @@ describe("plywood init with plywood.yml evidence", () => {
     expect(r.todo.some((t) => t.includes("no runner key or keyless identity"))).toBe(false);
     // The ref gate's status decides the update, so it is the required one.
     expect(r.todo).toContain("Make chant/ref-gate a required status on main");
-    expect(r.todo).not.toContain("Make plywood/preview a required status on main");
+    expect(r.todo).not.toContain("Make plywood/preview/shop a required status on main");
     // Run again: nothing changes.
     const again = await initIn(dir);
     expect(again.files.find((f) => f.file === TRUST_FILE)?.status).toBe("unchanged");
@@ -269,7 +269,7 @@ describe("plywood init with plywood.yml evidence", () => {
     expect(existsSync(join(dir, TRUST_FILE))).toBe(false);
     expect(r.files.some((f) => f.file === TRUST_FILE)).toBe(false);
     expect(r.todo.some((l) => l.includes("ref-gate"))).toBe(false);
-    expect(r.todo).toContain("Make plywood/preview a required status on main");
+    expect(r.todo).toContain("Make plywood/preview/shop a required status on main");
   });
 });
 

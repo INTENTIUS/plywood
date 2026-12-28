@@ -319,7 +319,7 @@ it.each(["github", "forgejo"] as const)("writes comment_allow into the jobs that
   const jobsOf = (r: { dir: string }, name: string) => (parseYAML(readFileSync(join(r.dir, FILES[forge].dir, name), "utf8")) as { jobs: Record<string, { steps: Array<{ id?: string; env?: Record<string, string> }> }> }).jobs;
   const r = await repo(forge, `${MERGE}agent: { comment: true }\ncomment_allow: { preview: [alice, "team:acme/platform"], agent: [alice] }\n`);
   expect(await r.ci()).toBe(EXIT.done);
-  const decide = jobsOf(r, "plywood.yml")["comment-preview"]!.steps.find((s) => s.id === "decide")!;
+  const decide = jobsOf(r, "plywood.yml")["comment-preview-start"]!.steps.find((s) => s.id === "decide")!;
   expect(JSON.parse(decide.env!["CHANT_COMMENT_ALLOW"]!)).toEqual({ plan: ["alice", "team:acme/platform"] });
   expect(decide.env!["CHANT_COMMENT_ALLOW_TOKEN"]).toBe("${{ secrets.PLYWOOD_TEAM_TOKEN }}");
   const agent = readFileSync(join(r.dir, FILES[forge].dir, "shop-plywood-agent.yml"), "utf8");

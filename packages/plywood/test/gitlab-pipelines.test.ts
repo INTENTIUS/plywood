@@ -91,7 +91,7 @@ describe("a repository whose merge updates its stacks", () => {
     const at = (source: string, vars: Vars = {}) => pipeline(dir, { CI_PIPELINE_SOURCE: source, ...vars });
 
     // The note poll starts the agent with the merge request and the ask.
-    expect(at("api", { CHANT_AGENT_PR: "7", CHANT_AGENT_ASK: "preview it again" })).toEqual(["shop-plywood-agent", "shop-plywood-agent-push"]);
+    expect(at("api", { CHANT_AGENT_PR: "7", CHANT_AGENT_ASK: "preview it again" })).toEqual(["shop-plywood-agent", "shop-plywood-agent-prepare", "shop-plywood-agent-push"]);
     expect(at("api", { CHANT_AGENT_PR: "x", CHANT_AGENT_ASK: "hi" })).toBeUndefined();
 
     // Each schedule runs its own job, and one that names no job runs the resume.

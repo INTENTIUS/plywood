@@ -22,6 +22,7 @@ import { EXIT } from "../src/exit-codes";
 import { chantForgeCheck, configIdentities, forgeCheck, setChantForgeCheckForTests } from "../src/identities";
 import { runInit } from "../src/init";
 import { readWavesSpec, type StageIo } from "../src/stages";
+import { withoutStartGuard } from "./start-guard";
 
 afterEach(() => {
   setChantProductForTests("reset");
@@ -118,6 +119,14 @@ describe("the key", () => {
     expect(problems(of("on: fly, secrets: [FLY_START]", "pass: { TOKEN: FLY_START }\n"))[0]!.message).toContain("name it in one place");
   });
 
+  it("refuses the variable that turns run records off, since the machine reads the decision's", () => {
+    for (const [key, settings] of [["env", "env: { CHANT_NO_RECORD: 1 }"], ["pass", "pass: [CHANT_NO_RECORD]"]] as const) {
+      const wrong = (yml: string) => checkConfig(parseConfig(yml)).filter((p) => p.severity === "error").map((p) => p.key);
+      expect(wrong(`${YML}${settings}\n${FLY}`)).toEqual([`${key}.CHANT_NO_RECORD`]);
+      expect(wrong(`${YML}${settings}\n`)).toEqual([]);
+    }
+  });
+
   it("asks for a profile per up identity, since a machine holds one", () => {
     const PROFILES = "runtime: { on: fly, profile: { shop/dev: dev, '*': prod } }";
     // Within one merge, and across the environments of a promotion.
@@ -140,12 +149,15 @@ describe("the merge's jobs", () => {
     for (const wave of ["wave-1-dev", "wave-2-prod"]) {
       const decide = jobs.get(`${wave}-decide`)!;
       expect(decide).toContain(`${ROLE}/preview`);
-      expect(decide).not.toContain("FLY_API_TOKEN");
+      expect(withoutStartGuard(decide)).not.toContain("FLY_API_TOKEN");
       const start = jobs.get(`${wave}-share-1`)!;
       expect(start).toContain("--on fly --profile prod --share 1");
       expect(start).not.toMatch(/:role\/|^\s+(id_tokens|id-token|enable-openid-connect|CHANT_CLOUD_TRADE):/m);
-      // GitLab puts each CI/CD variable in its jobs, so the job names neither token.
-      if (forge === "gitlab") expect(start).not.toMatch(/FLY_API_TOKEN|CHANT_GIT_TOKEN/);
+      // GitLab puts each CI/CD variable in its jobs, so the job names what starts the machine and leaves its git token out.
+      if (forge === "gitlab") {
+        expect(start).toMatch(/FLY_API_TOKEN: '?\$FLY_API_TOKEN'?\n/);
+        expect(start).not.toContain("CHANT_GIT_TOKEN");
+      }
       else expect(start).toMatch(/FLY_API_TOKEN: '\$\{\{ secrets\.FLY_API_TOKEN \}\}'\n\s+CHANT_GIT_TOKEN: '\$\{\{ github\.token \}\}'/);
     }
     expect([...jobs.values()].join("\n")).not.toContain(`${ROLE}/up`);
@@ -191,11 +203,11 @@ describe("the merge's jobs", () => {
       for (const deciding of [`promote-${env}`, `promote-${env}-wave-1-dev-decide`]) {
         expect(jobs.get(deciding)).toContain(`${ROLE}/preview`);
         expect(jobs.get(deciding)).toContain("--decide");
-        expect(jobs.get(deciding)).not.toContain("FLY_API_TOKEN");
+        expect(withoutStartGuard(jobs.get(deciding)!)).not.toContain("FLY_API_TOKEN");
       }
       for (const credentialless of [`promote-${env}-wave-1-dev-share-1`, `promote-${env}-finish`]) expect(jobs.get(credentialless)).not.toMatch(/:role\/|^\s+(id_tokens|id-token|CHANT_CLOUD_TRADE):/m);
       expect(jobs.get(`promote-${env}-wave-1-dev-share-1`)).toMatch(/--on fly --profile prod --share 1 --promotion \S+\/promotion\.json/);
-      expect(jobs.get(`promote-${env}-finish`)).not.toContain("FLY_API_TOKEN");
+      expect(withoutStartGuard(jobs.get(`promote-${env}-finish`)!)).not.toContain("FLY_API_TOKEN");
     }
     expect([...jobs.values()].join("\n")).not.toContain(`${ROLE}/up`);
 
@@ -271,9 +283,9 @@ describe("the merge's jobs", () => {
   it.each(FORGES)("on %s, take apply.runtime's role and secrets in the starting job alone", async (forge) => {
     const aws = blocks(forge, (await repo(forge, `${YML}apply: { runtime: { on: aws, role: "${ROLE}/start", secrets: [START_KEY] } }\n`)).dir);
     expect(aws.get("wave-1-dev-share-1")).toContain(`${ROLE}/start`);
-    if (forge === "gitlab") expect(aws.get("wave-1-dev-share-1")).not.toContain("START_KEY");
+    if (forge === "gitlab") expect(aws.get("wave-1-dev-share-1")).toMatch(/START_KEY: '?\$START_KEY'?\n/);
     else expect(aws.get("wave-1-dev-share-1")).toContain("START_KEY: '${{ secrets.START_KEY }}'");
-    for (const [name, block] of aws) if (!name.endsWith("-share-1")) expect(block, name).not.toMatch(/role\/start|START_KEY/);
+    for (const [name, block] of aws) if (!name.endsWith("-share-1")) expect(withoutStartGuard(block), name).not.toMatch(/role\/start|START_KEY/);
     const fly = await repo("github", `${YML}apply: { runtime: { on: fly, secrets: [FLY_START, CHANT_GIT_TOKEN] } }\n`);
     expect(readWavesSpec(fly.dir)!.waves[0]!.runtime!.variables).toEqual({ FLY_START: "${{ secrets.FLY_START }}", CHANT_GIT_TOKEN: "${{ secrets.CHANT_GIT_TOKEN }}" });
   }, 60_000);
@@ -325,13 +337,13 @@ describe("the machine's identity", () => {
     const start = await repo("github", `${YML}apply: { runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }\n`, chantConfig('aws: { profiles: { prod: { project: "acme-up" } } }'));
     const trust = (await printed(start.dir)).trust.aws;
     expect(trust.map((a) => a.role)).toEqual([`${ROLE}/preview`, `${ROLE}/start`]);
-    expect(trust[1]!.policy).toContain("repo:acme/infra:ref:refs/heads/main");
+    expect(trust[1]!.policy).toContain("repo:acme/infra:environment:plywood-apply");
   }, 60_000);
 
   it("on AWS prints the trust of apply.runtime.role with no identity in plywood.yml, and forge check compares it", async () => {
     const { dir } = await repo("github", `stacks: { shop/dev: {}, shop/prod: {} }\napply: { runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }\n`, chantConfig('aws: { profiles: { prod: { project: "acme-up" } } }'));
     const p = await printed(dir);
-    expect(p.trust.aws).toEqual([expect.objectContaining({ role: `${ROLE}/start`, policy: expect.stringContaining("repo:acme/infra:ref:refs/heads/main") })]);
+    expect(p.trust.aws).toEqual([expect.objectContaining({ role: `${ROLE}/start`, policy: expect.stringContaining("repo:acme/infra:environment:plywood-apply") })]);
     const text = io(dir);
     expect(await configIdentities(args, false, EXIT, text.stageIo)).toBe(0);
     expect(text.out.join("\n")).toMatch(/the jobs that start a build take [\s\S]*role\/start[\s\S]*trust policy/);
@@ -390,11 +402,11 @@ describe("the machine's identity", () => {
     expect(roles[1]).not.toContain(`${ROLE}/up`);
   }, 60_000);
 
-  it("keeps the default branch on the up role for the day-2 action job", async () => {
+  it("keeps the up jobs' environment on the up role for the day-2 action job", async () => {
     const yml = YML.replace("shop/dev: {}", 'shop/dev: { actions: [{ name: rotate, urn: "urn:pulumi:dev::shop::command:local:Command::rotate" }] }');
     const { dir } = await repo("github", yml + FLY, FLY_CONFIG);
     const up = (await printed(dir, { FLY_ORG: "acme" })).trust.aws.find((a) => a.role === `${ROLE}/up`)!;
-    expect(up.policy).toContain("repo:acme/infra:ref:refs/heads/main");
+    expect(up.policy).toContain("repo:acme/infra:environment:plywood-apply");
     expect(up.policy).not.toContain("oidc.fly.io");
   }, 60_000);
 
@@ -446,13 +458,21 @@ describe("a wave on chant's in-memory machine host", () => {
     const host = fakeRunMachineHost({ onStart: (m) => m.end({ kind: "lost", reason: "host failure" }) });
     const provider = createMachinePerRunRuntime({ name: "fly", config: {} as never, env: {}, git: async (a) => git[a.join(" ")], ledger: memoryRunLedger(), stderr: () => {}, outputDrainMs: 50, resolve: () => ({ host }) });
     const log: string[] = [];
-    const common = { spec, specFile: ".chant/op-waves/pulumi-up.spec.json", wave: 1, head: commit, cwd: dir, exec, gates: memoryGateLedgerPort(), show: () => ({ sha: "b".repeat(40), text: JSON.stringify(spec) }), runs: { append: async () => {} }, log: (l: string) => void log.push(l) };
+    const records: Array<{ wave?: { job?: string; decision?: string } }> = [];
+    const common = { spec, specFile: ".chant/op-waves/pulumi-up.spec.json", wave: 1, head: commit, cwd: dir, exec, gates: memoryGateLedgerPort(), show: () => ({ sha: "b".repeat(40), text: JSON.stringify(spec) }), runs: { append: async (r: object) => void records.push(r) }, log: (l: string) => void log.push(l) };
     expect(await runOpWave({ ...common, decide: true }), log.join("\n")).toMatchObject({ exitCode: 0 });
+    // The machine holds the decision against this record, and exits 3 without one.
+    expect(records.map((r) => r.wave)).toEqual([expect.objectContaining({ job: "decide", decision: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) })]);
     expect(await runOpWave({ ...common, share: 1, host: { provider, profile: "prod", bin: "npx --no-install plywood" } })).toMatchObject({ exitCode: 1, applied: [], failed: ["shop/dev"] });
     expect(applied).toEqual([]);
     expect(log.join("\n")).toContain("machine-lost");
     const started = host.started[0]!.spec;
-    expect(started.command[2]).toContain("npx --no-install plywood run wave --spec .chant/op-waves/pulumi-up.spec.json --wave 1");
+    // The machine checks the decision with the target branch's plywood, then runs the same line for the update.
+    const line = "plywood run wave --spec .chant/op-waves/pulumi-up.spec.json --wave 1";
+    const [check, update] = [started.command[2]!.indexOf("CHANT_HOSTED_CHECK="), started.command[2]!.lastIndexOf(line)];
+    expect(check).toBeGreaterThan(-1);
+    expect(started.command[2]!.indexOf(line)).toBeGreaterThan(check);
+    expect(update).toBeGreaterThan(started.command[2]!.indexOf(line));
     expect(execFileSync("bash", ["-n", "-c", started.command[2]!]).toString()).toBe("");
     const t = io(dir);
     await configIdentities(["--forge", "github", "--repo", "acme/infra"], true, EXIT, t.stageIo);

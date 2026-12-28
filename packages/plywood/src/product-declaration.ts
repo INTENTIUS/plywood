@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileS
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { planIdentityJobName } from "@intentius/chant/ci-identity-handover";
 import { jobBlocks } from "@intentius/chant/ci-own-jobs";
 import { productStatusContext, resolveProductWords, type CiProductStage } from "@intentius/chant/ci-product";
 import { supported, type JobIdentity, type ProductCliResult, type ProductDeclaration, type ProductScenario, type RenderedProduct, type Support } from "@intentius/chant/product/contract";
@@ -131,6 +132,9 @@ const EPHEMERAL = "credential.ephemeral";
 const PLAN_ROLE = "arn:aws:iam::111111111111:role/conformance-preview";
 const APPLY_ROLE = "arn:aws:iam::111111111111:role/conformance-up";
 
+/** The review stacks' roles, their own, each named after its stage's. */
+const REVIEW_ROLE = (role: string): string => `${role}-review`;
+
 /** One command line, run in process from `cwd`. */
 async function run(argv: string[], cwd: string): Promise<ProductCliResult> {
   const stdout: string[] = [];
@@ -159,7 +163,7 @@ function plywoodConfig(scenario: ProductScenario): Record<string, unknown> {
     // As plywood init writes it for a new repository.
     replan_job: NEW_REPLAN_JOB,
     // A review stack's jobs log in only where a rule names `pr-*` in its environments.
-    identity: { ...roles, ...(ephemeral ? { stacks: { "shop/*": { ...roles, environments: ["pr-*"] } } } : {}) },
+    identity: { ...roles, ...(ephemeral ? { stacks: { "shop/*": { [word.plan!]: { aws: REVIEW_ROLE(PLAN_ROLE) }, [word.apply!]: { aws: REVIEW_ROLE(APPLY_ROLE) }, environments: ["pr-*"] } } } : {}) },
     ...rest,
     ...(merge !== undefined ? { apply: { ...rest.apply, when: "merge", approval: merge } } : {}),
     ...(scenario.host !== undefined ? { apply: { ...rest.apply, runtime: { on: scenario.host } } } : {}),
@@ -204,8 +208,9 @@ async function render(forge: ForgeKind, scenario: ProductScenario): Promise<Rend
   const words = resolveProductWords(WORDS);
   const all = [...jobs.values()].join("\n");
   const held = (name: RegExp): JobIdentity | undefined => {
-    const block = [...jobs].find(([job]) => name.test(job))?.[1];
-    return block === undefined ? undefined : identityOf(block);
+    const found = [...jobs].find(([job]) => name.test(job));
+    // On Forgejo a job before the one that runs the change trades for its identity.
+    return found && identityOf(jobs.get(planIdentityJobName(found[0])) ?? found[1]);
   };
   // On a runtime the wave's first job decides it, with the preview identity, and the job after it starts the machine that updates.
   // Before a merge one job updates, or starts the machine, after the job that previews with the preview identity.
@@ -214,7 +219,8 @@ async function render(forge: ForgeKind, scenario: ProductScenario): Promise<Rend
   const planned = held(/(^|-)env-plan$/);
   const made = held(/(^|-)env-up$/);
   const ephemeral = planned === undefined ? made : planned === "plan" && made === "apply" ? "plan-then-apply" : made;
-  const credentials = { plan: held(/(?<!env-)\bplan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(applies), "before-merge-plan": held(/(^|-)apply-plan$/), drift: held(/drift/), ephemeral };
+  // On GitLab the preview before the update runs the merge request's code in that request's own pipeline, in a job of its own.
+  const credentials = { plan: held(/(?<!env-)\bplan$/), "plan-note": held(/(^|-)plan-note$/), apply: held(applies), "before-merge-plan": held(/(^|-)apply-plan-run$/) ?? held(/(^|-)apply-plan$/), drift: held(/drift/), ephemeral };
   return {
     jobs: [...jobs.keys()],
     statuses: POSTS.filter(([line]) => line.test(all)).map(([, stage]) => productStatusContext(words, stage)),

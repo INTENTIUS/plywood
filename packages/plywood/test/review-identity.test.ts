@@ -50,7 +50,7 @@ async function reviewJobs(forge: Forge, ephemeral: string): Promise<{ jobs: Reco
   expect(r.ok, JSON.stringify([r.notes, r.files])).toBe(true);
   const doc = parseYAML(readFileSync(join(dir, FILES[forge].find((f) => existsSync(join(dir, f)))!), "utf8")) as Record<string, unknown>;
   const all = (doc.jobs ?? doc) as Record<string, Job>;
-  const jobs = Object.fromEntries(Object.entries(all).flatMap(([name, job]) => (/(^|-)(env-[a-z]+)$/.test(name) ? [[/(env-[a-z]+)$/.exec(name)![1]!, job]] : [])));
+  const jobs = Object.fromEntries(Object.entries(all).flatMap(([name, job]) => (/(^|-)(env-[a-z]+(-identity)?)$/.test(name) ? [[/(env-[a-z]+(-identity)?)$/.exec(name)![1]!, job]] : [])));
   return { jobs, declared: (JSON.parse(readFileSync(join(dir, "chant.workspace.json"), "utf8")) as { ci: { prEnvironment: unknown } }).ci.prEnvironment };
 }
 
@@ -63,11 +63,18 @@ describe("the review stack jobs log in", () => {
   it.each(FORGES)("on %s, to plan as the preview identity, and to update as the up identity after an approval", async (forge) => {
     const { jobs, declared } = await reviewJobs(forge, "{ template: shop/dev }");
     expect(declared).toEqual({ template: "shop/dev", ttl: "24h", identity: "plan-then-apply" });
-    expect(Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, roles(job)]))).toMatchObject({ "env-plan": ["pr-preview"], "env-check": [], "env-up": ["pr-up"], "env-post": [], "env-down": ["pr-up"], "env-sweep": ["pr-up"] });
-    for (const name of ["env-check", "env-post"]) expect(asksToken(jobs[name]!), name).toBe(false);
+    // On Forgejo a job that runs none of the pull request's code logs in, and hands the credentials to the one that does.
+    const own = forge === "forgejo";
+    expect(Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, roles(job)]))).toMatchObject({
+      ...(own ? { "env-plan-identity": ["pr-preview"], "env-plan": [], "env-up-identity": ["pr-up"], "env-up": [] } : { "env-plan": ["pr-preview"], "env-up": ["pr-up"] }),
+      "env-check": [], "env-post": [], "env-down": ["pr-up"], "env-sweep": ["pr-up"],
+    });
+    for (const name of ["env-check", "env-post", ...(own ? ["env-plan", "env-up"] : [])]) expect(asksToken(jobs[name]!), name).toBe(false);
     if (forge === "gitlab") return;
     // env-up starts only once env-check read the approval; the jobs that run the pull request's code write nothing on the forge.
-    expect(jobs["env-up"]).toMatchObject({ needs: ["env-check"], if: expect.stringContaining("needs.env-check.outputs.CHANT_PR_ENV_APPROVED == 'true'") });
+    for (const name of own ? ["env-up-identity", "env-up"] : ["env-up"]) {
+      expect(jobs[name], name).toMatchObject({ needs: ["env-check", ...(name === "env-up" && own ? ["env-up-identity"] : [])], if: expect.stringContaining("needs.env-check.outputs.CHANT_PR_ENV_APPROVED == 'true'") });
+    }
     if (forge !== "github") return;
     expect(Object.fromEntries(["env-plan", "env-check", "env-up", "env-post"].map((name) => [name, jobs[name]!.permissions]))).toEqual({
       "env-plan": { contents: "read", "id-token": "write" },
@@ -82,7 +89,9 @@ describe("the review stack jobs log in", () => {
     expect(declared).toEqual({ template: "shop/dev", ttl: "72h", identity: "apply" });
     expect(jobs["env-plan"]).toBeUndefined();
     expect(jobs["env-check"]).toBeUndefined();
-    expect(roles(jobs["env-up"])).toEqual(["pr-up"]);
-    expect(asksToken(jobs["env-up"]!)).toBe(true);
+    const takes = forge === "forgejo" ? "env-up-identity" : "env-up";
+    expect(roles(jobs[takes])).toEqual(["pr-up"]);
+    expect(asksToken(jobs[takes]!)).toBe(true);
+    expect(asksToken(jobs["env-up"]!)).toBe(forge !== "forgejo");
   }, 60_000);
 });

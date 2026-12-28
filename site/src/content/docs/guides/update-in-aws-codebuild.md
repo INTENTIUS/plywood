@@ -1,8 +1,6 @@
 ---
 title: 'Update in AWS CodeBuild'
 description: 'Each update starts a CodeBuild build that runs with the project''s service role.'
-needs: [chant#5706]
-draft: true
 ---
 
 Set `apply.runtime.on: aws`, and the job that updates a wave starts a CodeBuild build. The build updates with the project's service role. [Choose where updates run](/plywood/guides/choose-where-updates-run/) covers the steps every runtime shares.
@@ -63,7 +61,7 @@ Set `apply.runtime.on: aws`, and the job that updates a wave starts a CodeBuild 
 | `apply.runtime.role` | the job that starts the build, with its OIDC token | start, follow and stop builds of the project |
 | the project's service role | the build | update the stacks |
 
-The service role trusts `codebuild.amazonaws.com`. Anyone who may start a build in the project can use it, so grant `codebuild:StartBuild` as you would grant the service role itself.
+The service role trusts `codebuild.amazonaws.com`. Anyone who may start a build in the project can run any command with it, so grant `codebuild:StartBuild` as you would grant the service role itself.
 
 Leave `role` out when the runner has AWS credentials of its own that may start the build.
 
@@ -78,7 +76,9 @@ Leave `role` out when the runner has AWS credentials of its own that may start t
 | `timeoutMinutes` | the minutes a build may run, in place of the project's |
 | `gitToken` | the stored git token, as `{ secretsManager }` or `{ parameterStore }` |
 | `secrets` | more stored secrets, by the variable each becomes |
-| `env` | plain variables for the update |
+| `env` | plain variables for the install and the update |
+| `beforeClone` | bash that runs before the clone, for git's access to the repository, such as the CodeCommit credential helper. The variables it exports reach the clone alone |
+| `preamble` | bash that runs after the npm install and before the update |
 
 The image needs Pulumi at the version your stacks use, and Node with git and bash. The images in [Run in a prepared image](/plywood/guides/run-in-a-prepared-image/) have them all. CodeBuild pulls an image from a private registry with the service role.
 
@@ -87,3 +87,19 @@ Name a Pulumi Cloud token under `secrets`. The build reads each secret with the 
 The build pushes the ledger branch, `chant/lifecycle`, with the git token.
 
 With `apply.when: pull-request` a commit still open for review runs there, and a job on the forge pushes the ledger. Store a git token that reads in place of `gitToken`, and name it `CHANT_GIT_READ_TOKEN` under `secrets`. The commit's program can read every secret the service role can, so keep tokens that write out of the role's reach.
+
+## The output
+
+This is one share of a wave, from a run of chant's wave command on 28 December 2026. The first column is the seconds since the command started. CodeBuild's own `[Container]` lines and the names of the account and the project are left out.
+
+```
+   5.6 wave 1: wave-1-share-1 applies on the aws runtime, run abe29749-6fb0-4ee8-b709-02d7ac9b242e, under jcs1-sha256:c1d185aa...
+   5.8 aws: build <project>:73686ffe-... is PROVISIONING
+  42.8 added 21 packages in 11s
+  44.8 blue: start 16:10:19 as arn:aws:sts::<account-id>:assumed-role/<project>-build/AWSCodeBuild-73686ffe-...
+  60.4 blue: wrote out/blue.txt at 16:10:34
+  60.4 gold: start 16:10:35 as arn:aws:sts::<account-id>:assumed-role/<project>-build/AWSCodeBuild-73686ffe-...
+  74.5 gold: wrote out/gold.txt at 16:10:50
+```
+
+The other share of that wave reached its first step after 71 seconds. The time to install packages varied from 2 to 20 seconds.

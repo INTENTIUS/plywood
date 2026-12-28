@@ -2596,7 +2596,7 @@
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
       },
-      "description": "The order a release moves through the environments, first to last. A merge cuts a release, and plywood promote carries it into each one behind its gate; with apply.when: merge, the merge updates the first one's stacks. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
+      "description": "The order a release moves through the environments, first to last. Goes with apply.when: release or merge. A merge cuts a release, and plywood promote carries it into each one behind its gate; with apply.when: merge, the merge updates the first one's stacks. Each project takes one stack per environment: the one named after it, or the one environments.<name>.targets names. Off when absent."
     },
     "risk": {
       "type": "object",

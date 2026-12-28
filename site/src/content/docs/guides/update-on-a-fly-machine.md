@@ -11,8 +11,10 @@ Set `apply.runtime.on: fly`, and the job that updates a wave starts a Fly Machin
 
    ```sh
    fly apps create acme-updates
-   fly tokens create deploy -a acme-updates
+   fly tokens create deploy -a acme-updates --expiry 720h
    ```
+
+   Without `--expiry` the token is valid for 20 years.
 
 2. Install the lexicon in the project:
 
@@ -65,7 +67,7 @@ Set `apply.runtime.on: fly`, and the job that updates a wave starts a Fly Machin
 | `size` | `cpuKind`, `cpus` and `memoryMb` |
 | `volume` | `{ sizeGb }`, for a run that needs more disk than the machine's own |
 | `identity` | the roles the machine takes on AWS, Google Cloud or Azure |
-| `env` | plain variables for the update |
+| `env` | plain variables for the install and the update |
 
 The image needs Pulumi at the version your stacks use, and Node with git and bash. Build it from plywood's Debian image as in [Run in a prepared image](/plywood/guides/run-in-a-prepared-image/). A machine with an `identity` runs as root.
 
@@ -86,11 +88,11 @@ For an update before the merge, chant names the machine as it starts it. `config
 | `FLY_API_TOKEN` | the job that starts the machine |
 | `CHANT_GIT_TOKEN` | the same job, which sends it to the machine. On GitHub and Forgejo it is the job's own token |
 
-A holder of `FLY_API_TOKEN` can run a command on a machine in the app. The token also reads a machine's configuration. That reaches the up role, so guard the token as you guard the role.
+A holder of `FLY_API_TOKEN` can start any image with any command in the app, and run commands in a machine that is up. They can also read each machine's configuration. That reaches every role the app's machines can take, so guard it as you guard those roles. [The reach of the check](/plywood/guides/choose-where-updates-run/#the-reach-of-the-check) covers an update started through chant's own script.
 
 GitLab holds both as protected CI/CD variables, scoped to the environments of the jobs that update. There `CHANT_GIT_TOKEN` is a project access token with the `write_repository` scope.
 
-The machine clones the repository and pushes the ledger branch, `chant/lifecycle`, with the git token. The update can read it during the run.
+The machine clones the repository and pushes the ledger branch, `chant/lifecycle`, with the git token. The job sends it once the machine is up, so the machine's configuration does not hold it. A machine that gets none within two minutes ends. The npm install runs without it in the environment, and the update can read it during the run.
 
 With `apply.when: pull-request` the machine clones with `CHANT_GIT_READ_TOKEN`, and a job on the forge pushes the ledger. [An update before the merge](/plywood/guides/choose-where-updates-run/#an-update-before-the-merge) covers both.
 

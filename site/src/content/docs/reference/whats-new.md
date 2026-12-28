@@ -51,6 +51,16 @@ Updates now present a token of their own, and the trust of each up identity chan
 - Every `--json` run prints one JSON object, on a failure too. Notices are in `notices`. `schema` stays `1`, and `forge check` has `plywood.forge-check/v1` under `results.schema`.
 - `plywood` with no command prints the help and exits 1.
 
+### Updates on a machine
+
+These hold with [`apply.runtime`](/plywood/guides/choose-where-updates-run/#one-wave):
+
+- A wave can exit 3 or 4 before it previews. The machine checks the decision and its approval against the ledger first, and the log gives the reason.
+- A wave whose commit is not on the target branch installs the npm packages twice, once for the check and once for the commit.
+- The install runs before the machine takes the up identity, and its scripts see fewer variables. Put a variable the install needs in the profile's `env`.
+- On `aws`, git access for the clone goes in the profile's `beforeClone`, such as the CodeCommit credential helper. `preamble` runs after the install.
+- A Fly Machine that gets no git token within two minutes ends.
+
 ### Refused settings
 
 `plywood config check`, `init` and `ci` now refuse these:
@@ -59,6 +69,7 @@ Updates now present a token of their own, and the trust of each up identity chan
 - `approval: sealed` before a merge, while `chant.workspace.json` lacks its gate entry. `plywood init` writes the entry
 - `approval: sealed` or `pr-review` with `apply.approval: pull-request`
 - `locks.when: preview` on GitLab
+- `CHANT_NO_RECORD` under `env` or `pass` with `apply.runtime`. `plywood up --decide --no-record` is refused too, for a wave that updates on a machine
 
 A `gate` other than `always` gives a warning with `apply.when: pull-request`, where every update that changes something waits for an approval.
 

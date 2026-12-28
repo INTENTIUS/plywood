@@ -61,7 +61,7 @@ Set `apply.runtime.on: aws`, and the job that updates a wave starts a CodeBuild 
 | `apply.runtime.role` | the job that starts the build, with its OIDC token | start, follow and stop builds of the project |
 | the project's service role | the build | update the stacks |
 
-The service role trusts `codebuild.amazonaws.com`. Anyone who may start a build in the project can use it, so grant `codebuild:StartBuild` as you would grant the service role itself.
+The service role trusts `codebuild.amazonaws.com`. Anyone who may start a build in the project can run any command with it, so grant `codebuild:StartBuild` as you would grant the service role itself.
 
 Leave `role` out when the runner has AWS credentials of its own that may start the build.
 
@@ -76,7 +76,9 @@ Leave `role` out when the runner has AWS credentials of its own that may start t
 | `timeoutMinutes` | the minutes a build may run, in place of the project's |
 | `gitToken` | the stored git token, as `{ secretsManager }` or `{ parameterStore }` |
 | `secrets` | more stored secrets, by the variable each becomes |
-| `env` | plain variables for the update |
+| `env` | plain variables for the install and the update |
+| `beforeClone` | bash that runs before the clone, for git's access to the repository, such as the CodeCommit credential helper. The variables it exports reach the clone alone |
+| `preamble` | bash that runs after the npm install and before the update |
 
 The image needs Pulumi at the version your stacks use, and Node with git and bash. The images in [Run in a prepared image](/plywood/guides/run-in-a-prepared-image/) have them all. CodeBuild pulls an image from a private registry with the service role.
 

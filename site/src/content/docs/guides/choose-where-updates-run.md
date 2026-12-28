@@ -3,17 +3,17 @@ title: 'Choose where updates run'
 description: 'Run each update on the forge''s runner, or on a machine in your own account with its own cloud identity.'
 ---
 
-An update runs on the forge's runner by default, in a job that trades its OIDC token for the up identity. With `apply.runtime` that job starts a machine in your own account and waits for it. The machine holds the up identity, and the forge's jobs hold the preview identity.
+An update runs on the forge's runner by default, in a job that trades its OIDC token for the up identity. With `apply.runtime` that job starts a machine in your own account and waits for it. The machine holds the up identity, and the forge's jobs hold the preview identity. chant's [Choosing Where an Apply Runs](https://intentius.io/chant/reference/security-apply-locations/) lists the threats each place stops and leaves open.
 
 | Updates run on | Up identity stays off the forge's runner | A stolen start credential | Clean machine each run | The cloud's trust can name | In your account | First output, measured |
 |---|---|---|---|---|---|---|
 | Forge hosted runner | no, the job takes it | there is none; the job itself holds the up identity | yes, by the forge | the environment on GitHub, the stage on GitLab and Forgejo | no | no machine to start |
 | Self-hosted runner | no, the job takes it on your host | there is none; the job itself holds the up identity | with runners registered for one job each | as above | yes | no machine to start |
-| Fly Machine | yes | can run any command in the app as the up role, and read a machine's configuration | yes, with a new disk | the repository, the operation and the job, through the machine's name | in your Fly organization | 56 to 64 seconds |
+| Fly Machine | yes | can run any image and command in the app, as every role the app's machines can take, and read a machine's configuration | yes, with a new disk | the repository, the operation and the job, through the machine's name | in your Fly organization | 56 to 64 seconds |
 | AWS CodeBuild | yes | can run any command as the project's service role. It can be a role the job takes with its OIDC token, so no secret is stored | yes, a new container | the project | yes | 45 to 71 seconds |
-| Kubernetes Job | yes | can run any command as any service account in the namespace | yes, a new pod | the namespace and the service account | in your cluster | not measured |
+| Kubernetes Job | yes | can run any image and command in the namespace, with any of its service accounts and Secrets | yes, a new pod | the namespace and the service account | in your cluster | not measured |
 
-The job that starts a machine holds a credential that can run commands as the up role, so guard that credential as you guard the role.
+On every runtime, the credential that starts a machine can run any command with the machine's identity. Guard it as you guard the up role. [The start access](#the-start-access) says which jobs hold it.
 
 After an approval, an [update before the merge](#an-update-before-the-merge) runs the pull request's program with the up identity in every row. A runtime moves that program to the machine.
 
@@ -71,16 +71,28 @@ Each wave has a job that decides and a job that starts the machine.
 
 1. The deciding job previews the wave with the preview identity and settles its gate.
 2. The next job starts the machine and sends it the decision. On `aws` it can take the role that starts a build; on `fly` and `k8s` it logs in to no cloud.
-3. The machine checks out the same commit and previews again. It updates each stack whose preview matches the decision. A preview that moved is refused, and the job exits 4.
-4. The machine records the run on the ledger. The job shows the machine's output and exits with the update's own code.
+3. The machine clones the repository and installs the npm packages, before it has the up identity.
+4. It checks the decision against the ledger it fetched itself. A missing decision or approval exits 3. A decision that differs from the recorded one exits 4. The log gives the reason.
+5. It takes the up identity and previews again. It updates each stack whose preview matches the decision. A preview that moved is refused, and the job exits 4.
+6. The machine records the run on the ledger. The job shows the machine's output and exits with the update's own code.
+
+A wave whose commit is not on the target branch installs twice: the target branch's packages for the check, then the commit's own.
 
 Under `promotion` these jobs are in the promote workflow, and a last job finishes the promote.
 
-Approvals and locks work as they do on the forge's runner. The match in step 3 catches a preview that moved after its approval. It checks the preview alone, so the start credential needs a guard of its own.
+Approvals and locks work as they do on the forge's runner.
+
+### The reach of the check
+
+Step 4 runs when the machine gets chant's own script. Through that script, a stolen start credential cannot get an unapproved preview applied. It can run an approved wave again while the preview still has the approved digest. It can also send the machine another script, which skips the check.
+
+The check trusts the ledger. Anyone who can push `chant/lifecycle` can forge the deciding job's record there. Under `approval: ledger` they can forge the approval too. Promotes and decision points rest on the deciding job's record alone. So does an approval taken from the pull request.
+
+The deciding job therefore has to keep its run record. `plywood config check` refuses `CHANT_NO_RECORD` under `env` or `pass` with `apply.runtime`. `plywood up --decide --no-record` is refused for a wave that updates on a machine.
 
 ## Start-up time
 
-Each run's new machine clones the repository and installs the npm packages before the first step. The times at the top of this page come from one measurement of a small project on 28 December 2026, with chant `0.124.34`. In the waves of that run, the update itself was 30 seconds of the whole command:
+The clone and the install come before the first step of every run. The times at the top of this page come from one measurement of a small project on 28 December 2026, with chant `0.124.34`. In the waves of that run, the update itself was 30 seconds of the whole command:
 
 | Runtime | Size | First output | Whole command |
 |---|---|---|---|
@@ -110,6 +122,8 @@ With `apply.when: pull-request`, a `/plywood up` comment starts [five jobs](/ply
 
 The machine runs a commit that is still open for review, so it gets a git token that reads. GitHub supplies it. For a private repository on GitLab or Forgejo, list `CHANT_GIT_READ_TOKEN` under `apply.runtime.secrets`. `plywood config check` refuses the name of a token that writes there.
 
+The machine takes the decision from the job that starts it, and does not look it up on the ledger. A holder of the start credential can send a decision of their own, so the guard on that credential is the control here.
+
 A new attempt starts from the whole preview.
 
 ## Protection rules
@@ -135,7 +149,9 @@ Each key is a stack glob, and the first one that matches a stack wins. The stack
 
 `env` and `pass` in `plywood.yml` set variables on the forge's jobs. Put each variable the update needs in the profile's `env` too, so the machine's preview matches the decided one.
 
-The machine installs the project's npm packages itself. Hooks around the update run on the machine, so their tools belong in its image.
+The machine installs the project's npm packages itself. An install script sees the profile's `env` and basic variables such as `PATH`. It also sees those that start with `NODE_` or `NPM_`. Put any other variable the install needs in the profile's `env`. A process or file an install leaves behind is still there when the machine takes the up identity.
+
+Hooks around the update run on the machine, so their tools belong in its image.
 
 ## The start access
 
@@ -146,15 +162,17 @@ Keep the app or project for these updates alone, and do the same with the namesp
 | `apply.runtime.secrets` | the secrets that start a machine, by name. The default is `FLY_API_TOKEN` on `fly` |
 | `apply.runtime.role` | on `aws`, the role that starts a build, by its ARN |
 
-The jobs that start a machine are the only ones that get them. A name under `secrets` stays out of `pass`, and `plywood config check` refuses one that is in both.
+The pipeline gives them to the jobs that start a machine. Those run after the gate. A name under `secrets` stays out of `pass`, and `plywood config check` refuses one that is in both.
 
 | Forge | Update after the merge | Update before the merge |
 |---|---|---|
-| GitHub | a secret of the environment that `forge_environments` names, limited to the default branch | a secret of the repository |
+| GitHub | a secret of the environment that `forge_environments` names, limited to the default branch. Without that key, a secret of the repository | a secret of the repository |
 | GitLab | a protected CI/CD variable, scoped to `plywood-forge` and to each environment that `forge_environments` names | a protected CI/CD variable, scoped to `plywood-forge` |
 | Forgejo | a secret of the repository | a secret of the repository |
 
-Whoever can push a branch can add a workflow that reads a secret of the repository. With `apply.runtime.role`, builds on `aws` start without a stored secret.
+Whoever can push a branch on GitHub or Forgejo can add a workflow that reads a secret of the repository. A GitLab variable reaches every job in its environment. After a merge that includes the deciding job, which runs the merged program. Its script unsets the variable, and the program can still read it from `/proc` on Linux.
+
+With `apply.runtime.role`, builds on `aws` start without a stored secret. On GitHub the job that takes the role is in the environment `plywood-apply`, or the one `forge_environments` names. The trust `config identities` prints asks for that environment.
 
 ## The cloud's trust
 

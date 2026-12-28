@@ -60,11 +60,23 @@ GitLab also gives every job a `CI_JOB_TOKEN`, which the scripts unset before the
 
 ## A machine for the update
 
-With `apply.runtime` the up identity stays off the forge's runner. The job that starts the machine holds a credential that can run commands as the up role, so guard that credential as you guard the role. The machine previews again and updates when the preview matches the approved one. That catches a preview that moved.
+With `apply.runtime` the up identity stays off the forge's runner. The job that starts the machine holds a credential that can run any command with the machine's identity, on every runtime. Guard that credential as you guard the up role.
+
+After a merge, chant's script on the machine looks up the approved decision on `chant/lifecycle`. The machine takes the up identity once that check passes. Through that script a stolen credential cannot get an unapproved preview applied. It can run an approved wave again while the preview still has the approved digest. A holder can also send another script, which skips the check. Before a merge the machine takes the decision from the job that starts it, with no look at the ledger.
+
+In both cases the machine previews again and updates when the preview matches the decision. That catches a preview that moved.
+
+The start credential goes to the job that updates, which runs after the gate:
+
+| Forge | `role` on `aws` | A stored secret, such as `FLY_API_TOKEN` |
+|---|---|---|
+| GitHub | in the environment `plywood-apply`, or the one in `forge_environments` | in the environment `forge_environments` names, for an update after the merge. Otherwise a secret of the repository |
+| GitLab | the trust asks for the default branch's subject and a separate audience | in every job of `plywood-forge` and of the environments `forge_environments` names, which includes the decide job |
+| Forgejo | as on GitLab | a secret of the repository |
 
 After a merge, a machine on `fly` or `k8s` holds a git token that writes, to push the ledger. Before one it holds a token that reads. For an update before the merge on Fly, the trust accepts every machine in the app, so keep the app for those updates.
 
-[Choose where updates run](/plywood/guides/choose-where-updates-run/) has the table for each runtime.
+[Choose where updates run](/plywood/guides/choose-where-updates-run/) has the table for each runtime. chant's [Choosing Where an Apply Runs](https://intentius.io/chant/reference/security-apply-locations/) lists the threats that stay open in each place.
 
 ## Proof of the approver
 
@@ -104,7 +116,7 @@ The job names are the ones on GitHub and Forgejo. GitLab puts the member's name 
 | `apply-model`, after `apply-gate` or `apply-record` refuses a plan, with `respond.wave-refused: summary` | the model command on the refused plan, installed with the pinned chant release, with nothing checked out | the summary's model key, in the step that runs the command (on GitLab, on that one line); with `max_runs` or `max_cost_usd`, a forge token that reads, while it reads the ledger | a cloud identity, signing keys, a forge write token |
 | `apply-summary`, after `apply-model` | the target branch's commit, on the refused plan and the summary as data | a forge write token, for the comment and the run record | a model key, a cloud identity from `identity`, signing keys |
 | `wave-<n>-<env>-evidence`, with `identity: oidc` | the default branch's commit, to sign the result of the up or decide job | a forge write token, `id-token: write` | a cloud identity |
-| `wave-<n>-<env>-decide`, with `apply.runtime` | the merged program, for the plan and the gate | the preview identity, a forge write token; with `runner_key_secret`, the runner key | the update identity |
+| `wave-<n>-<env>-decide`, with `apply.runtime` | the merged program, for the plan and the gate | the preview identity, a forge write token; with `runner_key_secret`, the runner key; on GitLab, a stored start secret | the update identity |
 | `wave-<n>-<env>-share-<k>`, with `apply.runtime` | the start of a machine that runs the merged program | a forge write token and the start secret, or on `aws` the role that starts a build | the update identity, signing keys |
 | `promote-<env>`, with `promotion` | the release's program | the update identity, a forge write token; with a stack of the environment on `apply.runtime`, the preview identity in place of the update identity | signing keys |
 | `release-cut` and `reject`, with `promotion` | the default branch's commit | a forge write token | a cloud identity, signing keys |

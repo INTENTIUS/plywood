@@ -5,6 +5,84 @@ description: 'Changes in each plywood release.'
 
 Each release lists its changes here, newest first.
 
+## In 0.5.0
+
+Updates now present a token of their own, and the trust of each up identity changes with it. Read the breaking changes before you run `npx plywood upgrade`.
+
+### Breaking: identities and tokens
+
+- Change the trust and the pipeline together, because an update cannot log in between the two. `npx plywood config identities` prints each policy, and [Upgrade an existing repository](/plywood/guides/scope-state-access/#upgrade-an-existing-repository) has the order of the steps.
+- On GitHub, create the environments `plywood-apply` and, for review stacks, `plywood-review`. Limit the deployment branches of each to the default branch.
+- Add `identity.up_trust: separate` once the policies are set. `plywood forge check` fails without it.
+- Give `CHANT_FORGE_TOKEN` the `api` scope on GitLab.
+- There too, [scope each CI/CD variable](/plywood/guides/add-to-a-repo/#scope-the-variables-on-gitlab) to the environment `plywood ci` prints. An update before the merge, or an agent, stops with exit 9 when a variable scoped to other jobs reaches it.
+- Give review stacks an up identity of their own. plywood refuses one that another rule uses, and a rule that covers another environment beside `pr-*`. On Forgejo its trust asks for the default branch's subject and the audience `<audience>/review`.
+- An update before the merge now previews with the preview identity. Grant that identity the read access its preview needs.
+
+### Breaking: jobs and statuses
+
+- A project at the root of its repository posts the status `plywood/preview/<project>`. Change the branch rule to the name `plywood config check` prints. A rule that requires the earlier `apply` check has to change too, and `forge check` names it.
+- An update before a merge runs in five jobs: `apply-check`, `apply-plan`, `apply-gate`, `apply` and `apply-record`.
+- On Forgejo, `comment-preview`, `apply-plan`, `env-plan` and `env-up` each have a job before them that logs in, named with `-identity` on the end.
+- On GitLab, comment previews run in a pipeline of the merge request, so the `comment-preview` jobs are gone. The agent has a `-prepare` job. The jobs move to `.gitlab/plywood.yml`, which `.gitlab-ci.yml` includes.
+- Rebase GitLab's open merge requests once the new pipeline merges.
+
+### Breaking: approvals and defaults
+
+`plywood init`, `ci` and `upgrade` print each default that moved before they write a file. A key you have set keeps its value.
+
+| Setting | Now | Before |
+|---|---|---|
+| `apply.when` with `promotion` | `release` | `merge` |
+| `apply.approval` | `per-wave` | one approval of the pull request for every wave |
+| `approval` with `approval_rules` | `pr-review` | `ledger` |
+| `not_author` in an approval rule | `true` | the author counted |
+| `locks.when` | `up` | `preview` |
+| `ephemeral.identity` | `plan-then-apply` | one job held the up identity throughout |
+
+- The author of a pull request cannot approve its update before the merge. The same goes for anyone who pushed to it.
+- A comment on a fork's pull request previews nothing.
+- A `--target` in a `/plywood` comment has no effect.
+
+### Breaking: commands and output
+
+- `plywood audit record` now builds the audit record and writes it to the reports bucket. `plywood query audit` reads the stored one.
+- `plywood audit record --json` prints one object with the lines in `rows`.
+- Every `--json` run prints one JSON object, on a failure too. Notices are in `notices`. `schema` stays `1`, and `forge check` has `plywood.forge-check/v1` under `results.schema`.
+- `plywood` with no command prints the help and exits 1.
+
+### Refused settings
+
+`plywood config check`, `init` and `ci` now refuse these:
+
+- `promotion` with `apply.when: pull-request`
+- `approval: sealed` before a merge, while `chant.workspace.json` lacks its gate entry. `plywood init` writes the entry
+- `approval: sealed` or `pr-review` with `apply.approval: pull-request`
+- `locks.when: preview` on GitLab
+
+A `gate` other than `always` gives a warning with `apply.when: pull-request`, where every update that changes something waits for an approval.
+
+### Added
+
+- `apply.runtime` updates stacks on a machine in your own account, with `on` set to `fly`, `aws` or `k8s`. `apply.runtime.stacks` picks the stacks. [Choose where updates run](/plywood/guides/choose-where-updates-run/) compares the security of each.
+- `apply.when: release` delivers every environment from a release.
+- `apply.resume` starts approved waves on a schedule, and `apply.point` asks a decision point.
+- `environments.<name>.hooks` runs commands around one environment's waves.
+- `approvals.involved` leaves everyone behind a change out of its approval rules. `comment_allow` limits who may comment.
+- `plywood release` publishes a Pulumi package, and `plywood request` and `plywood rollout` have jobs of their own.
+- `/plywood fmt` commits the formatter's changes, with `respond.commit`.
+- Each wave posts the `plywood/up` status on the merged commit, and the check hooks run in a job of their own.
+- `plywood mcp` serves the audit record and the delivery metrics. It also lists the waiting gates.
+- `plywood config identities` says how to find the subject of a GitHub repository whose tokens carry numeric ids.
+- `plywood forge check` compares the subject on GitHub, and the protection and scope of each variable on GitLab.
+
+### Fixed
+
+- Commands run where `plywood.yml` is, so a run from a directory below writes the root's files.
+- `plywood ci` picks the forge from `plywood.yml`, then the committed files, then the remote. A run that fails puts every file back.
+- A wave whose stacks are in different forge environments runs a job for each, so the forge's protection applies.
+- [Earlier names](/plywood/reference/cli/#earlier-names) of commands and flags keep working and print the new one.
+
 ## In 0.4.2
 
 This release also carries the changes made for 0.4.1, which was tagged and never published, because the scan that runs before the push found critical vulnerabilities with fixed versions in the tools the images carry and in the lockfile and stopped the release before any image or package left the build.

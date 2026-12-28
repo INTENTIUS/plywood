@@ -325,13 +325,13 @@ describe("the machine's identity", () => {
     const start = await repo("github", `${YML}apply: { runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }\n`, chantConfig('aws: { profiles: { prod: { project: "acme-up" } } }'));
     const trust = (await printed(start.dir)).trust.aws;
     expect(trust.map((a) => a.role)).toEqual([`${ROLE}/preview`, `${ROLE}/start`]);
-    expect(trust[1]!.policy).toContain("repo:acme/infra:ref:refs/heads/main");
+    expect(trust[1]!.policy).toContain("repo:acme/infra:environment:plywood-apply");
   }, 60_000);
 
   it("on AWS prints the trust of apply.runtime.role with no identity in plywood.yml, and forge check compares it", async () => {
     const { dir } = await repo("github", `stacks: { shop/dev: {}, shop/prod: {} }\napply: { runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }\n`, chantConfig('aws: { profiles: { prod: { project: "acme-up" } } }'));
     const p = await printed(dir);
-    expect(p.trust.aws).toEqual([expect.objectContaining({ role: `${ROLE}/start`, policy: expect.stringContaining("repo:acme/infra:ref:refs/heads/main") })]);
+    expect(p.trust.aws).toEqual([expect.objectContaining({ role: `${ROLE}/start`, policy: expect.stringContaining("repo:acme/infra:environment:plywood-apply") })]);
     const text = io(dir);
     expect(await configIdentities(args, false, EXIT, text.stageIo)).toBe(0);
     expect(text.out.join("\n")).toMatch(/the jobs that start a build take [\s\S]*role\/start[\s\S]*trust policy/);
@@ -390,11 +390,11 @@ describe("the machine's identity", () => {
     expect(roles[1]).not.toContain(`${ROLE}/up`);
   }, 60_000);
 
-  it("keeps the default branch on the up role for the day-2 action job", async () => {
+  it("keeps the up jobs' environment on the up role for the day-2 action job", async () => {
     const yml = YML.replace("shop/dev: {}", 'shop/dev: { actions: [{ name: rotate, urn: "urn:pulumi:dev::shop::command:local:Command::rotate" }] }');
     const { dir } = await repo("github", yml + FLY, FLY_CONFIG);
     const up = (await printed(dir, { FLY_ORG: "acme" })).trust.aws.find((a) => a.role === `${ROLE}/up`)!;
-    expect(up.policy).toContain("repo:acme/infra:ref:refs/heads/main");
+    expect(up.policy).toContain("repo:acme/infra:environment:plywood-apply");
     expect(up.policy).not.toContain("oidc.fly.io");
   }, 60_000);
 

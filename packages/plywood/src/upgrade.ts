@@ -33,7 +33,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { findConfig, loadConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import { otherForgeRefused, pickForge } from "./forge";
-import { sayMovedDefaults, type MovedDefault } from "./moved-defaults";
+import { sayBeforeWriting, type MovedDefault } from "./moved-defaults";
 import { PRODUCT_REGISTRY } from "@intentius/chant/product/image-ref";
 import { takeFlag, type StageIo } from "./stages";
 import { PRODUCT } from "./words";
@@ -261,6 +261,7 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
   const notes = [...pkgMove.left, ...(declMove?.left ?? [])];
   if (existsSync(join(configDir, "chant.workspace.jsonc"))) notes.push(`chant.workspace.jsonc is yours: move its @intentius/chant* pins by hand (chant to ${chant}, each lexicon to the version plywood ${release.version} depends on)`);
   const moved: MovedDefault[] = [];
+  const notices: string[] = [];
   if (configFile) {
     try {
       const config = loadConfig(configFile);
@@ -272,7 +273,9 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
       if ("error" in picked) return fail(picked.error);
       const beside = otherForgeRefused(configDir, picked.kind);
       if (beside) return fail(beside);
-      moved.push(...sayMovedDefaults(config, picked.kind, io.err));
+      const said = await sayBeforeWriting(config, { root: configDir, forge: picked.kind, env: io.env }, io.err);
+      moved.push(...said.moved);
+      notices.push(...said.notices);
     } catch {
       // plywood ci reports a plywood.yml it cannot read.
     }
@@ -297,7 +300,7 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
   if (opts.dryRun) {
     say(`  then: ${steps.install.command} (in ${steps.install.cwd}), then ${steps.ci.command} (in ${steps.ci.cwd})`);
     for (const n of notes) say(`  note: ${n}`);
-    if (json) io.out(jsonLine("upgrade", table.done, { ...report, ...(moved.length ? { moved } : {}), steps }));
+    if (json) io.out(jsonLine("upgrade", table.done, { ...report, notices, ...(moved.length ? { moved } : {}), steps }));
     return table.done;
   }
 
@@ -308,7 +311,7 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
   if (!opts.install) {
     say(`  left to run: ${steps.install.command} (in ${steps.install.cwd}), then ${steps.ci.command} (in ${steps.ci.cwd})`);
     for (const n of notes) say(`  note: ${n}`);
-    if (json) io.out(jsonLine("upgrade", table.done, { ...report, ...(moved.length ? { moved } : {}), files, steps }));
+    if (json) io.out(jsonLine("upgrade", table.done, { ...report, notices, ...(moved.length ? { moved } : {}), files, steps }));
     return table.done;
   }
 
@@ -326,12 +329,17 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
     say(`  $ ${steps.ci.command}`);
     ci = await exec("npx", [...ciArgs, ...(json ? ["--json"] : [])], { cwd: configDir, env: io.env });
     // The new release says the defaults that moved too, and may know more of them than this one.
-    const said = new Set(moved.map((m) => m.notice));
-    const lines = ci.stderr.trimEnd().split("\n").filter((l) => !said.has(l));
+    const said = new Set(notices);
+    // The trust notice is several lines, so it is taken out whole.
+    const lines = notices.reduce((text, n) => text.replace(`${n}\n`, ""), ci.stderr).trimEnd().split("\n");
     if (!json && lines.some((l) => l.trim())) io.err(lines.join("\n"));
-    if (json) for (const m of movedOf(ci.stdout).filter((m) => !said.has(m.notice))) {
-      io.err(m.notice);
-      moved.push(m);
+    if (json) {
+      const by = saidBy(ci.stdout);
+      moved.push(...by.moved.filter((m) => !said.has(m.notice)));
+      for (const n of by.notices.filter((n) => !said.has(n))) {
+        io.err(n);
+        notices.push(n);
+      }
     }
   }
   for (const n of notes) say(`  note: ${n}`);
@@ -341,17 +349,18 @@ export async function upgrade(args: string[], json: boolean, table: ExitTable, i
   if (ok) say(`  Open one pull request with ${changed.join(", ")} and the files ${PRODUCT} ci wrote.`);
   else say(`  ${PRODUCT} ci failed (exit ${ci?.code}); the pins are moved and installed, so fix plywood.yml and run '${steps.ci.command}'`);
   const code = ok ? table.done : (ci?.code ?? table.failed);
-  if (json) io.out(jsonLine("upgrade", code, { ...report, ...(moved.length ? { moved } : {}), files: changed, ...(ci ? { ci: { exitCode: ci.code } } : {}) }));
+  if (json) io.out(jsonLine("upgrade", code, { ...report, notices, ...(moved.length ? { moved } : {}), files: changed, ...(ci ? { ci: { exitCode: ci.code } } : {}) }));
   return code;
 }
 
-/** `moved` of the JSON object `plywood ci --json` printed; none from a release that prints none. */
-function movedOf(stdout: string): MovedDefault[] {
+/** `moved` and `notices` of the JSON object `plywood ci --json` printed; a release that prints no `notices` said each default's. */
+function saidBy(stdout: string): { moved: MovedDefault[]; notices: string[] } {
   try {
-    const { moved } = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as { moved?: MovedDefault[] };
-    return Array.isArray(moved) ? moved : [];
+    const said = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as { moved?: MovedDefault[]; notices?: string[] };
+    const moved = Array.isArray(said.moved) ? said.moved : [];
+    return { moved, notices: Array.isArray(said.notices) ? said.notices : moved.map((m) => m.notice) };
   } catch {
-    return [];
+    return { moved: [], notices: [] };
   }
 }
 

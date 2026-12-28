@@ -74,7 +74,8 @@ import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { forgeOfFiles, otherForgeRefused } from "./forge";
 import { sealedGateOf, sealedGateProblem } from "./sealed-gate";
-import { sayMovedDefaults, type MovedDefault } from "./moved-defaults";
+import { mergeRequestTokenLine } from "./merge-request-jobs";
+import { sayBeforeWriting, type MovedDefault } from "./moved-defaults";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
 import { recordPlansLogin, wavesRuntimeOf, withJobSettings } from "./jobs";
@@ -83,7 +84,7 @@ import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chant
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
 import { detectedPromotion } from "./init/promotion";
 import { deliveryChange } from "./delivery";
-import { requiredStatus, ruleChange } from "./required-check";
+import { requiredStatus, rootMember, ruleChange } from "./required-check";
 import { NEW_REPLAN_JOB, replanJobChange } from "./config/replan-job";
 import { engineStep, INIT_ENGINES, type InitEngine } from "./init/engine";
 import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type Preset, type PresetName } from "./init/presets";
@@ -153,6 +154,8 @@ export interface InitResult {
   adopt: AdoptPreview[];
   /** chant's defaults that moved for a setting the kept plywood.yml leaves out. */
   moved?: MovedDefault[];
+  /** What init said on stderr before it wrote a file. */
+  notices?: string[];
   /** What `plywood import` read, and each setting it could not carry. */
   imported?: ImportResult;
 }
@@ -431,7 +434,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     const beside = otherForgeRefused(root, forge.kind);
     if (beside) return fail(beside, forge);
     // A workflow already here may have required checks by the earlier job names, so it keeps them (src/config/replan-job.ts).
-    if (!replanJobChange(committedWorkflow(root, forge.kind), { replan_job: NEW_REPLAN_JOB })) made.keys.replan_job = NEW_REPLAN_JOB;
+    if (forge.kind !== "gitlab" && !replanJobChange(committedWorkflow(root, forge.kind), { replan_job: NEW_REPLAN_JOB }, forge.kind)) made.keys.replan_job = NEW_REPLAN_JOB;
     const text = plywoodYml(imported ? mergeKeys(made.keys, imported.keys) : made.keys);
     config = parseConfig(text, "plywood.yml");
     const problems = checkConfig(config).filter((p) => p.severity === "error");
@@ -441,8 +444,8 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const problems = checkConfig(config).filter((p) => p.severity === "error");
   if (problems.length) return fail(problems.map((p) => `${kept}: ${p.key} ${p.message}`).join("\n"), forge);
   const doc = config.doc;
-  notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(committedWorkflow(root, forge.kind), doc)?.lines ?? []));
-  const rule = ruleChange(committedWorkflow(root, forge.kind), doc);
+  notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(committedWorkflow(root, forge.kind), doc, forge.kind)?.lines ?? []));
+  const rule = ruleChange(committedWorkflow(root, forge.kind), doc, rootMember(root));
   if (rule) notes.push(rule);
   const refusedLocks = previewLocksRefused(doc, forge.kind);
   if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
@@ -470,8 +473,8 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const waves = ordered.waves;
   if (order.edges.length || order.outside.length || ordered.unmet.length) notes.push(...orderLines(order, ordered.unmet));
 
-  // chant's defaults that moved for what a kept plywood.yml leaves out, said before any file changes with them.
-  const moved = kept ? sayMovedDefaults(config, forge.kind, io.err) : [];
+  // chant's defaults that moved for what a kept plywood.yml leaves out, and the trust the up jobs' tokens need, said before any file changes with them.
+  const { moved, notices } = await sayBeforeWriting(config, { root, forge: forge.kind, env: io.env, kept: kept !== undefined }, io.err);
 
   // The member picture and the chant project.
   const declaration = declarationStep(root, detected, settings, sealedGateOf(doc), opts.dryRun);
@@ -552,12 +555,13 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   if (evidenceOf(doc)) files.push(...await trustStep(root, detected, doc, forge.kind, declaration.doc, opts.dryRun, todo));
 
   // chant#4964: with evidence, the ref gate's status decides the whole update, so it is the one to require.
-  const required = requiredStatus(doc);
+  const required = requiredStatus(doc, memberOfDir(declaration.doc, "."));
   todo.push(...todoLines(detected, doc, forge.kind, io.env, required));
-  // With `preview: true` the waves apply what the pull request previewed, so the wave job reads the merged request: GitLab needs a token for that.
-  if (forge.kind === "gitlab" && stacks.length > 0 && (previewOf(doc) || readsAuthor)) {
+  if (forge.kind === "gitlab") {
+    // A comment starts the merge request's pipeline, and with `preview: true` a wave reads the merged request.
     const without = previewOf(doc) ? "without it the wave refuses" : "without it the merge request's approval does not count and each wave asks at its own gate";
-    todo.push(`Add a ${GITLAB_READ_TOKEN} CI/CD variable (a project access token with the read_api scope, masked and protected) so a wave can read the merge request it applies; ${without}. With the api scope it also posts the ${PRODUCT}/up status`);
+    const wave = stacks.length > 0 && (previewOf(doc) || readsAuthor) ? `. A wave reads the merge request it applies with it; ${without}. It posts the ${PRODUCT}/up status too` : "";
+    todo.push(`Add ${GITLAB_READ_TOKEN}: ${mergeRequestTokenLine(doc)}${wave}`);
   }
   const failed = files.find((f) => f.status === "failed");
   return {
@@ -571,6 +575,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     notes,
     buckets,
     adopt,
+    notices,
     ...(moved.length ? { moved } : {}),
     ...(imported ? { imported } : {}),
   };
@@ -878,7 +883,7 @@ function todoLines(detected: Detected, doc: RawConfig, forge: ForgeKind, env: No
   } else if (cloud) {
     out.push(`Set pulumi_cloud.org and identity.preview.pulumi and identity.up.pulumi in plywood.yml, so each job trades its OIDC token for its own Pulumi Cloud token, or add PULUMI_ACCESS_TOKEN_PREVIEW and PULUMI_ACCESS_TOKEN_UP to the ${where}`);
   }
-  if (traded.some((c) => c !== "pulumi")) out.push(`Let each role identity names trust this repository's OIDC tokens: the preview role for pull requests, the up role for ${detected.defaultBranch} only`);
+  if (traded.some((c) => c !== "pulumi")) out.push(`Let each role identity names trust this repository's OIDC tokens: each preview role for the preview jobs, and each up role for the up jobs' own token alone. '${PRODUCT} config identities' prints each policy; once they are set, add up_trust: separate to identity`);
   else if (!cloud) out.push("Give the preview job and the update job their cloud access, each its own role through OIDC (identity in plywood.yml); the backend bucket's read and write go with them");
   out.push(`Make ${required} a required status on ${detected.defaultBranch}`);
   return out;

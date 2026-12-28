@@ -18,7 +18,7 @@
  *      Op. The wave jobs plan and apply through the spec's step, so the Op's
  *      own phases are what `chant run pulumi-up` does by hand: a preview of
  *      each stack in wave order, which changes nothing.
- *   2b. The spec file is `{ "waves": <spec>, "options": { image, beforeScript, evidence, staleNotes, applyStatus, recordPlans } }`
+ *   2b. The spec file is `{ "waves": <spec>, "options": { words, image, beforeScript, evidence, staleNotes, applyStatus, recordPlans } }`
  *      with the image plywood.yml names, the engines' install lines
  *      (plywood#22), the runner identity of `evidence` (chant#4870), the
  *      preview identities the plans job logs in with (`recordPlans`) and the
@@ -86,9 +86,11 @@ export function wavesEngine(pipeline: { image?: string; engineSetup?: string[]; 
   return { ...(o.image ? { image: o.image } : {}), ...(o.beforeScript?.length ? { beforeScript: o.beforeScript } : {}), ...(pipeline.evidence ? { evidence: pipeline.evidence } : {}), ...(applyFailedFacts(pipeline.agent) ? { agentFacts: applyFailedFacts(pipeline.agent)! } : {}) };
 }
 
-/** The spec file's text: the bare spec, or `{ waves, options }` when there is an image, a line or a runner identity to hand chant's generator. */
+/** The spec file's text: `{ waves, options }` with what chant's generator is handed beside the spec, or the bare spec when that is nothing. */
 export function wavesSpecText(spec: unknown, engine: WavesEngine = {}): string {
-  const options = { ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}), ...(engine.evidence ? { evidence: engine.evidence } : {}), ...(engine.agentFacts ? { agentFacts: engine.agentFacts } : {}), ...(engine.staleNotes ? { staleNotes: engine.staleNotes } : {}), ...(engine.applyStatus ? { applyStatus: engine.applyStatus } : {}), ...(engine.recordPlans ? { recordPlans: engine.recordPlans } : {}), ...(engine.noteSchedule ? { noteSchedule: engine.noteSchedule } : {}), ...(engine.modelKeys?.length ? { modelKeys: engine.modelKeys } : {}) };
+  // Outside a control repo's waves chant's generator reads the product's name from the file alone, and names the update jobs' forge environment after it (`plywood-apply`, which the up identity's trust asks for).
+  const words = (spec as { control?: unknown } | undefined)?.control === undefined ? { words: { product: PRODUCT } } : {};
+  const options = { ...words, ...(engine.image ? { image: engine.image } : {}), ...(engine.beforeScript?.length ? { beforeScript: engine.beforeScript } : {}), ...(engine.evidence ? { evidence: engine.evidence } : {}), ...(engine.agentFacts ? { agentFacts: engine.agentFacts } : {}), ...(engine.staleNotes ? { staleNotes: engine.staleNotes } : {}), ...(engine.applyStatus ? { applyStatus: engine.applyStatus } : {}), ...(engine.recordPlans ? { recordPlans: engine.recordPlans } : {}), ...(engine.noteSchedule ? { noteSchedule: engine.noteSchedule } : {}), ...(engine.modelKeys?.length ? { modelKeys: engine.modelKeys } : {}) };
   return JSON.stringify(Object.keys(options).length ? { waves: spec, options } : spec, null, 2) + "\n";
 }
 

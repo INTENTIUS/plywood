@@ -202,6 +202,7 @@ export function pipelineGenerateOptions(i: Pick<PipelineJobsInput, "doc" | "sett
 async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, waves: Record<string, SpecWave[]>, i:PipelineJobsInput, table: ExitTable, io: StageIo): Promise<number> {
   const { asPipelineSpec, pipelineStageSpecFile, stageWavesSpec } = await chantPipeline();
   const { generatePipeline } = await import("@intentius/chant/pipeline/generate");
+  const { withProductWords } = await import("@intentius/chant/ci-product-words");
   const { GENERATED_MARKER } = await import("@intentius/chant/discovery/files");
   const { declaredCloudIdentityDeclaration, declaredEnvironmentSets } = await import("@intentius/chant/workspace/ci-cloud-identity");
   const [declared, environmentSets] = await Promise.all([declaredCloudIdentityDeclaration(io.cwd), declaredEnvironmentSets(io.cwd)]);
@@ -210,7 +211,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
   const { cloud: identity, several } = declared ? stageIdentities(declared, waves, fromRelease ? undefined : spec.stages[0]!.name) : { cloud: undefined, several: [] };
   // On a runtime each of the promote's machines holds its own profile's identity.
   for (const env of applyRuntimeOf(i.doc) ? [] : several) io.err(`${PRODUCT} ci: the stacks of ${env} take several up identities, and its promote is one job that holds them all; give ${env} one pair with identity.stacks and environments`);
-  const result = await generatePipeline(asPipelineSpec(structuredClone(declaration)), i.forge, {
+  const options: PipelineGenerateOptions = {
     ...pipelineGenerateOptions(i),
     // GitLab's cut is in the merge's own pipeline, so it names the job there that it counts; chant refuses this elsewhere.
     ...(fromRelease && i.forge === "gitlab" && i.recordJob ? { releaseCut: { ownRunJobs: [i.recordJob] } } : {}),
@@ -220,7 +221,9 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
     // The first stage's pull request job that records the plans. From a release there is none.
     ...(declared && !fromRelease ? recordPlansLogin({ cloud: declared, env: spec.stages[0]!.name }, { waves: waves[spec.stages[0]!.name] ?? [] }) : {}),
     ...(environmentSets ? { environmentSets } : {}),
-  });
+  };
+  // chant names each promote's forge environment after the words in force, `plywood-apply`.
+  const result = await withProductWords(i.words, () => generatePipeline(asPipelineSpec(structuredClone(declaration)), i.forge, options));
   if (!result.success) {
     io.err(`${PRODUCT} ci: chant's pipeline generator: ${result.error ?? "it wrote nothing"}`);
     return table.failed;

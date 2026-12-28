@@ -72,12 +72,13 @@ describe("the pulumi-up Op file", () => {
 });
 
 describe("the waves jobs' image and install lines (plywood#22)", () => {
+  const words = { product: "plywood" };
   const engine = { image: "plywood-tutorial-job:local", beforeScript: ["install pulumi", "install plunge"] };
 
-  it("wraps the spec with chant's options when there is an image or a line, and leaves it bare otherwise", () => {
-    expect(JSON.parse(wavesSpecText(SPEC, engine))).toEqual({ waves: SPEC, options: engine });
-    expect(JSON.parse(wavesSpecText(SPEC, { beforeScript: [] }))).toEqual(SPEC);
-    expect(JSON.parse(wavesSpecText(SPEC))).toEqual(SPEC);
+  it("wraps the spec with chant's options when there is an image or a line, and with plywood's name, which its jobs' environment has, always", () => {
+    expect(JSON.parse(wavesSpecText(SPEC, engine))).toEqual({ waves: SPEC, options: { ...engine, words } });
+    expect(JSON.parse(wavesSpecText(SPEC, { beforeScript: [] }))).toEqual({ waves: SPEC, options: { words } });
+    expect(JSON.parse(wavesSpecText(SPEC))).toEqual({ waves: SPEC, options: { words } });
     expect(unwrapWavesSpec(JSON.parse(wavesSpecText(SPEC, engine)))).toEqual(SPEC);
     expect(unwrapWavesSpec(SPEC)).toEqual(SPEC);
   });
@@ -107,7 +108,7 @@ describe("the waves jobs' image and install lines (plywood#22)", () => {
     const waves = { spec: SPEC, specFile: ".chant/op-waves/pulumi-up.spec.json", jobs: [], pipeline: {} };
     const io = { cwd: root, env: {}, out: () => {}, err: () => {} };
     expect(await writeWaveJobs(chant, "forgejo", waves, PRODUCT_WORDS, EXIT, io, engine)).toBe(EXIT.done);
-    expect(JSON.parse(atGenerate!)).toEqual({ waves: SPEC, options: engine });
+    expect(JSON.parse(atGenerate!)).toEqual({ waves: SPEC, options: { ...engine, words } });
     expect(readWavesSpec(root)).toEqual(SPEC);
     expect(readUpSpec(root)).toMatchObject({ name: "pulumi-up", step: { kind: "pulumi-up" } });
     // The same spec and engine a second time writes nothing new.

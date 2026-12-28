@@ -102,9 +102,9 @@ describe("the trigger agents' jobs", () => {
 describe("agent.apply-failed on the wave jobs", () => {
   it("puts agentFacts in the waves spec's options, with the relay key's secret", () => {
     const pipeline = { agent: agentOf(parseConfig("agent: { apply-failed: { relay_key_secret: RK }, max_runs: 1 }\n").doc)! };
-    expect(JSON.parse(wavesSpecText({ waves: [] }, wavesEngine(pipeline))).options).toEqual({ agentFacts: { relayKeyEnv: "RK" } });
+    expect(JSON.parse(wavesSpecText({ waves: [] }, wavesEngine(pipeline))).options).toEqual({ agentFacts: { relayKeyEnv: "RK" }, words: { product: "plywood" } });
     const plain = { agent: agentOf(parseConfig("agent: { apply-failed: true, max_runs: 1 }\n").doc)! };
-    expect(JSON.parse(wavesSpecText({ waves: [] }, wavesEngine(plain))).options).toEqual({ agentFacts: {} });
+    expect(JSON.parse(wavesSpecText({ waves: [] }, wavesEngine(plain))).options).toEqual({ agentFacts: {}, words: { product: "plywood" } });
     expect(wavesSpecText({ waves: [] }, wavesEngine({}))).not.toContain("agentFacts");
   });
 });

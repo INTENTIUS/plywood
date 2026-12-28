@@ -57,10 +57,9 @@ function repo(forge: Forge, yml?: string) {
   };
 }
 
-// GitLab's one file has the member's name in front of each job's.
-describe.each([["github", ""], ["forgejo", ""], ["gitlab", "shop-"]] as const)("the replan jobs on %s", (forge, member) => {
-  const OLD = [`${member}comment-preview`, `${member}comment-preview-note`];
-  const NEW = [`${member}replan`, `${member}replan-note`];
+describe.each(["github", "forgejo"] as const)("the replan jobs on %s", (forge) => {
+  const OLD = ["comment-preview", "comment-preview-note"];
+  const NEW = ["replan", "replan-note"];
 
   it("are replan and replan-note in a new repository", async () => {
     const r = repo(forge);
@@ -99,6 +98,21 @@ describe.each([["github", ""], ["forgejo", ""], ["gitlab", "shop-"]] as const)("
   }, 60_000);
 });
 
+describe("on GitLab, where a comment starts the merge request's own pipeline", () => {
+  it("writes neither job, nor the key, and ci says that the two are gone", async () => {
+    const r = repo("gitlab");
+    await r.init();
+    expect(r.yml()).not.toContain("replan_job");
+    expect(r.jobs()).toEqual([]);
+    expect((await r.ci()).err).not.toContain("are gone");
+    writeFileSync(r.workflow, `${readFileSync(r.workflow, "utf8")}\nshop-comment-preview:\n  script:\n    - npx --no-install plywood ci run plan\nshop-comment-preview-note:\n  script:\n    - npx --no-install plywood ci run note\n`);
+    const gone = await r.ci(true);
+    expect(gone.err).toContain("the jobs shop-comment-preview and shop-comment-preview-note are gone");
+    expect(JSON.parse(gone.out[0]!)).toMatchObject({ jobNames: { from: ["shop-comment-preview", "shop-comment-preview-note"], to: [] } });
+    expect(r.jobs()).toEqual([]);
+  }, 60_000);
+});
+
 describe("replan_job", () => {
   it("is comment-preview or replan, and comment-preview without the key", () => {
     expect(replanJobOf({})).toBe("comment-preview");
@@ -108,8 +122,8 @@ describe("replan_job", () => {
   });
 
   it("keeps a member's name in front, and reads a job of the same name alone as the team's own", () => {
-    expect(replanJobChange("shop-comment-preview:\n  a: 1\nshop-comment-preview-note:\n  a: 1\n", { replan_job: "replan" })?.to).toEqual(["shop-replan", "shop-replan-note"]);
-    expect(replanJobChange("jobs:\n  replan:\n    a: 1\n", {})).toBeUndefined();
-    expect(replanJobChange(undefined, { replan_job: "replan" })).toBeUndefined();
+    expect(replanJobChange("shop-comment-preview:\n  a: 1\nshop-comment-preview-note:\n  a: 1\n", { replan_job: "replan" }, "forgejo")?.to).toEqual(["shop-replan", "shop-replan-note"]);
+    expect(replanJobChange("jobs:\n  replan:\n    a: 1\n", {}, "github")).toBeUndefined();
+    expect(replanJobChange(undefined, { replan_job: "replan" }, "github")).toBeUndefined();
   });
 });

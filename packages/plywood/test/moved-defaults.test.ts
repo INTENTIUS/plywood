@@ -27,6 +27,7 @@ const APPROVAL = "plywood: each wave a merge applies waits for an approval of it
 const IDENTITY =
   "plywood: a pull request's environment is planned with the plan identity, and a job takes the apply identity only once a person approved that head commit with that plan (plan-then-apply); one job held it throughout (apply). An approval of the plan's digest alone no longer counts, and an empty plan starts no apply. Write the CI files again, and give the plan identity the pull request environments' state to read; set ephemeral.identity: apply to keep it";
 const TTL = "plywood: a pull request's environment is taken down 24h after its last update; it stood for 72h; set ephemeral.ttl: 72h to keep it";
+const PROMOTION = "plywood: with promotion set, each environment is applied from a release, and a merge applies nothing; a merge applied the first environment. Write the CI files again to take it; set apply.when: merge to keep it";
 const BARE = "plywood: with no arguments the help is printed and the exit code is 1; it was 0; a script that wants the help calls --help, which exits 0";
 
 describe("the defaults that moved", () => {
@@ -50,7 +51,7 @@ describe("the defaults that moved", () => {
 
   it("name only what the repository uses", () => {
     // GitLab took no locks at the preview, and a release's waves read promote.approval.
-    expect(check("forge: gitlab\npromotion: [dev, prod]\n").notices).toEqual([BARE]);
+    expect(check("forge: gitlab\npromotion: [dev, prod]\n").notices).toEqual([PROMOTION, BARE]);
     expect(check("forge: gitlab\n").notices).toEqual([APPROVAL, BARE]);
     expect(check("forge: github\napply: { when: pull-request }\n").notices).toEqual([LOCKS, BARE]);
     expect(check("forge: gitlab\nidentity: { preview: { aws: 'arn:aws:iam::111111111111:role/p' }, up: { aws: 'arn:aws:iam::111111111111:role/u' } }\napply: { when: pull-request }\n").notices).toEqual([expect.stringContaining("the plan of an apply before merge"), BARE]);

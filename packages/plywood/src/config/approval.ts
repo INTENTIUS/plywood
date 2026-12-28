@@ -31,7 +31,7 @@
 import type { OpWavesInvolved } from "@intentius/chant/op";
 import { opWavesInvolvedProblems } from "@intentius/chant/op/op-waves";
 import { applyWhenOf, mergeApprovalOf } from "./apply";
-import { error, isObject, oneOf, onlyKeys, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
+import { error, isObject, oneOf, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 import type { ChantApprovalSource, ChantGatePolicy, ChantQuorumNode, ChantQuorumRule } from "../chant-config";
 
 export const GATES = ["always", "on-destructive", "never"] as const;
@@ -135,6 +135,8 @@ export function approvalOf(doc: RawConfig): ChantApprovalSource {
 }
 
 export function gateOf(doc: RawConfig): ChantGatePolicy {
+  // The gate of an update before merge asks for an approval of every plan that changes something, whatever `gate` says.
+  if (applyWhenOf(doc) === "pull-request") return "always";
   return typeof doc.gate === "string" && (GATES as readonly string[]).includes(doc.gate) ? (doc.gate as ChantGatePolicy) : DEFAULT_GATE;
 }
 
@@ -231,7 +233,9 @@ function involvedProblems(doc: RawConfig): ConfigProblem[] {
  */
 function pullRequestApprovalProblems(doc: RawConfig): ConfigProblem[] {
   if (applyWhenOf(doc) === "pull-request") {
+    const own = Object.entries(isObject(doc.stacks) ? doc.stacks : {}).filter(([, s]) => isObject(s) && s.gate !== undefined && s.gate !== "always").map(([stack]) => `stacks.${stack}.gate`);
     return [
+      ...[...(doc.gate !== undefined && doc.gate !== "always" ? ["gate"] : []), ...own].map((key) => warning(key, "is for the waves a merge runs. With apply.when: pull-request every update that changes something waits for one approval of its plan; set gate: always, or leave it out")),
       ...(doc.approval === "pr-review" ? [error("approval", "is pr-review, which goes with the waves a merge runs, and apply.when: pull-request updates before the merge on an approval of the plan. Set approval to ledger or sealed, or set apply.when: merge")] : []),
       ...(doc.approval_rules !== undefined ? [error("approval_rules", "count the approvers of a merge's waves and of a release, and apply.when: pull-request updates before the merge on one approval of the plan. Drop approval_rules, or set apply.when to merge or release")] : []),
     ];

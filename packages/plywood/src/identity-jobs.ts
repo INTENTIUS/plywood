@@ -17,7 +17,12 @@
  *   review_stacks       the jobs that make, remove and sweep a review stack
  *                       take the up identity of the rules that name `pr-*`,
  *                       and the job that plans it their preview identity
- *                       (`identity: plan-then-apply`)
+ *                       (`identity: plan-then-apply`). The contract writes
+ *                       these, with the token each forge gives them
+ *
+ * An update's token is told from a preview's by chant's `applyStage`: the
+ * environment `plywood-apply` on GitHub where the stack has none of its own,
+ * and an audience of its own on GitLab and Forgejo.
  */
 import { resolveCloudIdentity, resolvePrEnvCloudIdentity, resolveTargetCloudIdentity, type CloudIdentityDeclaration, type CloudTradeSpec } from "@intentius/chant/ci-identity";
 import type { ForgeCheckContract, ForgeCheckJob, ForgeCheckRepository, JobEvent } from "@intentius/chant/forge-check";
@@ -30,6 +35,7 @@ import { reviewIdentityOf } from "./config/review-stacks";
 import { hasActions, stacksOf } from "./config/stacks";
 import type { RawConfig } from "./config/types";
 import { environmentFor, startTrade } from "./jobs";
+import { PRODUCT_WORDS } from "./words";
 import type { RuntimeIdentity } from "./runtime-identity";
 
 export interface IdentityJobsInput {
@@ -47,7 +53,29 @@ export interface IdentityJobsInput {
 }
 
 /** chant's writers of a job's token and identities, from `@intentius/chant/forge-check`. */
-export type JobTokens = Pick<typeof import("@intentius/chant/forge-check"), "jobIdentities" | "jobToken">;
+export type JobTokens = Pick<typeof import("@intentius/chant/forge-check"), "jobIdentities" | "jobToken" | "pipelineContract">;
+
+/** The part of a contract's job that says who it is: its token, its forge environment and its identities. */
+type UpdateToken = Omit<ForgeCheckJob, "name" | "identity" | "runner">;
+
+/** An update job's token and trade as chant's generators render the job (`applyStage`), read from the up job of a contract with that one pipeline. */
+function updateToken(i: IdentityJobsInput, { pipelineContract }: JobTokens, spec: CloudTradeSpec, forgeEnvironment?: string): UpdateToken {
+  const { jobs } = pipelineContract({ forge: i.forge, repository: i.repository, words: PRODUCT_WORDS, pipelines: [{ name: "update", identity: { plan: spec, apply: spec }, ...(forgeEnvironment ? { forgeEnvironment } : {}) }] });
+  const { name: _name, identity: _identity, ...token } = jobs.find((j) => j.identity === "apply")!;
+  return token;
+}
+
+/** The name the contract's review jobs start with. */
+const REVIEW = "pull request";
+
+/** The jobs of the review stacks, as chant's contract writes them. */
+function reviewJobs(i: IdentityJobsInput, { pipelineContract }: JobTokens): ForgeCheckJob[] {
+  const apply = i.doc.review_stacks === undefined ? undefined : resolvePrEnvCloudIdentity(i.cloud, undefined, "apply");
+  if (!apply) return [];
+  const plan = reviewIdentityOf(i.doc) === "plan-then-apply" ? resolvePrEnvCloudIdentity(i.cloud, undefined, "plan") : undefined;
+  const { jobs } = pipelineContract({ forge: i.forge, repository: i.repository, words: PRODUCT_WORDS, pipelines: [{ name: REVIEW, identity: { plan: apply, apply }, review: { ...(plan ? { plan } : {}), apply } }] });
+  return jobs.filter((j) => j.name.startsWith(`${REVIEW} review `));
+}
 
 /** Whether every job that takes an up identity is a stack's own, so those stand for the pipeline's up job. The day-2 action job runs for any stack, in no forge environment. */
 const wavesAlone = (doc: RawConfig): boolean => applyWhenOf(doc) === "merge" && promotionOf(doc) === undefined && !hasActions(doc);
@@ -68,7 +96,8 @@ const driftUpOnBranch = (i: IdentityJobsInput): boolean => {
  * token. An AWS runtime's build takes its project's service role, so its job
  * is the one that starts it, with `apply.runtime.role` or nothing to trust.
  */
-function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, jobToken }: JobTokens): ForgeCheckJob[] {
+function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, tokens: JobTokens): ForgeCheckJob[] {
+  const { jobIdentities, jobToken } = tokens;
   return r.updates.flatMap((u): ForgeCheckJob[] => {
     const stacks = u.stacks.length ? u.stacks : Object.keys(stacksOf(i.doc));
     const forgeEnvironment = i.forge === "forgejo" || u.beforeMerge ? undefined : (u.environment ?? (i.jobs && stacks[0] !== undefined ? environmentFor(stacks[0], i.jobs)?.name : undefined));
@@ -79,9 +108,9 @@ function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, { jobIdentities, 
       ...(i.runner ? { runner: i.runner } : {}),
     };
     if (!u.token) {
-      const token = jobToken(i.forge, i.repository, { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) });
+      if (r.role === undefined) return [{ ...job, token: jobToken(i.forge, i.repository, { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) }) }];
       // The one identity a job of the forge takes for an update: apply.runtime.role, which starts the build.
-      return [r.role !== undefined ? { ...job, name: `${u.stacks.join(", ") || i.env} up starts on ${r.on}`, token, ...jobIdentities(startTrade(r.role, i.cloud)) } : { ...job, token }];
+      return [{ ...job, name: `${u.stacks.join(", ") || i.env} up starts on ${r.on}`, ...updateToken(i, tokens, startTrade(r.role, i.cloud), forgeEnvironment) }];
     }
     const token = { ...u.token, pattern: false, claims: {}, placeholders: u.placeholders };
     if (u.clouds) return [{ ...job, token, ...u.clouds }];
@@ -110,10 +139,10 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
     out.push({
       name,
       identity,
-      token: jobToken(i.forge, i.repository, event),
-      ...(forgeEnvironment ? { forgeEnvironment } : {}),
       ...(identity === "apply" && i.runner ? { runner: i.runner } : {}),
-      ...jobIdentities(spec),
+      ...(identity === "apply"
+        ? updateToken(i, tokens, spec, forgeEnvironment)
+        : { token: jobToken(i.forge, i.repository, event), ...(forgeEnvironment ? { forgeEnvironment } : {}), ...jobIdentities(spec) }),
     });
   };
 
@@ -132,16 +161,9 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
     }
   }
 
-  // The preview an update before merge starts from: the pull request's program in a pipeline of the default branch, with that branch's token.
-  if (applyWhenOf(i.doc) === "pull-request" && (promotionOf(i.doc)?.[0] ?? i.env) === i.env) add(`${i.env} preview before the update`, "plan", resolveCloudIdentity(i.cloud, i.env)?.plan, { on: "branch" });
-
-  if (i.doc.review_stacks !== undefined) {
-    const spec = resolvePrEnvCloudIdentity(i.cloud);
-    if (reviewIdentityOf(i.doc) === "plan-then-apply") add("review stack plan", "plan", resolvePrEnvCloudIdentity(i.cloud, undefined, "plan"), { on: "pull-request" });
-    add("review stack up", "apply", spec, { on: "pull-request" });
-    add("review stack down", "apply", spec, { on: "pull-request" });
-    add("review stack sweep", "apply", spec, { on: "branch" });
-  }
+  // The preview an update before merge starts from: a merge request's own pipeline on GitLab, and a pipeline of the default branch on the other forges.
+  if (applyWhenOf(i.doc) === "pull-request" && (promotionOf(i.doc)?.[0] ?? i.env) === i.env) add(`${i.env} preview before the update`, "plan", resolveCloudIdentity(i.cloud, i.env)?.plan, { on: i.forge === "gitlab" ? "pull-request" : "branch" });
+  out.push(...reviewJobs(i, tokens));
   return out;
 }
 

@@ -600,6 +600,13 @@
             }
           }
         },
+        "up_trust": {
+          "type": "string",
+          "enum": [
+            "separate"
+          ],
+          "description": "separate: each up identity's trust asks for the token an up job presents, as `plywood config identities` prints it. Until it is set, init, ci, upgrade and config check print the trust, and forge check fails."
+        },
         "aws": {
           "type": "object",
           "additionalProperties": false,
@@ -2586,7 +2593,7 @@
         "comment-preview"
       ],
       "default": "comment-preview",
-      "description": "The name of the job that previews a pull request again on a /plywood preview comment; its note job adds -note. plywood init sets replan in a new plywood.yml."
+      "description": "The name of the job that previews a pull request again on a /plywood preview comment; its note job adds -note. On GitLab the comment starts a merge request pipeline instead. plywood init sets replan in a new plywood.yml."
     },
     "promotion": {
       "type": "array",

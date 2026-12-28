@@ -9,7 +9,10 @@
  * optional suffix, so chant's pulumi lexicon runs `destroy` and `stack rm`
  * on no other stack (src/review-stacks.ts).
  */
+import { targetGlobMatch } from "@intentius/chant/ci-identity";
 import { productDefault } from "@intentius/chant/product/defaults";
+import type { ForgeKind } from "../chant-product";
+import { IDENTITY_CLOUDS, identityRules, type StageIdentityRule } from "./identity";
 import { withVocabularyKeys } from "./vocabulary";
 import { error, isObject, oneOf, onlyKeys, warning, type ConfigGroup, type ConfigProblem, type RawConfig } from "./types";
 
@@ -35,6 +38,41 @@ const STACK_KEY = /^[^/\s]+\/[^/\s]+$/;
 /** The review stack's name for pull request `pr`, from plywood.yml's pattern. */
 export function reviewStackName(pattern: string, pr: number | string): string {
   return pattern.replace("{number}", String(pr));
+}
+
+const positive = (r: StageIdentityRule): string[] => (r.environments ?? []).filter((g) => !g.startsWith("!"));
+/** Whether a rule names a review stack's environment, `pr-<number>`, which a rule for every environment does not. */
+const forReview = (r: StageIdentityRule): boolean => positive(r).some((g) => targetGlobMatch(g, "pr-1"));
+
+/**
+ * A review stack's jobs run for an open pull request, so their up identity
+ * reaches review stacks and nothing else. One it shares with another rule, or
+ * one whose rule covers another environment too, is refused.
+ */
+function reviewIdentityProblems(doc: RawConfig): ConfigProblem[] {
+  const out: ConfigProblem[] = [];
+  for (const cloud of IDENTITY_CLOUDS) {
+    const rules = identityRules(doc, cloud);
+    const others = rules.filter((r) => !forReview(r));
+    for (const r of rules.filter(forReview)) {
+      const wide = positive(r).filter((g) => !g.startsWith("pr-"));
+      if (wide.length) out.push(error(`identity.stacks.${r.glob}.environments`, `covers ${wide.join(", ")} beside the review stacks' pr-*, and a review stack is updated for a pull request that is still open; give the review stacks a rule of their own with environments: ["pr-*"]`));
+      const other = others.find((o) => o.up === r.up || o.preview === r.up);
+      if (other) out.push(error(`identity.stacks.${r.glob}.up.${cloud}`, `is also the ${other.up === r.up ? "up" : "preview"} identity of ${other.glob === undefined ? "every stack" : other.glob}, and a review stack is updated for a pull request that is still open; give the review stacks an up identity of their own`));
+    }
+  }
+  return out;
+}
+
+/**
+ * On GitLab and Forgejo a review stack's jobs come from the pull request's
+ * own pipeline file, and no claim of their token says whether the gate ran.
+ * On GitHub they come from the target branch's, and their token names it.
+ */
+export function reviewExposure(doc: RawConfig, forge: ForgeKind): string | undefined {
+  if (forge === "github" || doc.review_stacks === undefined || !IDENTITY_CLOUDS.some((c) => identityRules(doc, c).some(forReview))) return undefined;
+  const change = forge === "gitlab" ? "merge request" : "pull request";
+  return `review_stacks on ${forge}: the ${change}'s own branch holds the file these jobs run from, so whoever can push a branch here can take the review stacks' up identity without an approval. Let that identity reach review stacks alone`;
 }
 
 export const reviewStacks: ConfigGroup = {
@@ -65,6 +103,7 @@ export const reviewStacks: ConfigGroup = {
       out.push(error("review_stacks.name", "is pr-{number} or pr-{number}-<suffix>: chant creates, destroys and removes stacks named so and no others"));
     }
     if (r.ttl !== undefined && (typeof r.ttl !== "string" || !TTL.test(r.ttl))) out.push(error("review_stacks.ttl", "is a duration such as 30m, 72h or 7d"));
+    out.push(...reviewIdentityProblems(doc));
     return out;
   },
   translate(doc, out) {

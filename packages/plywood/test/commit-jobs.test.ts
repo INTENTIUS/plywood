@@ -94,7 +94,11 @@ describe("respond.commit", () => {
     expect(jobs["shop-plywood-fmt-push"]!.environment).toEqual({ name: "shop-plywood-fmt-push", action: "access" });
     expect(read(FILE.gitlab)).not.toContain("id_tokens");
     expect(JSON.stringify(jobs["shop-plywood-fmt"])).not.toContain(COMMIT_TOKEN);
-    const script = jobs["shop-plywood-fmt"]!.script!;
+    // The first job plays the second in the merge request's own pipeline, and runs none of its code.
+    expect(jobs["shop-plywood-fmt"]!.script!.join("\n")).not.toMatch(/plywood commit (run|land)/);
+    expect(jobs["shop-plywood-fmt"]!.script!.at(-1)).toContain("plywood commit start --forge gitlab");
+    const script = jobs["shop-plywood-fmt-run"]!.script!;
+    expect(script.findIndex((l) => l.includes("plywood commit run"))).toBeGreaterThan(0);
     expect(script.findIndex((l) => l.startsWith("unset ") && l.includes("CI_JOB_TOKEN"))).toBeLessThan(script.findIndex((l) => l.includes("plywood commit run")));
     expect(read(".gitlab/plywood.yml")).toMatch(/components pr-notes .*--commit-job fmt/);
     expect((parseYAML(read(".gitlab-ci.yml")) as { stages: string[] }).stages).toContain("ops");

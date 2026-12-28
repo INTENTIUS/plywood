@@ -18,7 +18,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { productAliases, rewriteProductArgv, type ProductNameAlias } from "@intentius/chant/product/contract";
 import { productDefault } from "@intentius/chant/product/defaults";
 import { lookupConfig } from "./config/index";
-import { configCheck } from "./config-check";
+import { configCheck, withUpTrust } from "./config-check";
 import { EXIT, exitLines, type ExitTable } from "./exit-codes";
 import { action } from "./actions";
 import { request, templates } from "./app-templates";
@@ -439,7 +439,7 @@ async function config(args: string[], table: ExitTable, emit: Emit): Promise<num
     emit(command, table.failed, { error: message }, `${PRODUCT}: ${message}`, true);
     return table.failed;
   }
-  const r = configCheck(process.cwd(), file, await checkoutReads(process.cwd(), file));
+  const r = await withUpTrust(configCheck(process.cwd(), file, await checkoutReads(process.cwd(), file)), process.env);
   const code = r.ok ? table.done : table.failed;
   emit(command, code, r.envelope, r.lines.join("\n"), !r.ok);
   return code;

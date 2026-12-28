@@ -47,11 +47,11 @@
     "metafile": "../../node_modules/.cache/plywood/metafile.json"
   },
   "dependencies": {
-    "@intentius/chant": "0.126.0",
-    "@intentius/chant-lexicon-forgejo": "0.126.0",
-    "@intentius/chant-lexicon-github": "0.126.0",
-    "@intentius/chant-lexicon-gitlab": "0.126.0",
-    "@intentius/chant-lexicon-pulumi": "0.125.1",
+    "@intentius/chant": "0.127.0",
+    "@intentius/chant-lexicon-forgejo": "0.127.0",
+    "@intentius/chant-lexicon-github": "0.127.0",
+    "@intentius/chant-lexicon-gitlab": "0.127.0",
+    "@intentius/chant-lexicon-pulumi": "0.126.0",
     "tsx": "^4.23.15"
   }
 }

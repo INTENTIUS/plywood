@@ -208,7 +208,7 @@ describe("golden files", () => {
       name: expect.any(String),
       schema: 1,
       members: [{ name: "shop", dir: "infra", kind: "pulumi" }],
-      pins: [{ package: "@intentius/chant-lexicon-pulumi", version: "0.125.1" }],
+      pins: [{ package: "@intentius/chant-lexicon-pulumi", version: "0.126.0" }],
       ci: { workflow: "trunk-curated+apply-on-merge", locks: "apply" },
     });
     const components = readFileSync(join(root, "plywood.component.ts"), "utf8");

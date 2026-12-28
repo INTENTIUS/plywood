@@ -23,7 +23,7 @@ apply: { when: release }
 
 In a new repository `plywood init` writes both keys, with the environments in the order it reads from the stacks' names. Check that order before you commit. A release moves through two environments or more, so `init` keeps updates on merge where it finds a single one. It does the same for a stack name it cannot place in the order. It says why each time. List the environments under `promotion` and run `init` again to deliver by release with such a name.
 
-In a repository that has plywood, run `plywood ci` after you change either key. Commit the files it writes:
+After you change either key in a repository that has plywood, run `plywood init` and then `plywood ci`. Commit the files it writes:
 
 | File | Holds |
 |---|---|
@@ -120,7 +120,7 @@ apply: { when: merge }
 To move:
 
 1. Let the merge's running waves finish.
-2. Run `plywood ci` and commit the changes. plywood removes the first environment's merge workflow and the stage spec beside it.
+2. Run `plywood init` and then `plywood ci`, and commit the changes. plywood removes the first environment's merge workflow and the stage spec beside it.
 3. With `approval_rules`, set `approval` to `ledger` or `sealed`.
 4. Merge, and the cut job runs.
 5. Run `plywood promote --to <first environment>` with that release, and then promote it into each environment after it.

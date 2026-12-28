@@ -67,3 +67,5 @@ A promote names its gates after the environment. The gate of `prod` is `prod`, a
 ## Signed approvals
 
 With `approval: sealed`, add `--sign`. The approval then needs an SSH key listed in `.chant/allowed_signers` at base, and CI jobs hold no such key.
+
+With `apply.when: pull-request` the same key seals the pull request's gate. Run `plywood init` after you set it: `init` writes `identity.gates.up` into `chant.workspace.json`, which the gate reads at base. In a `chant.workspace.jsonc` add the entry yourself.

@@ -23,6 +23,8 @@ It also writes `chant.workspace.json`, `chant.config.ts`, `plywood.component.ts`
 
 The pipeline is chant's [pull request CI](https://intentius.io/chant/guide/pull-request-ci/) with plywood's words on its notes, statuses and comments.
 
+The top of each generated file says that it is yours. It also names the command that generates it. Keep jobs of your own in a file beside it. Jobs you add to the pull request workflow stay through each `plywood ci`.
+
 ## Options
 
 | Flag | Effect |

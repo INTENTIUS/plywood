@@ -27,6 +27,8 @@ The comment starts five jobs, one after the other. The pull request's program ru
 
 `apply.requires` lists fewer of them. Merge once the update is done; nothing updates again on merge.
 
+`approval` is `ledger` or `sealed` here, and [`sealed` counts signed approvals alone](/plywood/guides/approve-a-wave/#signed-approvals). `approval_rules` and `promotion` go with updates after the merge, and plywood refuses them beside `apply.when: pull-request`.
+
 The pull request takes its locks when it updates, and lets go of them when it merges or closes. `locks.when: preview` takes them from its first preview.
 
 ## The five jobs
@@ -45,7 +47,7 @@ GitLab puts the member's name in front of each, as in `shop-apply-plan`.
 
 A `runner` for each stage puts `apply-plan` on the preview's runner and `apply` on the update's. The other three run on the default runner.
 
-Make `plywood/preview` the required status on the target branch. The five jobs run in a workflow of the default branch, so a branch rule that requires a check named `apply` has none to find on the pull request. Name the status there in its place.
+Make `plywood/preview` the required status on the target branch. The five jobs run in a workflow of the default branch, so a branch rule that requires a check named `apply` has none to find on the pull request. Name the status there in its place, or `chant/ref-gate` when `plywood.yml` has `evidence`. `plywood forge check` reads the rule on the forge and names the branch when it still requires `apply`.
 
 ## The preview identity
 

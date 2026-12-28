@@ -3,7 +3,7 @@ title: 'CLI'
 description: 'Every plywood command and flag.'
 ---
 
-Every command takes `--json`, which prints one JSON object on stdout in place of the text. `plywood --help` prints this list, and `plywood --version` the release. The object is described under [JSON output](#json-output).
+Every command takes `--json`, which prints one JSON object on stdout in place of the text, on a failure too. `plywood --help` prints this list, and `plywood --version` the release. The object is described under [JSON output](#json-output).
 
 ## Setup
 
@@ -12,13 +12,28 @@ Every command takes `--json`, which prints one JSON object on stdout in place of
 | `plywood init [--preset <name>] [--gate <when>] [--engine pulumi\|plunge] [--forge <kind>] [--env <env>] [--no-bucket-check] [--dry-run] [--yes]` | writes `plywood.yml`, the stacks and the workflows, from the repository; `--preset` is `release` (the default), `merge`, `before-merge` or `approve-all` |
 | `plywood import <source> [<file>...]` | runs `init` with `plywood.yml` read from `pulumi-actions`, `deployments`, `spacelift` or `env0` settings; a file alone names its source by its path, and the flags are `init`'s |
 | `plywood init --print-prompt` | prints the prompt that has a coding agent set plywood up |
-| `plywood upgrade [<version>] [--chant <version>] [--forge <kind>] [--env <env>] [--no-install] [--dry-run]` | moves `@intentius/plywood` and the chant packages to a release, installs them, and writes the workflow again |
-| `plywood ci [--forge <kind>] [--env <env>] [--output <file>] [--dry-run]` | writes the pull request workflow, and a file for each other job `plywood.yml` asks for |
-| `plywood config check [--config <path>]` | checks `plywood.yml` and prints the settings in force, with a warning for each identity, runner or state two environments share ([Scope state and cloud access](/plywood/guides/scope-state-access/#keep-environments-apart)). A setting the file leaves out and whose default has moved gets one line, with the default now, the one before and the key that keeps it |
+| `plywood upgrade [<version>] [--chant <version>] [--forge <kind>] [--env <env>] [--no-install] [--dry-run]` | moves `@intentius/plywood` and the chant packages to a release, installs them, and writes the workflow again. It prints each default that moved, before it writes |
+| `plywood ci [--forge <kind>] [--env <env>] [--output <file>] [--check] [--dry-run]` | writes the pull request workflow, and a file for each other job `plywood.yml` asks for. It prints each default that moved first, and a run that fails puts every file back. `--check` compares `.chant/pipeline.ts` with `plywood.yml` and writes nothing |
+| `plywood config check [--config <path>]` | checks `plywood.yml` and prints the settings in force and the status to require on the default branch, with a warning for each identity, runner or state two environments share ([Scope state and cloud access](/plywood/guides/scope-state-access/#keep-environments-apart)). A setting the file leaves out and whose default has moved gets one line, with the default now, the one before and the key that keeps it |
 | `plywood config identities [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>]` | prints the preview and up identity each stack takes, per cloud, and the trust to set for each: an AWS trust policy, a Google Cloud attribute condition, Azure federated credentials and Pulumi Cloud's allowed subjects. Under `apply.runtime` it prints the identity of the machine that updates each stack. The repository is the `origin` remote's unless `--repo` names it, and the default branch is `main` unless `--default-branch` does |
-| `plywood forge check [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>] [--require-clouds]` | prints the identities next to the forge, cloud and Pulumi Cloud setup |
+| `plywood forge check [--config <path>] [--env <env>] [--forge <kind>] [--repo <owner/name>] [--default-branch <b>] [--require-clouds]` | prints the identities next to the forge, cloud and Pulumi Cloud setup, and names a branch rule that still requires the earlier `apply` check |
 
 plywood also accepts the [earlier names](#earlier-names) of some commands and flags.
+
+### The forge
+
+`init`, `ci` and `upgrade` pick the forge from the first of these that names one:
+
+1. `--forge`
+2. `forge` in `plywood.yml`
+3. the workflow files plywood already wrote in the repository
+4. the `origin` remote
+
+`ci` prints its pick and the reason on stderr. When nothing names a forge `ci` stops with a line that asks for `--forge`. The same goes for `upgrade`. `init` takes GitHub. A repository with one forge's files keeps to that forge: `ci`, `init` and `upgrade` stop before they write another's beside them.
+
+### The directory
+
+Run a command anywhere in the repository. plywood finds `plywood.yml` in the directory or above it, and reads and writes the files beside it. A path you give a flag starts from the directory you are in.
 
 ## Stages
 
@@ -119,7 +134,7 @@ The generated jobs also call `plywood ci <sub>`, `plywood components`, `plywood 
 
 ## Earlier names
 
-A script that uses one of these runs as before, and plywood names the new one on stderr.
+plywood runs the new command for each of these and names it on stderr.
 
 | Earlier | Now |
 |---|---|
@@ -134,6 +149,8 @@ A script that uses one of these runs as before, and plywood names the new one on
 | `plywood query "<sql>"` | `plywood query --sql "<sql>"` |
 | `plywood audit record` with `--since`, `--file` or `--json`, and no `--check` | `plywood query audit` |
 
+`plywood audit record --json` now prints one JSON object with the audit lines in `rows`. Release 0.4.2 printed one object per line, so a script that reads the output line by line needs to read `rows`.
+
 ## JSON output
 
 | Field | Holds |
@@ -144,8 +161,10 @@ A script that uses one of these runs as before, and plywood names the new one on
 | `exitCode` | the exit code |
 | `status` | `ok`, or the exit code's name when it is above 0, such as `waiting` |
 | `results` | the command's own fields, or `null` when it could not run |
-| `error` | why the command failed, when it says so |
+| `error` | why the command failed; the last line it printed on stderr when the command gives no other reason |
 
-The command's own fields are also at the top level, beside `command`. `plywood ci` and the stack operations report a `status` of their own there. So do `control put`, `control retire` and `control dispatch`. `control import` lists its entries under `results`. For these commands the envelope's own `status` or `results` is under `run`, as in `"run": { "status": "ok" }`. `plywood forge check`, `audit`, `query` and the commands that run chant's print chant's own JSON.
+The command's own fields are also at the top level, beside `command`. `plywood ci` and the stack operations report a `status` of their own there, as do `control put`, `control retire` and `control dispatch`. `control import` lists its entries under `results`. For these commands the envelope's own `status` or `results` is under `run`, as in `"run": { "status": "ok" }`. `plywood audit`, `query` on every table but `audit`, and the commands that run chant's print chant's own JSON when they finish. `plywood mcp` speaks its protocol on stdout.
+
+`init`, `ci` and `upgrade` list each default that moved in `moved`, with its `key`.
 
 Exit codes are on [Exit codes](/plywood/reference/exit-codes/).

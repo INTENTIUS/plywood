@@ -96,8 +96,12 @@ export function jobRuntimeOf(doc: RawConfig, cloud: CloudIdentityDeclaration | u
 /** {@link jobRuntimeOf} for the waves a merge runs. An update before merge has none, and takes {@link beforeMergeRuntime}. */
 export const wavesRuntimeOf = (doc: RawConfig, cloud: CloudIdentityDeclaration | undefined): JobRuntime | undefined => (applyWhenOf(doc) === "pull-request" ? undefined : jobRuntimeOf(doc, cloud));
 
-/** Each start secret under its own name, by reference. On GitLab each CI/CD variable is in its jobs already. */
-const startVariables = (forge: ForgeKind, r: JobRuntime): Record<string, string> => (forge === "gitlab" ? {} : Object.fromEntries(startSecrets(r).map((name) => [name, secretReference(forge, name)])));
+/**
+ * Each start secret under its own name, by reference. GitLab's jobs have the
+ * CI/CD variables of their environment without a line, and chant reads the
+ * names here to end every other job of the file that one reaches.
+ */
+export const startVariables = (forge: ForgeKind, r: Pick<ApplyRuntime, "on" | "secrets">): Record<string, string> => Object.fromEntries(startSecrets(r).map((name) => [name, secretReference(forge, name)]));
 
 const opRuntime = (r: JobRuntime, profile: string | undefined, variables: Record<string, string>): OpWaveRuntime => ({
   name: r.on,

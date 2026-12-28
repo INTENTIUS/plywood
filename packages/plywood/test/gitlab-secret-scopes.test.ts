@@ -28,8 +28,18 @@ describe("the scopes of the CI/CD variables", () => {
 
   it("adds an update's own environments to the secrets its job reads", () => {
     const d = doc("apply: { when: merge, runtime: { on: fly, profile: prod } }", "forge_environments: { shop/prod: live }");
-    expect(scopes(d)).toEqual({ CHANT_FORGE_TOKEN: ["plywood-forge", "live"], FLY_API_TOKEN: ["plywood-forge", "live"], CHANT_GIT_TOKEN: ["plywood-forge", "live"] });
+    expect(scopes(d)).toEqual({ CHANT_FORGE_TOKEN: ["plywood-forge", "live", "plywood-apply"], FLY_API_TOKEN: ["plywood-apply", "live"], CHANT_GIT_TOKEN: ["plywood-apply", "live"] });
     expect(secretScopesLine(d)).toContain("Add a variable once for each of its environments");
+  });
+
+  it("keeps what starts a machine to the environments of the jobs that start one", () => {
+    const fly = (...yml: string[]): string[] | undefined => scopes(doc(...yml)).FLY_API_TOKEN;
+    const live = "forge_environments: { shop/prod: live }";
+    expect(fly("apply: { when: pull-request, runtime: { on: fly } }", live)).toEqual(["plywood-apply"]);
+    expect(fly("apply: { runtime: { on: fly, stacks: [shop/prod] } }", live)).toEqual(["live"]);
+    // A promote decides in the stage's environment, and starts the machine in one beside it.
+    expect(fly("promotion: [dev, prod]", "apply: { runtime: { on: fly } }", live)).toEqual(["plywood-apply", "live-apply"]);
+    expect(fly("promotion: [dev, prod]", "environments: { dev: { forge_environment: development } }", "apply: { when: merge, runtime: { on: fly } }", live)).toEqual(["development", "live-apply"]);
   });
 
   it("keeps the update before a merge from the merge token and the model keys", () => {
@@ -91,6 +101,8 @@ describe("the scopes and the jobs plywood writes", () => {
   it.each([
     ["after a merge", ["apply: { when: merge, runtime: { on: fly, profile: prod } }", "forge_environments: { shop/prod: live }"]],
     ["before a merge", ["apply: { when: pull-request, merge: auto, merge_token_env: MERGE_TOKEN }"]],
+    ["before a merge on a machine", ["apply: { when: pull-request, runtime: { on: fly, profile: prod } }"]],
+    ["in a promote", ["promotion: [dev, prod]", "apply: { runtime: { on: fly, profile: prod } }", "forge_environments: { shop/prod: live }"]],
   ])("reach each job that reads a variable by name, with updates %s", async (_, yml) => {
     const all = [...SECRETS, ...yml];
     const jobs = await jobsOf(all);

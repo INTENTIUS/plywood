@@ -7,7 +7,8 @@
  *   forge_environments  the waves' update jobs and the drift jobs run in
  *                       their stack's forge environment on GitHub and
  *                       GitLab, which GitHub names in the token's subject.
- *                       A promote and an update before the merge run in none.
+ *                       An update before the merge runs in none, and a promote
+ *                       in its stage's `forge_environment`
  *   apply.runtime       a machine updates each wave with its own token, and
  *                       the job that starts it logs in to no cloud, or with
  *                       `role` to the AWS role that starts a build. A stack
@@ -34,8 +35,9 @@ import type { JobSettings } from "./config/jobs";
 import { promotionOf } from "./config/promotion";
 import { reviewIdentityOf } from "./config/review-stacks";
 import { hasActions, stacksOf } from "./config/stacks";
-import { isObject, type RawConfig } from "./config/types";
+import type { RawConfig } from "./config/types";
 import { environmentFor, startTrade } from "./jobs";
+import { holdsStartSecret, startEnvironment, stageForgeEnvironment } from "./start-environments";
 import { PRODUCT_WORDS } from "./words";
 import type { RuntimeIdentity } from "./runtime-identity";
 
@@ -84,19 +86,15 @@ const wavesAlone = (doc: RawConfig): boolean => applyWhenOf(doc) === "merge" && 
 const stacksInEnvironments = (i: IdentityJobsInput): boolean =>
   i.forge !== "forgejo" && !!i.jobs && Object.keys(stacksOf(i.doc)).some((s) => environmentFor(s, i.jobs!) !== undefined);
 
-/** The forge environment `environments.<env>.forge_environment` gives the stage's jobs. */
-function stageForgeEnvironment({ doc, env }: IdentityJobsInput): string | undefined {
-  const stage = isObject(doc.environments) ? doc.environments[env] : undefined;
-  const at = isObject(stage) ? stage.forge_environment : undefined;
-  const name = isObject(at) ? at.name : at;
-  return typeof name === "string" ? name : undefined;
-}
-
 /** Whether a scheduled drift job updates a stack from no forge environment, with the default branch's token. */
 const driftUpOnBranch = (i: IdentityJobsInput): boolean => {
   const drift = driftSettingsOf(i.doc);
   return drift.schedule !== undefined && drift.respond === "up" && drift.stacks.some((s) => i.forge === "forgejo" || !i.jobs || environmentFor(s, i.jobs) === undefined);
 };
+
+/** The forge environment named for a machine's update of `stack`: its job group's, the stack's, or the stage's. */
+const updateEnvironment = (i: IdentityJobsInput, u: RuntimeIdentity["updates"][number], stack: string | undefined): string | undefined =>
+  u.environment ?? (i.jobs && stack !== undefined ? environmentFor(stack, i.jobs)?.name : undefined) ?? stageForgeEnvironment(i.doc, i.env);
 
 /**
  * The updates `apply.runtime` runs on machines. Each is a job of the
@@ -109,7 +107,8 @@ function runtimeJobs(i: IdentityJobsInput, r: RuntimeIdentity, tokens: JobTokens
   const { jobIdentities, jobToken } = tokens;
   return r.updates.flatMap((u): ForgeCheckJob[] => {
     const stacks = u.stacks.length ? u.stacks : Object.keys(stacksOf(i.doc));
-    const forgeEnvironment = i.forge === "forgejo" || u.beforeMerge ? undefined : (u.environment ?? (i.jobs && stacks[0] !== undefined ? environmentFor(stacks[0], i.jobs)?.name : undefined));
+    const named = u.beforeMerge ? undefined : updateEnvironment(i, u, stacks[0]);
+    const forgeEnvironment = i.forge === "forgejo" ? undefined : startEnvironment(i.forge, named, u.job.startsWith("promote-"));
     const job = {
       name: `${u.stacks.join(", ") || i.env} up on ${r.on}`,
       identity: "apply" as const,
@@ -155,6 +154,17 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
     });
   };
 
+  // GitHub names the environment in a token's subject, so the job that decides a machine's update takes the preview identity from its stack's environment.
+  const decides = new Set<string>();
+  for (const u of i.forge === "github" ? (i.runtime?.updates ?? []) : []) {
+    for (const stack of u.beforeMerge ? [] : u.stacks.length ? u.stacks : Object.keys(stacksOf(i.doc))) {
+      const forgeEnvironment = updateEnvironment(i, u, stack);
+      if (!forgeEnvironment || decides.has(stack)) continue;
+      decides.add(stack);
+      add(`${stack} decide`, "plan", resolveTargetCloudIdentity(i.cloud, i.env, stack, stack)?.plan, { on: "branch", forgeEnvironment });
+    }
+  }
+
   if (stacksInEnvironments(i)) {
     const drift = driftSettingsOf(i.doc);
     // Under promotion the merge updates the first stage alone, and a promote runs in no forge environment.
@@ -165,14 +175,20 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
       const event: JobEvent = { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) };
       if (updatedOnMerge && (forgeEnvironment || wavesAlone(i.doc))) add(`${stack} up`, "apply", ids?.apply, event);
       if (!forgeEnvironment || drift.schedule === undefined || !drift.stacks.includes(stack)) continue;
-      add(`${stack} drift`, "plan", ids?.plan, event);
-      if (drift.respond === "up") add(`${stack} drift up`, "apply", ids?.apply, event);
+      const drifts: JobEvent = holdsStartSecret(i.doc, i.forge, forgeEnvironment) ? { on: "branch" } : event;
+      add(`${stack} drift`, "plan", ids?.plan, drifts);
+      if (drift.respond === "up") add(`${stack} drift up`, "apply", ids?.apply, drifts);
     }
   }
 
+  // A promoted stage's `forge_environment` is on the jobs that update it, and in the subject GitHub gives them.
+  const stageEnvironment = i.forge === "github" && !i.runtime && promotionOf(i.doc)?.includes(i.env) ? stageForgeEnvironment(i.doc, i.env) : undefined;
+  for (const stack of stageEnvironment ? Object.keys(stacksOf(i.doc)) : [])
+    add(`${stack} up in ${i.env}`, "apply", resolveTargetCloudIdentity(i.cloud, i.env, stack, stack)?.apply, { on: "branch", forgeEnvironment: stageEnvironment! });
+
   // With apply.runtime.stacks, the stacks it leaves out update in a wave job of the forge, after a merge and in a promote alike.
   for (const stack of i.runtime?.onRunner ?? []) {
-    const forgeEnvironment = i.forge === "forgejo" ? undefined : ((i.jobs && environmentFor(stack, i.jobs)?.name) ?? stageForgeEnvironment(i));
+    const forgeEnvironment = i.forge === "forgejo" ? undefined : ((i.jobs && environmentFor(stack, i.jobs)?.name) ?? stageForgeEnvironment(i.doc, i.env));
     add(`${stack} up`, "apply", resolveTargetCloudIdentity(i.cloud, i.env, stack, stack)?.apply, { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) });
   }
 

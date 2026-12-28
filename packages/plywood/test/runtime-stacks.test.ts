@@ -16,6 +16,7 @@ import { EXIT } from "../src/exit-codes";
 import { chantForgeCheck, configIdentities, forgeCheck, setChantForgeCheckForTests } from "../src/identities";
 import { runInit } from "../src/init";
 import { ci, readWavesSpec, type StageIo } from "../src/stages";
+import { withoutStartGuard } from "./start-guard";
 
 afterEach(() => setChantForgeCheckForTests("reset"));
 
@@ -158,7 +159,7 @@ describe.each(FORGES)("on %s", (forge) => {
     const mine = jobs(forge, dir);
     const plain = jobs(forge, await repo(forge, `${STACKS}${IDENTITY}`));
     expect([...mine.keys()].filter((n) => n.startsWith("wave-"))).toEqual(["wave-1-dev", "wave-2-prod-decide", "wave-2-prod-share-1"]);
-    expect(mine.get("wave-1-dev")).toBe(plain.get("wave-1-dev"));
+    expect(withoutStartGuard(mine.get("wave-1-dev")!)).toBe(plain.get("wave-1-dev"));
     expect(mine.get("wave-1-dev")).toContain(`${ROLE}/up`);
     const start = mine.get("wave-2-prod-share-1")!;
     expect(start).toContain("--on fly --profile prod --share 1");
@@ -166,7 +167,7 @@ describe.each(FORGES)("on %s", (forge) => {
     expect(mine.get("wave-2-prod-decide")).toContain(`${ROLE}/prod-preview`);
     // No job of the forge holds prod's up identity, and the start token goes to the job that starts the machine alone.
     expect([...mine.values()].join("\n")).not.toContain(`${ROLE}/prod-up`);
-    for (const [name, block] of mine) if (name !== "wave-2-prod-share-1") expect(block, name).not.toContain("FLY_API_TOKEN");
+    for (const [name, block] of mine) if (name !== "wave-2-prod-share-1") expect(withoutStartGuard(block), name).not.toContain("FLY_API_TOKEN");
 
     // plywood ci writes the same waves, and leaving stacks out covers dev as well.
     const before = JSON.stringify(readWavesSpec(dir));
@@ -190,7 +191,7 @@ describe.each(FORGES)("on %s", (forge) => {
     const promote = jobs(forge, dir, "plywood-promote");
     const dev = when === "merge" ? jobs(forge, dir, "plywood-dev").get("wave-1-dev")! : promote.get("promote-dev")!;
     expect(dev).toContain(`${ROLE}/up`);
-    expect(dev).not.toMatch(/--on |--decide|FLY_API_TOKEN/);
+    expect(withoutStartGuard(dev)).not.toMatch(/--on |--decide|FLY_API_TOKEN/);
     expect([...promote.keys()].filter((n) => n.startsWith("promote-prod"))).toEqual(["promote-prod", "promote-prod-wave-1-dev-decide", "promote-prod-wave-1-dev-share-1", "promote-prod-finish"]);
     expect(promote.get("promote-prod-wave-1-dev-share-1")).toContain("--on fly --profile prod --share 1");
     expect([...promote.values()].join("\n")).not.toContain(`${ROLE}/prod-up`);
@@ -213,7 +214,7 @@ describe.each(FORGES)("on %s", (forge) => {
     expect([...promote.keys()].filter((n) => n.startsWith("promote-dev"))).toEqual(["promote-dev"]);
     expect([...promote].filter(([, block]) => block.includes(`${ROLE}/prod-up`)).map(([name]) => name)).toEqual(["promote-prod-wave-1-wave-1"]);
     expect(promote.get("promote-prod")).toContain(`${ROLE}/prod-preview`);
-    expect(promote.get("promote-prod-wave-1-wave-1")).not.toMatch(/--on |FLY_API_TOKEN/);
+    expect(withoutStartGuard(promote.get("promote-prod-wave-1-wave-1")!)).not.toMatch(/--on |FLY_API_TOKEN/);
     expect(promote.get("promote-prod-wave-2-wave-2-share-1")).toContain("--on fly --profile prod --share 1");
     expect(promote.get("promote-prod-wave-2-wave-2-share-1")).not.toContain(":role/");
 

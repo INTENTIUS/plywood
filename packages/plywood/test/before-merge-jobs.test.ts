@@ -222,7 +222,7 @@ describe.each(FORGES)("an update before the merge on %s", (forge) => {
         expect(script.at(-1)).toContain(`--phase apply `);
         expect(script.at(-1)).toContain(on);
         expect(script.join("\n")).not.toMatch(/git checkout|refs\/merge-requests/);
-        expect(Object.keys(job.variables!).sort()).toEqual(["BASE_SHA", ...(runtime === "a CodeBuild build" ? ["CHANT_CLOUD_TRADE"] : []), "PR_NUMBER"]);
+        expect(Object.keys(job.variables!).sort()).toEqual(["BASE_SHA", ...(runtime === "a CodeBuild build" ? ["CHANT_CLOUD_TRADE", "PR_NUMBER", "START_KEY"] : ["FLY_API_TOKEN", "PR_NUMBER"])]);
         // The secret that starts the machine stays in this job.
         expect(script.join("\n")).not.toMatch(/unset .*(FLY_API_TOKEN|START_KEY)/);
         return;

@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileS
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { planIdentityJobName } from "@intentius/chant/ci-identity-handover";
 import { jobBlocks } from "@intentius/chant/ci-own-jobs";
 import { productStatusContext, resolveProductWords, type CiProductStage } from "@intentius/chant/ci-product";
 import { supported, type JobIdentity, type ProductCliResult, type ProductDeclaration, type ProductScenario, type RenderedProduct, type Support } from "@intentius/chant/product/contract";
@@ -207,8 +208,9 @@ async function render(forge: ForgeKind, scenario: ProductScenario): Promise<Rend
   const words = resolveProductWords(WORDS);
   const all = [...jobs.values()].join("\n");
   const held = (name: RegExp): JobIdentity | undefined => {
-    const block = [...jobs].find(([job]) => name.test(job))?.[1];
-    return block === undefined ? undefined : identityOf(block);
+    const found = [...jobs].find(([job]) => name.test(job));
+    // On Forgejo a job before the one that runs the change trades for its identity.
+    return found && identityOf(jobs.get(planIdentityJobName(found[0])) ?? found[1]);
   };
   // On a runtime the wave's first job decides it, with the preview identity, and the job after it starts the machine that updates.
   // Before a merge one job updates, or starts the machine, after the job that previews with the preview identity.

@@ -41,6 +41,7 @@ import { jsonLine, jsonObject } from "./envelope";
 import { applyWhenOf } from "./config/apply";
 import { EARLIER_CHECK, requiredStatus, rootMember, ruleRequiringEarlier } from "./required-check";
 import { protectedSecrets } from "./merge-request-jobs";
+import { startSecretPlaces } from "./start-environments";
 import { loadRuntimeIdentity,runtimeLines, type RuntimeIdentity } from "./runtime-identity";
 import { UP_TRUST_KEY, upTrustOf } from "./up-trust";
 
@@ -114,11 +115,10 @@ function printedTarget(config: PlywoodConfig, root: string, flags: { forge?: For
 const contractFor = async (config: PlywoodConfig, root: string, env: string, { forge, repository }: PrintedTarget, runtime?: RuntimeIdentity): Promise<ForgeCheckContract> =>
   identityContract(await chantForgeCheck(), await import("@intentius/chant/forge-check"), { config, root, env, forge, repository, ...(runtime ? { runtime } : {}) });
 
-/** The contract for plywood.yml at `root` in one environment, for src/up-trust.ts; undefined with no `identity`, or no forge to name a token of. */
+/** The contract for plywood.yml at `root` in one environment, for src/up-trust.ts; undefined with neither an `identity` nor a secret that starts a machine, or no forge to name a token of. */
 export async function trustContract(config: PlywoodConfig, root: string, environment: string, forge: ForgeKind | undefined, env: NodeJS.ProcessEnv): Promise<ForgeCheckContract | undefined> {
-  if (identityClouds(config.doc).length === 0) return undefined;
   const target = printedTarget(config, root, forge ? { forge } : {});
-  if (!target) return undefined;
+  if (!target || (identityClouds(config.doc).length === 0 && startSecretPlaces(config.doc, target.forge).length === 0)) return undefined;
   const runtime = (await loadRuntimeIdentity(config.doc, root, env, environment))?.(target.repository, target.forge);
   return contractFor(config, root, environment, target, runtime);
 }
@@ -305,6 +305,8 @@ function identityContract(
     requiredStatuses: (pipelines.length > 0 || applyWhenOf(i.config.doc) === "pull-request") && !i.refGateStatus ? [requiredStatus(i.config.doc, rootMember(i.root))] : [],
     jobs: own,
     words: PRODUCT_WORDS,
+    // The secrets that start a machine, each for the applying job's environment alone.
+    startSecrets: startSecretPlaces(i.config.doc, i.forge),
     // Each secret plywood.yml names, compared with the project's CI/CD variables: protected, and scoped to an environment.
     ...(i.forge === "gitlab" ? { gitlabSecrets: protectedSecrets(i.config.doc) } : {}),
     ...(i.refGateStatus ? { refGateStatus: i.refGateStatus } : {}),

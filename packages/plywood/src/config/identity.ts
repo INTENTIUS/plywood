@@ -229,7 +229,7 @@ export const identity: ConfigGroup = {
             },
           },
         },
-        up_trust: { type: "string", enum: [UP_TRUST], description: "separate: each up identity's trust asks for the token an up job presents, as `plywood config identities` prints it. Until it is set, init, ci, upgrade and config check print the trust, and forge check fails." },
+        up_trust: { type: "string", enum: [UP_TRUST], description: "separate: each up identity's trust asks for the token an up job presents, as `plywood config identities` prints it, and the secrets that start a machine are in its environment. Until it is set, init, ci, upgrade and config check print the trust, and forge check fails." },
         ...Object.fromEntries(SETTINGS_CLOUDS.map((c) => [c, { type: "object", additionalProperties: false, properties: Object.fromEntries(Object.keys(CLOUD_SETTINGS[c]).map((k) => [k, { type: "string" }])) }])),
       },
     },

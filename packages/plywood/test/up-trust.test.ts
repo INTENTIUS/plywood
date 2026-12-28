@@ -42,6 +42,20 @@ describe("the trust the up jobs need", () => {
     expect(notices.every((n) => ran.err.includes(n))).toBe(true);
   }, 60_000);
 
+  it.each([
+    ["github", "fly", "FLY_API_TOKEN", "Create the GitHub environment plywood-apply"],
+    ["gitlab", "fly", "FLY_API_TOKEN", "Scope it to the environment plywood-apply"],
+    ["forgejo", "fly", "FLY_API_TOKEN", "Forgejo keeps it as a repository secret"],
+    ["github", "k8s, secrets: [KUBECONFIG]", "KUBECONFIG", "Create the GitHub environment plywood-apply"],
+  ])("names the secret that starts a machine and its place, on %s with %s", async (forge, on, name, place) => {
+    for (const [id, when] of [["", "merge"], [identity(), "pull-request"]]) {
+      const r = repository({ ...ROOT_PROJECT, "plywood.yml": `forge: ${forge}\nstacks: { shop/dev: {}, shop/prod: {} }\napply: { when: ${when}, runtime: { on: ${on} } }\n${id}` }, ORIGIN);
+      const ran = await r.run(["config", "check"]);
+      const said = [...ran.out, ran.err].join("\n");
+      expect(said).toContain(`${name} starts the machine that applies. ${place}`);
+    }
+  }, 60_000);
+
   it("is not asked for where no up job takes a cloud identity", async () => {
     const r = repository({ ...ROOT_PROJECT, "plywood.yml": "forge: github\napply: { when: merge }\n" }, ORIGIN);
     expect((await r.run(["config", "check"])).out.join("\n")).not.toContain("up_trust");

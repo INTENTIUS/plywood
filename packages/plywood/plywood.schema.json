@@ -614,7 +614,7 @@
           "enum": [
             "separate"
           ],
-          "description": "separate: each up identity's trust asks for the token an up job presents, as `plywood config identities` prints it. Until it is set, init, ci, upgrade and config check print the trust, and forge check fails."
+          "description": "separate: each up identity's trust asks for the token an up job presents, as `plywood config identities` prints it, and the secrets that start a machine are in its environment. Until it is set, init, ci, upgrade and config check print the trust, and forge check fails."
         },
         "aws": {
           "type": "object",

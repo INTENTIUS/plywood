@@ -22,7 +22,7 @@ export function upTrustOf(doc: RawConfig): string | null {
   return typeof v === "string" ? v : null;
 }
 
-/** chant's notice for plywood.yml at `root`, or undefined when no up job takes a cloud identity or the config confirmed the trust. */
+/** chant's notice for plywood.yml at `root`, or undefined when no up job takes a cloud identity or starts a machine with a secret, or the config confirmed the trust. Each contract names every start secret. */
 export async function upTrustNotice(config: PlywoodConfig, root: string, forge: ForgeKind | undefined, env: NodeJS.ProcessEnv): Promise<ApplyTrustNotice | undefined> {
   const { doc } = config;
   if (upTrustOf(doc) === APPLY_TRUST_CONFIRMED) return undefined;

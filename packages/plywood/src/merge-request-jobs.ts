@@ -26,6 +26,7 @@ import { evidenceOf } from "./config/evidence";
 import { environmentsOf } from "./config/jobs";
 import type { RawConfig } from "./config/types";
 import { MACHINE_GIT_TOKEN } from "./jobs";
+import { startEnvironments } from "./start-environments";
 import { PRODUCT } from "./words";
 
 /** The environment of the default branch's jobs, and the one of the jobs that run a model. */
@@ -55,8 +56,9 @@ export function gitlabSecretScopes(doc: RawConfig): SecretScope[] {
     out.set(name, at);
   };
   const afterMerge = applyWhenOf(doc) !== "pull-request";
-  // A wave in a forge environment of its own names that one in place of plywood-forge.
-  const updates = [...new Set([FORGE_ENVIRONMENT, ...(afterMerge ? environmentsOf(doc).map((e) => e.environment.name) : [])])];
+  // A wave in a forge environment of its own names that one in place of plywood-forge, and the job that starts a machine is in one no other job names.
+  const starts = startEnvironments(doc, "gitlab");
+  const updates = [...new Set([FORGE_ENVIRONMENT, ...(afterMerge ? environmentsOf(doc).map((e) => e.environment.name) : []), ...starts])];
   const agent = agentOf(doc);
   const runtime = applyRuntimeOf(doc);
   const control = controlOf(doc);
@@ -69,8 +71,8 @@ export function gitlabSecretScopes(doc: RawConfig): SecretScope[] {
   add(agent?.tokenEnv, AGENT_PUSH_ENVIRONMENT);
   add(commitOf(doc) ? COMMIT_TOKEN : undefined, `*${COMMIT_OP}-push`);
   add(applyMergeOf(doc)?.tokenEnv, FORGE_ENVIRONMENT);
-  for (const name of startSecrets(runtime)) add(name, ...updates);
-  add(runtime && afterMerge && runtime.on !== "aws" ? MACHINE_GIT_TOKEN : undefined, ...updates);
+  for (const name of startSecrets(runtime)) add(name, ...starts);
+  add(runtime && afterMerge && runtime.on !== "aws" ? MACHINE_GIT_TOKEN : undefined, ...starts);
   if (control) for (const name of [control.tokenSecret ?? "CHANT_CONTROL_TOKEN", control.readTokenSecret ?? "CHANT_CONTROL_READ_TOKEN"]) add(name, FORGE_ENVIRONMENT);
   // The jobs that sign are apart from the ones that preview and update, in an environment of their own.
   add(evidenceOf(doc)?.chant.runnerKeySecret, GITLAB_EVIDENCE_ENVIRONMENT);

@@ -51,12 +51,17 @@ const SETUPS: Record<string, { yml: string[]; forges?: readonly ForgeKind[] }> =
   "an update on merge on a Fly machine from a forge environment": { yml: [REVIEW_STACKS, "apply: { when: merge, runtime: { on: fly, profile: prod } }", "forge_environments: { shop/dev: live, shop/prod: live }"], forges: ["github", "gitlab"] },
   "an update on merge with prod alone on a Fly machine": { yml: [REVIEW_STACKS, "apply: { when: merge, runtime: { on: fly, stacks: [shop/prod], profile: prod } }"] },
   "a promotion with prod alone on a Fly machine": { yml: [REVIEW_STACKS, "promotion: [dev, prod]", "apply: { runtime: { on: fly, stacks: [shop/prod], profile: prod } }"] },
+  "an update on merge on a cluster": { yml: [REVIEW_STACKS, "apply: { when: merge, runtime: { on: k8s, profile: prod, secrets: [KUBECONFIG_START] } }"] },
+  "a promotion on a Fly machine from a forge environment": { yml: [REVIEW_STACKS, "promotion: [dev, prod]", "apply: { when: merge, runtime: { on: fly, profile: prod } }", "forge_environments: { shop/prod: live }"], forges: ["github", "gitlab"] },
+  "a promotion on a Fly machine from its stage's environment": { yml: [REVIEW_STACKS, "promotion: [dev, prod]", "environments: { dev: { gate: never }, prod: { forge_environment: live } }", "apply: { runtime: { on: fly, profile: prod } }"], forges: ["github", "gitlab"] },
   "an update on merge in a CodeBuild build": { yml: [REVIEW_STACKS, `apply: { when: merge, runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }`] },
   "an update before merge": { yml: [REVIEW_STACKS, "apply: { when: pull-request, requires: [approved, checks], merge: auto, merge_token_env: MERGE_TOKEN }"] },
   "an update before merge on a Fly machine": { yml: [REVIEW_STACKS, "apply: { when: pull-request, runtime: { on: fly, profile: prod } }"] },
   "an update before merge in a CodeBuild build": { yml: [REVIEW_STACKS, `apply: { when: pull-request, runtime: { on: aws, role: "${ROLE}/start" } }`] },
   "a promotion from a merge": { yml: [REVIEW_STACKS, "promotion: [dev, prod]", "apply: { when: merge }"] },
   "a promotion from a release": { yml: [REVIEW_STACKS, "promotion: [dev, prod]"] },
+  "a promotion from a release in its stage's environment": { yml: [REVIEW_STACKS, "promotion: [dev, prod]", "environments: { dev: { gate: never }, prod: { forge_environment: live } }"], forges: ["github", "gitlab"] },
+  "a promotion from a release in a forge environment": { yml: [REVIEW_STACKS, "promotion: [dev, prod]", "forge_environments: { shop/prod: live }"], forges: ["github", "gitlab"] },
   "review stacks one job updates": { yml: ["review_stacks: { template: shop/dev, identity: apply }"] },
 };
 
@@ -118,7 +123,8 @@ async function render(forge: ForgeKind, setup: string): Promise<Rendered> {
   process.chdir(dir);
   const trust = new Map<string, (c: Claims) => boolean>();
   try {
-    expect((await runInit({ bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, io)).ok, said.join("\n")).toBe(true);
+    const init = await runInit({ bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, io);
+    expect(init.ok, [...said, ...init.notes].join("\n")).toBe(true);
     said.length = 0;
     expect(await ci([], false, EXIT, io), said.join("\n")).toBe(EXIT.done);
     for (const env of yml.some((l) => l.startsWith("promotion")) ? ["dev", "prod"] : ["production"]) {
@@ -261,7 +267,8 @@ describe.each(FORGES)("on %s", (forge) => {
 
     it.runIf(/ runtime: /.test(SETUPS[setup]!.yml.join("\n")))("starts a machine from the applying job alone, after its decision, and gives the start credential to no job that runs the change", () => {
       const text = (j: Found): string => JSON.stringify(j.job);
-      const starts = r.jobs.filter((j) => / --on (fly|aws)\b/.test(text(j)));
+      const starts = r.jobs.filter((j) => / --on (fly|aws|k8s)\b/.test(text(j)));
+      const secret = setup.includes("cluster") ? "KUBECONFIG_START" : "FLY_API_TOKEN";
       const early = setup.startsWith("an update before merge");
       const aws = setup.includes("CodeBuild");
       expect(starts.length).toBeGreaterThan(0);
@@ -269,17 +276,25 @@ describe.each(FORGES)("on %s", (forge) => {
         expect(name).toMatch(early ? /^apply$/ : /-share-1$/);
         expect(runsTheChange(forge, setup, name), name).toBe(false);
         expect(needsOf(job), name).toContain(early ? "apply-gate" : name.replace(/share-1$/, "decide"));
-        // chant's default covers the job that takes a role. The job that holds a stored token has the environment forge_environments gives it.
-        const live = setup.endsWith("from a forge environment");
-        expect(job.environment?.name, name).toBe(live ? "live" : forge === "gitlab" ? "plywood-forge" : forge === "github" && aws ? "plywood-apply" : undefined);
+        // The environment forge_environments or the stage gives it, else chant's default. A promote on GitLab adds -apply, since the job that decides is in the stage's own.
+        const promoted = name.startsWith("promote-");
+        const live = setup.startsWith("a promotion") ? setup.endsWith("environment") && name.startsWith("promote-prod-") : setup.endsWith("from a forge environment");
+        expect(job.environment?.name, name).toBe(forge === "forgejo" ? undefined : !live ? "plywood-apply" : promoted && forge === "gitlab" ? "live-apply" : "live");
       }
-      const holds = r.jobs.filter((j) => (aws ? rolesOf(j.job).includes("start") : text(j).includes("secrets.FLY_API_TOKEN")));
-      // GitLab gives a stored token to each job of the environments it is scoped to.
+      const names = starts.map((j) => j.name);
+      const holds = r.jobs.filter((j) => (aws ? rolesOf(j.job).includes("start") : new RegExp(`secrets\\.${secret}\\b|\\$${secret}\\b`).test(text(j))));
+      expect(holds.map((j) => j.name)).toEqual(names);
       if (forge === "gitlab" && !aws) {
-        const scopes = /FLY_API_TOKEN to ([^;]+?)(?:;|\. )/.exec(r.said)![1]!.split(" and to ");
-        expect(scopes).toContain("plywood-forge");
-        for (const { name, job } of change()) expect(scopes, name).not.toContain(job.environment?.name);
-      } else expect(holds.map((j) => j.name)).toEqual(starts.map((j) => j.name));
+        // GitLab hands a variable to each job of the environments it is scoped to, named or not, so the applying jobs are alone in theirs.
+        const scopes = new RegExp(`${secret} to ([^;]+?)(?:;|\\. )`).exec(r.said)![1]!.split(" and to ");
+        expect(scopes.sort()).toEqual([...new Set(starts.map((j) => j.job.environment!.name!))].sort());
+        expect(r.jobs.filter((j) => scopes.includes(j.job.environment?.name ?? "")).map((j) => j.name)).toEqual(names);
+        // One left unscoped ends the deciding job.
+        for (const name of names) {
+          const decides = r.jobs.find((j) => j.name === (early ? "apply-gate" : name.replace(/share-1$/, "decide")))!;
+          expect(decides.job.script!.join("\n"), decides.name).toContain(`chant_start="\${${secret}:+ ${secret}}"`);
+        }
+      }
       // The machine reads the deciding job's run record.
       for (const j of r.jobs) expect(text(j), j.name).not.toMatch(/--no-record|CHANT_NO_RECORD/);
     });
@@ -300,7 +315,7 @@ describe.each(FORGES)("on %s", (forge) => {
     });
 
     it.runIf(forge === "gitlab")("scopes each secret to an environment, and stops a job that works on the change where one reaches it", () => {
-      const own = new Set([...(SETUPS[setup]!.yml.some((l) => l.startsWith("forge_environments")) ? ["live"] : []), "shop-plywood-agent-push", "shop-plywood-fmt-push"]);
+      const own = new Set([...(/environment/.test(SETUPS[setup]!.yml.join()) ? ["live", "live-apply"] : []), ...(/ runtime: /.test(SETUPS[setup]!.yml.join()) ? ["plywood-apply"] : []),"shop-plywood-agent-push", "shop-plywood-fmt-push"]);
       for (const { name, job } of r.jobs) {
         const script = job.script!;
         const at = job.environment?.name;
@@ -328,7 +343,7 @@ describe.each(FORGES)("on %s", (forge) => {
       expect(r.said).toMatch(/AGENT_KEY to plywood-model/);
       expect(r.said).toContain("REVIEW_KEY to plywood-model and left unprotected");
       expect(r.said).toContain("PLYWOOD_COMMIT_TOKEN to *plywood-fmt-push");
-      if (r.jobs.some((j) => j.job.environment?.name === "live")) expect(r.said).toContain("CHANT_FORGE_TOKEN to plywood-forge and to live and to *-agent-push");
+      if (r.jobs.some((j) => j.job.environment?.name === "live") && SETUPS[setup]!.yml.some((l) => l.startsWith("forge_environments"))) expect(r.said).toMatch(/CHANT_FORGE_TOKEN to plywood-forge and to live and to ((plywood|live)-apply and to )*\*-agent-push/);
     });
 
     it("prints a trust that admits each job that takes the identity", () => {

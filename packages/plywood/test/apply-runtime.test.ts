@@ -22,6 +22,7 @@ import { EXIT } from "../src/exit-codes";
 import { chantForgeCheck, configIdentities, forgeCheck, setChantForgeCheckForTests } from "../src/identities";
 import { runInit } from "../src/init";
 import { readWavesSpec, type StageIo } from "../src/stages";
+import { withoutStartGuard } from "./start-guard";
 
 afterEach(() => {
   setChantProductForTests("reset");
@@ -148,12 +149,15 @@ describe("the merge's jobs", () => {
     for (const wave of ["wave-1-dev", "wave-2-prod"]) {
       const decide = jobs.get(`${wave}-decide`)!;
       expect(decide).toContain(`${ROLE}/preview`);
-      expect(decide).not.toContain("FLY_API_TOKEN");
+      expect(withoutStartGuard(decide)).not.toContain("FLY_API_TOKEN");
       const start = jobs.get(`${wave}-share-1`)!;
       expect(start).toContain("--on fly --profile prod --share 1");
       expect(start).not.toMatch(/:role\/|^\s+(id_tokens|id-token|enable-openid-connect|CHANT_CLOUD_TRADE):/m);
-      // GitLab puts each CI/CD variable in its jobs, so the job names neither token.
-      if (forge === "gitlab") expect(start).not.toMatch(/FLY_API_TOKEN|CHANT_GIT_TOKEN/);
+      // GitLab puts each CI/CD variable in its jobs, so the job names what starts the machine and leaves its git token out.
+      if (forge === "gitlab") {
+        expect(start).toMatch(/FLY_API_TOKEN: '?\$FLY_API_TOKEN'?\n/);
+        expect(start).not.toContain("CHANT_GIT_TOKEN");
+      }
       else expect(start).toMatch(/FLY_API_TOKEN: '\$\{\{ secrets\.FLY_API_TOKEN \}\}'\n\s+CHANT_GIT_TOKEN: '\$\{\{ github\.token \}\}'/);
     }
     expect([...jobs.values()].join("\n")).not.toContain(`${ROLE}/up`);
@@ -199,11 +203,11 @@ describe("the merge's jobs", () => {
       for (const deciding of [`promote-${env}`, `promote-${env}-wave-1-dev-decide`]) {
         expect(jobs.get(deciding)).toContain(`${ROLE}/preview`);
         expect(jobs.get(deciding)).toContain("--decide");
-        expect(jobs.get(deciding)).not.toContain("FLY_API_TOKEN");
+        expect(withoutStartGuard(jobs.get(deciding)!)).not.toContain("FLY_API_TOKEN");
       }
       for (const credentialless of [`promote-${env}-wave-1-dev-share-1`, `promote-${env}-finish`]) expect(jobs.get(credentialless)).not.toMatch(/:role\/|^\s+(id_tokens|id-token|CHANT_CLOUD_TRADE):/m);
       expect(jobs.get(`promote-${env}-wave-1-dev-share-1`)).toMatch(/--on fly --profile prod --share 1 --promotion \S+\/promotion\.json/);
-      expect(jobs.get(`promote-${env}-finish`)).not.toContain("FLY_API_TOKEN");
+      expect(withoutStartGuard(jobs.get(`promote-${env}-finish`)!)).not.toContain("FLY_API_TOKEN");
     }
     expect([...jobs.values()].join("\n")).not.toContain(`${ROLE}/up`);
 
@@ -279,9 +283,9 @@ describe("the merge's jobs", () => {
   it.each(FORGES)("on %s, take apply.runtime's role and secrets in the starting job alone", async (forge) => {
     const aws = blocks(forge, (await repo(forge, `${YML}apply: { runtime: { on: aws, role: "${ROLE}/start", secrets: [START_KEY] } }\n`)).dir);
     expect(aws.get("wave-1-dev-share-1")).toContain(`${ROLE}/start`);
-    if (forge === "gitlab") expect(aws.get("wave-1-dev-share-1")).not.toContain("START_KEY");
+    if (forge === "gitlab") expect(aws.get("wave-1-dev-share-1")).toMatch(/START_KEY: '?\$START_KEY'?\n/);
     else expect(aws.get("wave-1-dev-share-1")).toContain("START_KEY: '${{ secrets.START_KEY }}'");
-    for (const [name, block] of aws) if (!name.endsWith("-share-1")) expect(block, name).not.toMatch(/role\/start|START_KEY/);
+    for (const [name, block] of aws) if (!name.endsWith("-share-1")) expect(withoutStartGuard(block), name).not.toMatch(/role\/start|START_KEY/);
     const fly = await repo("github", `${YML}apply: { runtime: { on: fly, secrets: [FLY_START, CHANT_GIT_TOKEN] } }\n`);
     expect(readWavesSpec(fly.dir)!.waves[0]!.runtime!.variables).toEqual({ FLY_START: "${{ secrets.FLY_START }}", CHANT_GIT_TOKEN: "${{ secrets.CHANT_GIT_TOKEN }}" });
   }, 60_000);

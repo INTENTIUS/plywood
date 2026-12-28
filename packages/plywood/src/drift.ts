@@ -59,6 +59,7 @@ import type { JobSettings } from "./config/jobs";
 import { chantNotifyOf, type ChantNotifyConfig } from "./config/observe";
 import { chantDriftNotify, notifiesDrift, sendDriftNotice, type DriftNotice } from "./drift-notify";
 import { environmentFor, jobVariables, secretReference } from "./jobs";
+import { holdsStartSecret } from "./start-environments";
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import { driftResponseOf, driftSettingsOf, driftStacksOf, DRIFT_RESPONSES, type DriftResponse } from "./config/drift";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
@@ -496,7 +497,7 @@ export function driftOpSpec(
   const pipeline = toChantSettings({ doc }).pipeline;
   const engine = chantPipelineOptions({ ...(pipeline.image ? { image: pipeline.image } : {}), ...(pipeline.engineSetup ? { engineSetup: pipeline.engineSetup } : {}) });
   return {
-    ops: stacks.map((s) => ({ name: driftOpName(s), trigger: { kind: "cron", schedule }, findingMode, ...driftOpFields(chant, doc, driftOpName(s), respond), ...withNotifyVariables(driftJobFields(forge, pipeline.jobs, s), driftNotifyVariables(forge, chantNotifyOf(doc))), ...(opts.cloud ? driftCloudFields(doc, forge, s, respond, opts.env ?? "production") : {}) })),
+    ops: stacks.map((s) => ({ name: driftOpName(s), trigger: { kind: "cron", schedule }, findingMode, ...driftOpFields(chant, doc, driftOpName(s), respond), ...withNotifyVariables(driftJobFields(doc, forge, pipeline.jobs, s), driftNotifyVariables(forge, chantNotifyOf(doc))), ...(opts.cloud ? driftCloudFields(doc, forge, s, respond, opts.env ?? "production") : {}) })),
     options: {
       runCommand: [...BIN.split(/\s+/), "drift", "--op", "{name}", "--forge", forge],
       beforeScript: [SNAPSHOTS_FETCH, ...(engine.beforeScript ?? [])],
@@ -522,7 +523,7 @@ export function driftCloudFields(doc: RawConfig, forge: ForgeKind, stack: string
   if (respond !== "up") return out;
   const waves = wavesHolding(doc, [stack]);
   const command = waves === "all" ? `${BIN} up` : waves.map((k) => `${BIN} up --wave ${k}`).join(" && ");
-  const fields = driftJobFields(forge, settings.pipeline.jobs, stack);
+  const fields = driftJobFields(doc, forge, settings.pipeline.jobs, stack);
   // chant#4631 ruling: the update job may raise contents to write, so `plywood up` there records on chant/lifecycle.
   // GitLab has no per-job token scopes and refuses update.permissions; whether its job token may push is a project setting.
   const permissions = forge !== "gitlab" ? { permissions: { contents: "write" } } : {};
@@ -530,11 +531,12 @@ export function driftCloudFields(doc: RawConfig, forge: ForgeKind, stack: string
   return out;
 }
 
-/** plywood.yml's env, pass and environments on one stack's drift Op (plywood#29): its variables and forge environment. */
-export function driftJobFields(forge: ForgeKind, jobs: JobSettings | undefined, stack: string): Record<string, unknown> {
+/** plywood.yml's env, pass and environments on one stack's drift Op (plywood#29): its variables and forge environment. On GitLab it is in none that holds what starts a machine. */
+export function driftJobFields(doc: RawConfig, forge: ForgeKind, jobs: JobSettings | undefined, stack: string): Record<string, unknown> {
   if (!jobs) return {};
   const variables = jobVariables(forge, jobs);
-  const environment = forge === "forgejo" ? undefined : environmentFor(stack, jobs);
+  const named = forge === "forgejo" ? undefined : environmentFor(stack, jobs);
+  const environment = holdsStartSecret(doc, forge, named?.name) ? undefined : named;
   return { ...(Object.keys(variables).length ? { variables } : {}), ...(environment ? { environment: { ...environment } } : {}) };
 }
 

@@ -115,17 +115,20 @@ const rendered = (forge: ForgeKind, runtime: Runtime): Promise<Rendered> => {
 };
 
 /** Runs the pull request's code, with or without a runtime. */
-const CHANGE = ["plan", "check", "comment-preview", "apply-plan", "plywood-review", "plywood-fmt"];
+const changeJobs = (forge: ForgeKind): string[] => (forge === "gitlab" ? ["plan", "check", "apply-plan-run", "plywood-review", "plywood-fmt-run"] : ["plan", "check", "comment-preview", "apply-plan", "plywood-review", "plywood-fmt"]);
 /** Runs the target branch's commit, a merged one, or nothing of the repository. */
 const TARGET = [
-  "plan-note", "comment-preview-note", "record", "stale-notes", "note-commands", "apply-check", "apply-gate", "apply-record", "apply-model", "apply-summary",
+  "plan-note", "comment-preview-start", "comment-preview-note", "record", "stale-notes", "note-commands", "apply-check", "apply-gate", "apply-record", "apply-model", "apply-summary",
   "plywood-review-model", "plywood-review-note", "plywood-fmt-push", "plywood-agent", "plywood-agent-push", "plywood-apply-failed-agent", "plywood-apply-failed-agent-push",
 ];
+/** On GitLab these play the job of the merge request's pipeline that runs the change, and run none of it. */
+const PLAYS = ["apply-plan", "plywood-fmt"];
 /** The one job a runtime moves from the first list to the second. */
-const runsTheChange = (name: string, runtime: Runtime): boolean => {
+const runsTheChange = (forge: ForgeKind, name: string, runtime: Runtime): boolean => {
   if (name === "apply") return runtime === RUNNER;
-  expect([...CHANGE, ...TARGET], `${name} is in neither list`).toContain(name);
-  return CHANGE.includes(name);
+  const change = changeJobs(forge);
+  expect([...change, ...TARGET, ...(forge === "gitlab" ? PLAYS : [])], `${name} is in neither list`).toContain(name);
+  return change.includes(name);
 };
 
 const needsOf = (job: Job): string[] => (job.needs ?? []).map((n) => (typeof n === "string" ? n : n.job.replace(/^shop-/, "")));
@@ -142,20 +145,20 @@ describe.each(FORGES)("an update before the merge on %s", (forge) => {
     }, 120_000);
 
     it("has every job in a list, and a job for each part of the update", () => {
-      expect([...all.keys()].filter((name) => runsTheChange(name, runtime))).toEqual(expect.arrayContaining([...CHANGE, ...(runtime === RUNNER ? ["apply"] : [])]));
+      expect([...all.keys()].filter((name) => runsTheChange(forge, name, runtime))).toEqual(expect.arrayContaining([...changeJobs(forge), ...(runtime === RUNNER ? ["apply"] : [])]));
       expect([...all.keys()]).toEqual(expect.arrayContaining(["apply-check", "apply-plan", "apply-gate", "apply", "apply-record", "apply-model", "apply-summary"]));
     });
 
     it("gives no job that runs the change a forge token, a kept checkout token, a model key or another job's secret", () => {
       for (const [name, job] of all) {
-        if (!runsTheChange(name, runtime)) continue;
+        if (!runsTheChange(forge, name, runtime)) continue;
         if (forge === "gitlab") {
           const script = job.script!;
-          // The first line that runs the merge request's checkout. The commit job starts at the target branch's.
-          const runs = script.findIndex((l) => (name === "plywood-fmt" ? /plywood commit run/ : /command -v pulumi|--no-install plywood|^chant run/).test(l));
+          // The first line that runs the merge request's checkout.
+          const runs = script.findIndex((l) => /command -v pulumi|--no-install plywood|^chant run/.test(l));
           expect(runs, name).toBeGreaterThan(0);
-          // A pipeline of the default branch is given the protected variables too.
-          const onDefault = !["plan", "check", "plywood-review"].includes(name);
+          // A pipeline of the default branch is given the protected variables too, and the update after its gate is the one job there.
+          const onDefault = name === "apply";
           const unset = dropped(script, runs);
           for (const v of [...FORGE_TOKEN_VARS, "REVIEW_KEY", "AGENT_KEY", "SUMMARY_KEY", ...(onDefault ? ["CHANT_GIT_TOKEN", "MERGE_TOKEN",...(runtime === "a Fly machine" ? ["FLY_API_TOKEN"] : runtime === RUNNER ? [] : ["START_KEY"])] : [])]) expect(unset, `${name} ${v}`).toContain(v);
           if (onDefault) expect(script.slice(0, runs).join("\n"), name).toContain("git remote set-url origin");
@@ -185,7 +188,8 @@ describe.each(FORGES)("an update before the merge on %s", (forge) => {
 
     it("previews with the preview identity, and lets the up identity in after the gate", () => {
       const role = (name: string): string[] => [...new Set(JSON.stringify(all.get(name)).match(/:role\/[a-z]+/g) ?? [])];
-      expect(role("apply-plan")).toEqual([":role/preview"]);
+      expect(role(forge === "gitlab" ? "apply-plan-run" : "apply-plan")).toEqual([":role/preview"]);
+      if (forge === "gitlab") for (const name of PLAYS) expect(role(name), name).toEqual([]);
       expect([...all.keys()].filter((name) => role(name).includes(":role/up"))).toEqual(runtime === RUNNER ? ["apply"] : []);
       expect([...all.keys()].filter((name) => role(name).includes(":role/start"))).toEqual(runtime === "a CodeBuild build" ? ["apply"] : []);
       expect(needsOf(all.get("apply")!)).toEqual(["apply-check", "apply-gate"]);
@@ -273,7 +277,7 @@ describe("apply.runtime with an update before the merge", () => {
 
   it("drops the secrets first in an image of the repository's own", async () => {
     const { jobs } = await render("gitlab", yml("gitlab", RUNTIMES["a Fly machine"], "image: registry.example.com/ci/plywood:1"));
-    const script = jobs.get("apply-plan")!.script!;
+    const script = jobs.get("apply-plan-run")!.script!;
     const checkout = script.findIndex((l) => l.startsWith("git checkout"));
     expect(checkout).toBeGreaterThan(0);
     expect(script.slice(checkout + 1, checkout + 4)).toEqual([
@@ -311,7 +315,8 @@ describe("the trust config identities prints for an update before the merge", ()
     const p = await printed("github", RUNNER);
     expect(role(p, "preview")!.jobs).toContain("production preview before the update");
     expect(role(p, "preview")!.policy).toContain("repo:acme/infra:ref:refs/heads/main");
-    expect(role(p, "up")!.policy).toContain("repo:acme/infra:ref:refs/heads/main");
+    expect(role(p, "up")!.policy).toContain("repo:acme/infra:environment:plywood-apply");
+    expect(role(p, "up")!.policy).not.toContain("repo:acme/infra:ref:refs/heads/main");
     expect(p.runtime).toBeUndefined();
   }, 60_000);
 

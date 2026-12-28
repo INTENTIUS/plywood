@@ -1,0 +1,317 @@
+/**
+ * One rule over every job plywood writes, on GitHub, Forgejo and GitLab, in
+ * each delivery mode, with review stacks, drift, the review, the agent, the
+ * commit command, day-2 actions and `apply.runtime` on: a job that runs a
+ * pull request's code can obtain no up identity, no forge token that writes,
+ * no protected variable and no model key.
+ *
+ * The pipelines are `plywood init`'s and `plywood ci`'s, from chant's real
+ * generators, and the trust is the one `plywood config identities` prints
+ * for the same plywood.yml. A job in neither list below fails.
+ *
+ * The exceptions are named: the update that runs the approved commit after
+ * its gate, the agent's own model key beside the change's tree, the jobs
+ * GitLab keeps in a pipeline of the default branch (`GITLAB_ON_DEFAULT`), and
+ * the jobs whose token Forgejo's trust cannot refuse (`FORGEJO_ON_DEFAULT`).
+ */
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FORGE_TOKEN_VARS } from "@intentius/chant/ci-handover";
+import { parseYAML } from "@intentius/chant/yaml";
+import { beforeAll, describe, expect, it } from "vitest";
+import { setChantProductForTests, type ForgeKind } from "../src/chant-product";
+import { EXIT } from "../src/exit-codes";
+import { configIdentities } from "../src/identities";
+import { runInit } from "../src/init";
+import { ci, type StageIo } from "../src/stages";
+
+const FORGES = ["github", "forgejo", "gitlab"] as const;
+const ROLE = "arn:aws:iam::111111111111:role";
+const YML = [
+  'stacks: { shop/dev: { actions: [{ name: rotate, urn: "urn:pulumi:dev::shop::command:local:Command::rotate" }] }, shop/prod: {} }',
+  "identity:",
+  `  preview: { aws: "${ROLE}/preview" }`,
+  `  up: { aws: "${ROLE}/up" }`,
+  "  stacks:",
+  `    "**": { preview: { aws: "${ROLE}/review-preview" }, up: { aws: "${ROLE}/review-up" }, environments: ["pr-*"] }`,
+  "review: { key_secret: REVIEW_KEY }",
+  "agent: { comment: true, key_secret: AGENT_KEY, max_runs: 5, wave-refused: { key_secret: SUMMARY_KEY } }",
+  "respond: { wave-refused: summary, commit: true, drift: up }",
+  "drift: { schedule: '0 6 * * *' }",
+];
+const REVIEW_STACKS = "review_stacks: { template: shop/dev }";
+/** Each delivery mode and what changes the jobs' tokens in it. */
+const SETUPS: Record<string, { yml: string[]; forges?: readonly ForgeKind[] }> = {
+  "an update on merge": { yml: [REVIEW_STACKS, "apply: { when: merge }"] },
+  "an update on merge in a forge environment": { yml: [REVIEW_STACKS, "apply: { when: merge }", "forge_environments: { shop/prod: live }"], forges: ["github", "gitlab"] },
+  "an update on merge that tells a control repo": { yml: [REVIEW_STACKS, "apply: { when: merge }", "control: { repo: github.com/acme/control }"] },
+  "an update on merge on a Fly machine": { yml: [REVIEW_STACKS, "apply: { when: merge, runtime: { on: fly, profile: prod } }"] },
+  "an update on merge in a CodeBuild build": { yml: [REVIEW_STACKS, `apply: { when: merge, runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }`] },
+  "an update before merge": { yml: [REVIEW_STACKS, "apply: { when: pull-request, requires: [approved, checks], merge: auto, merge_token_env: MERGE_TOKEN }"] },
+  "an update before merge on a Fly machine": { yml: [REVIEW_STACKS, "apply: { when: pull-request, runtime: { on: fly, profile: prod } }"] },
+  "an update before merge in a CodeBuild build": { yml: [REVIEW_STACKS, `apply: { when: pull-request, runtime: { on: aws, role: "${ROLE}/start" } }`] },
+  "a promotion from a merge": { yml: [REVIEW_STACKS, "promotion: [dev, prod]", "apply: { when: merge }"] },
+  "a promotion from a release": { yml: [REVIEW_STACKS, "promotion: [dev, prod]"] },
+  "review stacks one job updates": { yml: ["review_stacks: { template: shop/dev, identity: apply }"] },
+};
+
+interface Step { name?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> }
+interface Job {
+  if?: string;
+  needs?: string | Array<string | { job: string }>;
+  permissions?: Record<string, string>;
+  env?: Record<string, string>;
+  steps?: Step[];
+  script?: string[];
+  rules?: Array<{ if?: string; when?: string }>;
+  variables?: Record<string, unknown>;
+  id_tokens?: Record<string, { aud: string | string[] }>;
+  environment?: { name?: string };
+}
+interface Found { name: string; job: Job; on: string[] }
+interface Rendered { jobs: Found[]; said: string; trust: Map<string, (c: Claims) => boolean> }
+interface Claims { aud: string; sub: string; ref: string }
+
+/** The jobs that run a pull request's code, by the names each forge gives them without the member's. */
+const CHANGE: Record<ForgeKind, RegExp> = {
+  github: /^(plan|check|comment-preview|env-plan|env-up|apply-plan|record-plans|plywood-(review|fmt|agent))$/,
+  forgejo: /^(plan|check|comment-preview|env-plan|env-up|apply-plan|record-plans|plywood-(review|fmt|agent))$/,
+  gitlab: /^(plan|check|env-plan|env-up|apply-plan-run|(pulumi-up|plywood-dev)-record-plans|plywood-(review|fmt-run|agent))$/,
+};
+/** The jobs that run the target branch's commit, a merged or a released one, or nothing of the repository. */
+const TARGET: Record<ForgeKind, RegExp> = (() => {
+  const shared = "action|apply-(check|gate|record|model|summary|status-\\d+)|control-dispatch|env-(check|post|down|sweep|record)|plan-note|plywood-(review-(model|note)|(fmt|agent)-push|drift-shop-(dev|prod)(-update)?)|promote-(dev|prod)|record|release-cut|stale-notes|wave-\\d+-(dev|prod)(-decide|-share-1)?";
+  const actions = new RegExp(`^(${shared}|approval-status|comment-preview-(start|note)|record-plans-write|reject)$`);
+  // On GitLab apply-plan and plywood-fmt play the job that runs the change, and run none of it.
+  return { github: actions, forgejo: actions, gitlab: new RegExp(`^(${shared}|apply-plan|plywood-fmt|note-commands|(pulumi-up|plywood-dev)-(record-plans-write|approval-status))$`) };
+})();
+/** The update before a merge: the approved commit with the up identity after `apply-gate`, or the machine's start, which runs none of it. */
+const runsTheChange = (forge: ForgeKind, setup: string, name: string): boolean => (name === "apply" ? setup === "an update before merge" : CHANGE[forge].test(name));
+const AFTER_GATE = "apply";
+/** GitLab's jobs that run a merge request's code in a pipeline of the default branch, which is given the protected variables. */
+const GITLAB_ON_DEFAULT = ["apply", "plywood-agent"];
+/** Forgejo's that do. Their token has the update's subject, and its audience is the asker's to choose, so the steps alone hold it back. */
+const FORGEJO_ON_DEFAULT = ["comment-preview", "apply-plan"];
+
+const MODEL_KEYS = ["REVIEW_KEY", "AGENT_KEY", "SUMMARY_KEY"];
+const OWN_KEY: Record<string, string | undefined> = { "plywood-agent": "AGENT_KEY" };
+const FORGE_TOKEN = new RegExp(`github\\.token|secrets\\.(${[...FORGE_TOKEN_VARS, "CHANT_GIT_TOKEN"].join("|")})\\b`);
+
+async function render(forge: ForgeKind, setup: string): Promise<Rendered> {
+  setChantProductForTests("reset");
+  const { yml } = SETUPS[setup]!;
+  const dir = join(mkdtempSync(join(tmpdir(), "plywood-tokens-")), "shop");
+  mkdirSync(join(dir, ".git"), { recursive: true });
+  writeFileSync(join(dir, "Pulumi.yaml"), "name: shop\nruntime: yaml\n");
+  for (const stack of ["dev", "prod"]) writeFileSync(join(dir, `Pulumi.${stack}.yaml`), "config: {}\n");
+  writeFileSync(join(dir, "plywood.yml"), [`forge: ${forge}`, ...YML, ...yml, ""].join("\n"));
+  const said: string[] = [];
+  const io: StageIo = { cwd: dir, env: {}, out: () => {}, err: (s) => said.push(s) };
+  const was = process.cwd();
+  process.chdir(dir);
+  const trust = new Map<string, (c: Claims) => boolean>();
+  try {
+    expect((await runInit({ bucketCheck: false, dryRun: false, yes: true, forge }, EXIT, io)).ok, said.join("\n")).toBe(true);
+    said.length = 0;
+    expect(await ci([], false, EXIT, io), said.join("\n")).toBe(EXIT.done);
+    for (const env of yml.some((l) => l.startsWith("promotion")) ? ["dev", "prod"] : ["production"]) {
+      const out: string[] = [];
+      expect(await configIdentities(["--forge", forge, "--repo", REPO, "--env", env], true, EXIT, { ...io, out: (s) => out.push(s) })).toBe(EXIT.done);
+      for (const a of (JSON.parse(out[0]!) as { trust: { aws: Array<{ role: string; policy: string }> } }).trust.aws) {
+        const role = a.role.split("/").pop()!;
+        const [before, admits] = [trust.get(role), admitted(a.policy)];
+        trust.set(role, (c) => (before?.(c) ?? false) || admits(c));
+      }
+    }
+  } finally {
+    process.chdir(was);
+  }
+  const files = forge === "gitlab" ? [".gitlab/plywood.yml", ...readdirSync(dir).filter((f) => f.endsWith(".gitlab-ci.yml") && f !== ".gitlab-ci.yml")] : readdirSync(join(dir, `.${forge}/workflows`)).map((f) => `.${forge}/workflows/${f}`);
+  const jobs = files.filter((f) => statSync(join(dir, f)).isFile()).flatMap((f): Found[] => {
+    const doc = parseYAML(readFileSync(join(dir, f), "utf8")) as Record<string, unknown> & { on?: Record<string, unknown>; jobs?: Record<string, Job>; env?: Record<string, string>; permissions?: Record<string, string> };
+    if (forge === "gitlab") return Object.entries(doc as Record<string, Job>).filter(([, j]) => Array.isArray(j?.script)).map(([name, job]) => ({ name: name.replace(/^shop-/, ""), job, on: [] }));
+    // A workflow's own variables and token scopes reach each job of the file.
+    return Object.entries(doc.jobs!).map(([name, job]) => ({ name, on: Object.keys(doc.on!), job: { ...job, ...(job.permissions ?? doc.permissions ? { permissions: job.permissions ?? doc.permissions! } : {}), env: { ...doc.env, ...job.env } } }));
+  });
+  return { jobs, said: said.join("\n"), trust };
+}
+
+/** An IAM trust policy as a test of a token's claims. */
+function admitted(policy: string): (c: Claims) => boolean {
+  const { Statement } = JSON.parse(policy) as { Statement: Array<{ Condition: Record<string, Record<string, string>> }> };
+  const claim = (c: Claims, key: string): string => c[key.split(":").at(-1) as keyof Claims];
+  return (c) =>
+    Statement.some(({ Condition }) =>
+      Object.entries(Condition).every(([op, wants]) =>
+        Object.entries(wants).every(([key, want]) => {
+          if (op === "StringEquals") return claim(c, key) === want;
+          expect(op).toBe("StringLike");
+          return new RegExp(`^${want.split("*").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(claim(c, key));
+        }),
+      ),
+    );
+}
+
+const REPO = "acme/infra";
+const AUD = "sts.amazonaws.com";
+const needsOf = (job: Job): string[] => [job.needs ?? []].flat().map((n) => (typeof n === "string" ? n : n.job.replace(/^shop-/, "")));
+/** The conditions a job starts under, its own and those of the jobs it needs. */
+const startedBy = (jobs: Found[], job: Job): string => [job.if ?? "", ...needsOf(job).map((n) => { const by = jobs.find((j) => j.name === n); return by ? startedBy(jobs, by.job) : ""; })].join(" ");
+const inMergeRequest = (job: Job): boolean => (job.rules ?? []).length > 0 && job.rules!.every((r) => r.if?.includes('$CI_PIPELINE_SOURCE == "merge_request_event"'));
+
+/** Every token the code in a job can hold or mint: on GitHub and Forgejo one with any audience, on GitLab those its file declares. */
+function tokensOf(forge: ForgeKind, jobs: Found[], { job, on }: Found): Claims[] {
+  if (forge === "gitlab") {
+    const auds = Object.values(job.id_tokens ?? {}).flatMap((t) => [t.aud].flat());
+    return auds.map((aud) => (inMergeRequest(job) ? "topic" : "main")).flatMap((ref, i) => [{ aud: auds[i]!, sub: `project_path:${REPO}:ref_type:branch:ref:${ref}`, ref }]);
+  }
+  if (job.permissions?.["id-token"] !== "write" && (job as Record<string, unknown>)["enable-openid-connect"] !== true) return [];
+  const base = forge === "github" ? `repo:${REPO}` : "repo:acme-<owner-id>/infra-<repo-id>";
+  const named = [...startedBy(jobs, job).matchAll(/github\.event_name == '(\w+)'/g)].map((m) => m[1]!);
+  const subs = (named.length ? named : on).flatMap((e): Array<Omit<Claims, "aud">> => {
+    const main = { ref: "refs/heads/main" };
+    if (forge === "github" && job.environment?.name) return [{ sub: `${base}:environment:${job.environment.name}`, ref: e === "pull_request" ? "refs/pull/1/merge" : main.ref }];
+    if (e.startsWith("pull_request") && e !== "pull_request_target") return [{ sub: `${base}:pull_request`, ref: "refs/pull/1/merge" }];
+    return [{ sub: `${base}:ref:refs/heads/main`, ...main }, ...(e === "pull_request_target" ? [{ sub: `${base}:pull_request`, ...main }] : [])];
+  });
+  return subs.flatMap((s) => [AUD, `${AUD}/apply`, `${AUD}/review`].map((aud) => ({ ...s, aud })));
+}
+const rolesOf = (job: Job): string[] => [...new Set(JSON.stringify(job).match(/:role\/[a-z-]+/g) ?? [])].map((r) => r.slice(":role/".length));
+
+/** What is wrong with a GitHub or Forgejo job that runs the change's code. */
+function actionsProblems(forge: ForgeKind, { name, job }: Found): string[] {
+  const out: string[] = [];
+  // With no scopes named, the repository's setting may let the token write. Forgejo reads none.
+  if (forge === "github") out.push(...(job.permissions === undefined ? ["names no scopes"] : Object.entries(job.permissions).filter(([s, v]) => v === "write" && s !== "id-token").map(([s]) => `asks for ${s}: write`)));
+  const { steps = [], ...rest } = job;
+  if (FORGE_TOKEN.test(JSON.stringify(rest))) out.push("its environment holds a forge token");
+  if (steps.some((s) => /\/checkout@/.test(s.uses ?? "") && s.with?.["persist-credentials"] !== false)) out.push("keeps the checkout's token");
+  const checkout = steps.findIndex((s) => /\/checkout@/.test(s.uses ?? "") || s.env?.CHANT_CHECKOUT_TOKEN !== undefined);
+  if (checkout < 0) out.push("has no checkout");
+  for (const s of steps.slice(checkout + 1)) {
+    // The agent and the commit command read their comment with the token, at the target branch's commit.
+    if (s.run === undefined || / (agent|commit) prepare\b/.test(s.run)) continue;
+    const at = s.name ?? s.run.slice(0, 40);
+    if (FORGE_TOKEN.test(JSON.stringify(s))) out.push(`${at}: holds a forge token`);
+    const guard = s.run.split("\n")[0]!;
+    for (const v of FORGE_TOKEN_VARS) if (!new RegExp(`-u ${v}\\b|\\bunset [^\\n]*\\b${v}\\b`).test(guard)) out.push(`${at}: starts with ${v}`);
+  }
+  for (const k of MODEL_KEYS.filter((k) => k !== OWN_KEY[name])) if (JSON.stringify(job).includes(`secrets.${k}`)) out.push(`holds ${k}`);
+  return out;
+}
+
+/** What is wrong with a GitLab job that runs the change's code: it has the project's variables until its script drops them. */
+function gitlabProblems({ name, job }: Found): string[] {
+  const script = job.script!;
+  // The agent starts at the target branch's commit, so its setup lines are that branch's.
+  const runs = script.findIndex((l) => (name === "plywood-agent" ? /plywood agent run / : /command -v pulumi|--no-install plywood|(^|\s)chant (run|components|commit)\b/).test(l));
+  if (runs < 1) return ["runs none of the change's code"];
+  const unset = new Set(script.slice(0, runs).flatMap((l) => /(?:^|\|\| |; )unset ([A-Z_a-z0-9 ]+)$/.exec(l)?.[1]!.split(" ") ?? []));
+  const own = GITLAB_ON_DEFAULT.includes(name) && name === AFTER_GATE ? ["MERGE_TOKEN", "CHANT_GIT_TOKEN"] : [];
+  const out = [...FORGE_TOKEN_VARS, ...MODEL_KEYS.filter((k) => k !== OWN_KEY[name]), ...own].filter((v) => !unset.has(v)).map((v) => `runs the change's code with ${v}`);
+  if (!GITLAB_ON_DEFAULT.includes(name) && !inMergeRequest(job)) out.push("runs in a pipeline of the default branch, which is given the protected variables");
+  return out;
+}
+
+describe.each(FORGES)("on %s", (forge) => {
+  describe.each(Object.keys(SETUPS).filter((s) => SETUPS[s]!.forges?.includes(forge) ?? true))("%s", (setup) => {
+    let r: Rendered;
+    beforeAll(async () => {
+      r = await render(forge, setup);
+    }, 120_000);
+    const change = (): Found[] => r.jobs.filter((j) => runsTheChange(forge, setup, j.name));
+
+    it("has every job in a list", () => {
+      expect(r.jobs.map((j) => j.name).filter((n) => n !== AFTER_GATE && CHANGE[forge].test(n) === TARGET[forge].test(n))).toEqual([]);
+      expect(change().map((j) => j.name)).toEqual(expect.arrayContaining(["plan", "check", "env-up", "plywood-review", "plywood-agent"]));
+    });
+
+    it("gives no job that runs the change a forge token that writes, a protected variable or a model key", () => {
+      for (const found of change()) expect(forge === "gitlab" ? gitlabProblems(found) : actionsProblems(forge, found), found.name).toEqual([]);
+    });
+
+    it("names no up identity in a job that runs the change, but after its gate", () => {
+      for (const { name, job } of change()) {
+        const roles = rolesOf(job).filter((role) => ["up", "start", "review-up"].includes(role));
+        if (name === "env-up") expect(roles, name).toEqual(["review-up"]);
+        else if (name === AFTER_GATE) {
+          expect(roles).toEqual(["up"]);
+          expect(needsOf(job)).toContain("apply-gate");
+        } else expect(roles, name).toEqual([]);
+      }
+    });
+
+    it("prints a trust for the up identity that refuses every token those jobs can obtain", () => {
+      for (const role of ["up", "start"]) {
+        const admits = r.trust.get(role);
+        if (!admits) continue;
+        for (const found of change().filter((j) => j.name !== AFTER_GATE)) {
+          const got = tokensOf(forge, r.jobs, found).filter(admits);
+          if (forge === "forgejo" && FORGEJO_ON_DEFAULT.includes(found.name)) expect(got.map((t) => t.aud), found.name).toEqual([`${AUD}/apply`]);
+          else expect(got, `${role} for ${found.name}`).toEqual([]);
+        }
+      }
+    });
+
+    it("prints a trust that admits each job that takes the identity", () => {
+      let taken = 0;
+      for (const { name, job, on } of r.jobs) {
+        const trade = JSON.stringify(job).match(/\{\\"aws\\":.*?\\"audience\\":\\"([^"\\]+)\\"/)?.[1];
+        for (const role of rolesOf(job).filter((x) => r.trust.has(x))) {
+          expect(trade, name).toBeDefined();
+          const mine = tokensOf(forge, r.jobs, { name, job, on }).filter((t) => t.aud === trade);
+          expect(mine.some(r.trust.get(role)!), `${role} for ${name}: ${JSON.stringify(mine)}`).toBe(true);
+          taken++;
+        }
+      }
+      expect(taken).toBeGreaterThan(3);
+    });
+
+    it("keeps a review stack's up identity to itself, and says where the pull request's file can take it", () => {
+      const admits = r.trust.get("review-up")!;
+      const others = change().filter((j) => j.name !== "env-up");
+      const line = `review_stacks on ${forge}`;
+      if (forge === "github") {
+        // The target branch's workflow runs these jobs, for a pull request of the same repository, and their environment is what the trust reads.
+        for (const found of others) expect(tokensOf(forge, r.jobs, found).filter(admits), found.name).toEqual([]);
+        const up = r.jobs.find((j) => j.name === "env-up")!.job;
+        expect(up.if).toContain("github.event_name == 'pull_request_target'");
+        expect(up.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+        expect(up.environment).toEqual({ name: "plywood-review" });
+        expect(admits({ aud: AUD, sub: `repo:${REPO}:environment:plywood-review`, ref: "refs/pull/1/merge" })).toBe(false);
+        expect(r.said).not.toContain(line);
+        return;
+      }
+      // No rendered job on GitLab asks for it but the review stack's own.
+      if (forge === "gitlab") for (const found of others) expect(tokensOf(forge, r.jobs, found).filter(admits), found.name).toEqual([]);
+      expect(r.said).toContain(`${line}: the ${forge === "gitlab" ? "merge" : "pull"} request's own branch holds the file these jobs run from`);
+      // The identity of every other stack refuses the review stacks' token.
+      const main = forge === "gitlab" ? `project_path:${REPO}:ref_type:branch:ref:main` : "repo:acme-<owner-id>/infra-<repo-id>:ref:refs/heads/main";
+      expect(r.trust.get("up")?.({ aud: `${AUD}/review`, sub: main, ref: "main" }) ?? false).toBe(false);
+    });
+
+    it.skipIf(forge === "gitlab")("previews on a comment at the head the first job read, with a job of its own that decides", () => {
+      const job = (name: string): Job => r.jobs.find((j) => j.name === name)!.job;
+      expect(needsOf(job("comment-preview"))).toEqual(["comment-preview-start"]);
+      expect(job("comment-preview").if).toBe("needs.comment-preview-start.outputs.go == '1'");
+      expect(job("comment-preview").steps!.find((s) => s.env?.CHANT_CHECKOUT_TOKEN)!.env!.CHANT_REPLAN_REF).toBe("${{ needs.comment-preview-start.outputs.head }}");
+      expect(job("comment-preview-start").steps!.map((s) => s.run).join("\n")).toMatch(/fork/);
+      expect(rolesOf(job("comment-preview-start"))).toEqual([]);
+    });
+
+    it.runIf(forge === "gitlab")("starts the change's code in the merge request's pipeline, from a job that runs none of it, and says which token does", () => {
+      const played = r.jobs.filter((j) => j.job.variables?.CHANT_MERGE_REQUEST_JOB !== undefined);
+      expect(played.map((j) => j.name).sort()).toEqual([...(setup.startsWith("an update before merge") ? ["apply-plan"] : []), "plywood-fmt"]);
+      for (const { name, job } of played) {
+        expect((JSON.parse(String(job.variables!.CHANT_MERGE_REQUEST_JOB)) as { job: string }).job).toBe(`shop-${name}-run`);
+        expect(job.id_tokens, name).toBeUndefined();
+        expect(job.script!.join("\n"), name).not.toMatch(/git checkout|commit run|--phase plan/);
+        expect(r.jobs.find((j) => j.name === `${name}-run`)!.job.rules, name).toEqual([expect.objectContaining({ when: "manual" })]);
+        expect(r.said).toContain(`${name}-run`);
+      }
+      expect(r.said).toMatch(/starts a pipeline of the merge request with CHANT_FORGE_TOKEN.*with the api scope/);
+      expect(r.jobs.map((j) => j.name).filter((n) => /^(comment-preview|replan)/.test(n))).toEqual([]);
+    });
+  });
+});

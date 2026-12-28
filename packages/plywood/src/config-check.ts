@@ -12,6 +12,7 @@ import { toChantSettings } from "./chant-config";
 import { applyWhenOf } from "./config/apply";
 import { deliveryChange } from "./delivery";
 import { movedDefaults } from "./moved-defaults";
+import { sealedGateProblem } from "./sealed-gate";
 import { approvalOf, gateOf } from "./config/approval";
 import { engineOf } from "./config/engine";
 import { checkConfig, ConfigError, findConfig, loadConfig, type PlywoodConfig } from "./config/index";
@@ -50,7 +51,8 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
   }
   const forge = forgeOf(config.doc, dirname(path));
   const refused = previewLocksRefused(config.doc, forge);
-  const problems = [...checkConfig(config), ...(refused ? [refused] : [])];
+  const unsealed = sealedGateProblem(dirname(path), config.doc);
+  const problems = [...checkConfig(config), ...(refused ? [refused] : []), ...(unsealed ? [unsealed] : [])];
   const errors = problems.filter((p) => p.severity === "error");
   if (!errors.length) problems.push(...sharedIdentities(config.doc), ...sharedRunner(config.doc, forge), ...crossEnvironmentReads(config.doc, reads));
   const lines = problems.map((p) => `${path}: ${p.key} ${p.message}${p.severity === "warning" ? " (warning)" : ""}`);

@@ -42,6 +42,7 @@ import { hasActions } from "./config/stacks";
 import type { ExitTable } from "./exit-codes";
 import { otherForgeRefused, pickForge } from "./forge";
 import { sayMovedDefaults } from "./moved-defaults";
+import { sealedGateProblem } from "./sealed-gate";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
 import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
@@ -331,10 +332,10 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
   io.err(`${PRODUCT} ci: forge ${forge} (${picked.because})`);
   const beside = otherForgeRefused(io.cwd, forge);
   if (beside) return usage(beside, table, io);
-  const refused = previewLocksRefused(config.doc, forge);
+  const refused = previewLocksRefused(config.doc, forge) ?? sealedGateProblem(io.cwd, config.doc);
   if (refused) {
     io.err(`${path}: ${refused.key} ${refused.message}`);
-    return table.failed;
+    if (refused.severity === "error") return table.failed;
   }
   const env = envFlag.value ?? planEnvironment(config.doc);
   const first = promotionOf(config.doc)?.[0];

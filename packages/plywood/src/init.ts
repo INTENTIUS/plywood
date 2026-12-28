@@ -73,6 +73,7 @@ import { replanDependentsOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { forgeOfFiles, otherForgeRefused } from "./forge";
+import { sealedGateOf, sealedGateProblem } from "./sealed-gate";
 import { sayMovedDefaults, type MovedDefault } from "./moved-defaults";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
@@ -442,6 +443,10 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(committedWorkflow(root, forge.kind), doc)?.lines ?? []));
   const refusedLocks = previewLocksRefused(doc, forge.kind);
   if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
+  // init writes the gate's entry into chant.workspace.json, and leaves a chant.workspace.jsonc to the person.
+  const unsealed = sealedGateProblem(root, doc);
+  if (unsealed?.severity === "error" && existsSync(join(root, "chant.workspace.jsonc"))) return fail(`${kept ?? "plywood.yml"}: ${unsealed.key} ${unsealed.message}`, forge);
+  if (unsealed?.severity === "warning") notes.push(`${unsealed.key} ${unsealed.message}`);
   const settings: ChantSettings = toChantSettings(config);
   // Review stacks (plywood#15, chant#4609): ci.prEnvironment's project/stack template and the step's reviewSuffix only on a lexicon that runs them end to end.
   const reviewSuffix = config.doc.review_stacks !== undefined ? reviewSuffixOf(settings.pipeline.reviewStackName) : undefined;
@@ -466,7 +471,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const moved = kept ? sayMovedDefaults(config, forge.kind, io.err) : [];
 
   // The member picture and the chant project.
-  const declaration = declarationStep(root, detected, settings, opts.dryRun);
+  const declaration = declarationStep(root, detected, settings, sealedGateOf(doc), opts.dryRun);
   files.push(declaration.file);
   const configText = existsSync(join(root, CHANT_CONFIG_FILE)) ? readFileSync(join(root, CHANT_CONFIG_FILE), "utf8") : undefined;
   if (configText === undefined || chantConfigWrittenByPlywood(configText)) {
@@ -569,7 +574,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
 }
 
 /** chant.workspace.json: written when absent, merged when there, left alone as .jsonc (it is the person's). */
-function declarationStep(root: string, detected: Detected, settings: ChantSettings, dryRun: boolean): { file: InitFile; doc?: Record<string, unknown> } {
+function declarationStep(root: string, detected: Detected, settings: ChantSettings, sealedGate: string | undefined, dryRun: boolean): { file: InitFile; doc?: Record<string, unknown> } {
   if (existsSync(join(root, "chant.workspace.jsonc"))) {
     return { file: { file: "chant.workspace.jsonc", status: "kept", note: `add a member of kind pulumi for each of ${detected.projects.map((p) => p.dir).join(", ")}, and pin ${PULUMI_LEXICON}@${PULUMI_LEXICON_PIN}` } };
   }
@@ -584,7 +589,7 @@ function declarationStep(root: string, detected: Detected, settings: ChantSettin
       return { file: { file: DECLARATION_FILE, status: "failed", note: `is not JSON init can merge into (${(e as Error).message})` } };
     }
   }
-  const doc = workspaceDeclaration(existing, { name: repoName(root), projects: detected.projects, ci: settings.ci, lexiconVersion: PULUMI_LEXICON_PIN });
+  const doc = workspaceDeclaration(existing, { name: repoName(root), projects: detected.projects, ci: settings.ci, ...(sealedGate !== undefined ? { sealedGate } : {}), lexiconVersion: PULUMI_LEXICON_PIN });
   if (existing && JSON.stringify(existing) === JSON.stringify(doc)) return { file: { file: DECLARATION_FILE, status: "unchanged" }, doc };
   return { file: put(root, DECLARATION_FILE, jsonText(doc), dryRun), doc };
 }

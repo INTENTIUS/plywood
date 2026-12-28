@@ -270,7 +270,7 @@ describe("golden files", () => {
   it.each<[string, string, string | undefined, object]>([
     ["the pull request's approval under apply.approval: pull-request, as before the key", "apply: { when: merge, approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
     ["the approval plywood.yml names under per-wave", "approval: sealed\n", "sealed", { preview: true }],
-    ["the pull request's approval where approval is named too", "approval: sealed\napply: { approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
+    ["the pull request's approval where approval is named too", "approval: ledger\napply: { approval: pull-request }\n", "pull-request", { pullRequest: { gate: "up" }, preview: true }],
   ])("gives each wave %s", async (_what, yml, approval, approvals) => {
     setChantProductForTests(fakeChant().api);
     const root = repo("git@github.com:acme/shop.git", ONE_PROJECT);

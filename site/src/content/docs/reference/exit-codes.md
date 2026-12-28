@@ -10,8 +10,8 @@ plywood exits with the codes of chant's one exit-code table and passes each thro
 | 0 | `done` | the stage finished, or had nothing to do |
 | 1 | `failed` | something broke and no approval changes it; usage and config errors too, and `plywood` with no command, which prints the help |
 | 2 | `drift` | a drift check found drift |
-| 3 | `waiting` | a gate, a review or an earlier wave waits for a person |
-| 4 | `moved` | the approved preview or saved plan no longer matches the one that would apply, or a merged wave's plans differ from the ones its pull request previewed, so nothing applied. A promote exits with it at a wave whose plan moved since its approval |
+| 3 | `waiting` | a gate, a review or an earlier wave waits for a person. With `apply.runtime`, also a machine that finds no decision or approval on the ledger |
+| 4 | `moved` | the approved preview or saved plan no longer matches the one that would apply, or a merged wave's plans differ from the ones its pull request previewed, so nothing applied. A promote exits with it at a wave whose plan moved since its approval. With `apply.runtime`, so does a machine given a decision that differs from the recorded one |
 | 5 | `held` | another run or open pull request holds a lock on a stack or resource the change touches |
 | 6 | `superseded` | a newer push applies in its place |
 | 7 | `denied` | policy denied the preview and no override counts |

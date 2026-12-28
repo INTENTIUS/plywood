@@ -16,7 +16,8 @@ import { foldPipelineSource } from "@intentius/chant/pipeline";
 import { applyWhenOf } from "./config/apply";
 import { promotionOf } from "./config/promotion";
 import { isObject, type RawConfig } from "./config/types";
-import { generatedFor, WAVES_OUTPUT_DIR } from "./waves-workflow";
+import { generatedFor } from "./generated-files";
+import { WAVES_OUTPUT_DIR } from "./waves-workflow";
 import { OP_NAME, PRODUCT } from "./words";
 
 /** The page that says how an existing repository moves to releases. */

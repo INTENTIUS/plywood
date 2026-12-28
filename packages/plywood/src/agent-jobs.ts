@@ -20,8 +20,8 @@
  * The agent may not change plywood.yml or the policy directory, beside
  * chant's own guarded paths.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
@@ -32,6 +32,7 @@ import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { dropBeforeMergeSecrets } from "./jobs";
 import type { StageIo } from "./stages";
+import { headedFor, readerLines } from "./generated-files";
 import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
 
 /** The agent's Op name: its workflow, its jobs and its runs on the ledger. */
@@ -57,7 +58,7 @@ export function agentWords(words: ProductWordsInput): ProductWordsInput {
  */
 export function agentOpFile(): string {
   return [
-    `// Written by '${PRODUCT} ci' from plywood.yml's agent key, and written again on each run: edit plywood.yml, not this file.`,
+    ...readerLines("//", "Ops"),
     `// The agent's workflow answers /${PRODUCT} agent <ask> under this Op's name and records its runs under ${AGENT_OP}.`,
     `// chant's generator needs the Op to exist. The agent's jobs are chant's and do not run this phase.`,
     `import { Op, phase, shell } from "@intentius/chant/op";`,
@@ -182,10 +183,7 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   const outDir = OP_OUTPUT_DIR[forge];
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", AGENT_SPEC_FILE, "--output", outDir], forAgent);
   if (code !== table.done) return code;
-  const dir = join(io.cwd, outDir);
-  const files = existsSync(dir)
-    ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && (readFileSync(join(dir, f), "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${AGENT_SPEC_FILE}`))
-    : [];
+  const files = headedFor(join(io.cwd, outDir), AGENT_SPEC_FILE).map((f) => basename(f));
   for (const f of files) io.err(`${PRODUCT} ci: agent jobs at ${join(outDir, f).replace(/^\.\//, "")}, answering /${PRODUCT} agent <ask>`);
   io.err(`${PRODUCT} ci: the agent job reads the model's key from ${a.keyEnv}; set it from a secret${a.maxRuns === undefined && a.maxCostUsd === undefined ? ", and set agent.max_runs to limit how often it runs" : ""}`);
   if (forge === "github" && a.tokenEnv === undefined) io.err(`${PRODUCT} ci: the push job pushes with the job token, which starts no workflow on GitHub, so the agent's commit gets no preview; set agent.token_env to a secret holding a user's or app's token`);

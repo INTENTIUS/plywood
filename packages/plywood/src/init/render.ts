@@ -20,6 +20,7 @@ import type { OpWavesInvolved } from "@intentius/chant/op";
 import { isOneRunner, type ChantCiSettings, type ChantGatePolicy, type ChantRunner, type ChantRunnerSpec } from "../chant-config";
 import type { PolicyPack } from "../config/policy";
 import { isObject, type RawConfig } from "../config/types";
+import { readerLines } from "../generated-files";
 import { fill, template } from "../templates";
 import { OP_NAME, PR_GATE, PRODUCT } from "../words";
 import { environmentOf, slug, type DetectedProject } from "./detect";
@@ -114,9 +115,9 @@ export function stepInput(s: InitStack): Record<string, unknown> {
 export function componentsFile(stacks: readonly InitStack[], after: Readonly<Record<string, readonly string[]>> = {}, opts: { reviewSuffix?: string } = {}): string {
   const taken = new Set<string>();
   const lines = [
-    "// Written by plywood init from the stacks it found; running it again rewrites",
-    "// this file. Each stack is a chant component whose pulumi-up step previews it",
-    "// on a pull request and updates it in its wave.",
+    ...readerLines("//", "components", "init"),
+    "// Each stack is a chant component whose pulumi-up step previews it on a pull",
+    "// request and updates it in its wave.",
     "",
   ];
   for (const s of stacks) {
@@ -163,8 +164,8 @@ export function promotionComponentsFile(
 ): string {
   const taken = new Set<string>();
   const lines = [
-    "// Written by plywood init from the stacks it found and plywood.yml's promotion;",
-    "// running it again rewrites this file. Each project is a chant component whose",
+    ...readerLines("//", "components", "init"),
+    "// Each project is a chant component whose",
     "// pulumi-up step updates the stack of the environment it runs in, and a promote",
     `// waits at the release gate: ${releaseApproveLine}.`,
     "",

@@ -50,9 +50,9 @@ import type { SendNotifyOptions } from "@intentius/chant/product/api";
 import { closeRemovedDriftIssues, keepDriftIssue, type DriftIssueRecord } from "@intentius/chant/drift-issue";
 import { chantAudit, type ChantAudit } from "./chant-next";
 import { globMatches } from "./config/images";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { toChantSettings } from "./chant-config";
 import { driftOpFields } from "./agent-jobs";
 import type { JobSettings } from "./config/jobs";
@@ -70,6 +70,7 @@ import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { positionals, takeFlag, usage, withChant, type StageIo } from "./stages";
 import { up } from "./up";
+import { headedFor, readerLines } from "./generated-files";
 import { BIN, DRIFT_ATTRIBUTION_HEADING, driftIssueWords, driftOpName, PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
 import { jsonLine } from "./envelope";
 
@@ -464,7 +465,7 @@ async function keepIssue(client: DriftForge, stack: string, input: DriftIssuePla
 export function driftOpFile(doc: RawConfig, stacks: readonly string[], schedule: string): string {
   const listed = stacksOf(doc);
   const lines = [
-    `// Written by '${PRODUCT} ci' from plywood.yml's drift key, and written again on each run: edit plywood.yml, not this file.`,
+    ...readerLines("//", "Ops"),
     `// One chant PulumiWatchOp per stack; the scheduled jobs run '${PRODUCT} drift --op <name>', and 'chant run <name>' runs one by hand.`,
     `import { PulumiWatchOp } from "@intentius/chant-lexicon-pulumi";`,
     "",
@@ -584,10 +585,7 @@ export async function writeDriftJobs(chant: ChantProduct, forge: ForgeKind, doc:
   const outDir = OP_OUTPUT_DIR[forge];
   const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", DRIFT_SPEC_FILE, "--output", outDir], words);
   if (code !== table.done) return code;
-  const dir = join(io.cwd, outDir);
-  const files = existsSync(dir)
-    ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && (readFileSync(join(dir, f), "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${DRIFT_SPEC_FILE}`))
-    : [];
+  const files = headedFor(join(io.cwd, outDir), DRIFT_SPEC_FILE).map((f) => basename(f));
   for (const f of files) io.err(`${PRODUCT} ci: drift job at ${join(outDir, f).replace(/^\.\//, "")} on ${settings.schedule}`);
   if (files.length && forge === "gitlab") io.err(`${PRODUCT} ci: GitLab runs the drift job from a pipeline schedule; include the file from .gitlab-ci.yml and add a schedule`);
   return table.done;

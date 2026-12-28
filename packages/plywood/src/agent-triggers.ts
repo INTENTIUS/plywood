@@ -26,8 +26,7 @@
  * An agent opens a pull request from plywood/agent/<op>-<member> and never
  * applies, approves or merges. Nothing here runs unless its key is set.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { agentCaps, agentOpSpec, agentWords, chantAgentOptions, writeIfChanged, OP_OUTPUT_DIR } from "./agent-jobs";
 import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import type { ChantProduct, ForgeKind } from "./chant-product";
@@ -35,6 +34,7 @@ import { agentOf, type AgentSettings } from "./config/agents";
 import type { RawConfig } from "./config/index";
 import type { ExitTable } from "./exit-codes";
 import type { StageIo } from "./stages";
+import { headedFor, readerLines } from "./generated-files";
 import { PRODUCT, type ProductWordsInput } from "./words";
 
 export type FactTrigger = "alert" | "apply-failed" | "verify-failed" | "schedule";
@@ -71,7 +71,7 @@ export function verifyFailedFacts(a: AgentSettings | undefined): { relayKeyEnv?:
 export function triggerOpFileText(t: FactTrigger): string {
   const { op, overview } = TRIGGER_OPS[t];
   return [
-    `// Written by '${PRODUCT} ci' from plywood.yml's agent.${t} key, and written again on each run: edit plywood.yml, not this file.`,
+    ...readerLines("//", "Ops"),
     `// The workflow runs chant's agent jobs under this Op's name and records its runs under ${op}.`,
     `// chant's generator needs the Op to exist. The agent's jobs are chant's and do not run this phase.`,
     `import { Op, phase, shell } from "@intentius/chant/op";`,
@@ -124,10 +124,7 @@ export async function writeTriggerAgentJobs(chant: ChantProduct, forge: ForgeKin
     if (writeIfChanged(io.cwd, specFile, JSON.stringify(agentOpSpec(spec, doc, forge), null, 2) + "\n")) io.err(`${PRODUCT} ci: wrote ${specFile}`);
     const code = await chant.runChantInProcess(["run", "--generate", forge, "--spec", specFile, "--output", outDir], forAgent);
     if (code !== table.done) return code;
-    const dir = join(io.cwd, outDir);
-    const files = existsSync(dir)
-      ? readdirSync(dir).filter((f) => /\.ya?ml$/.test(f) && (readFileSync(join(dir, f), "utf8").split("\n", 1)[0] ?? "").includes(`--spec ${specFile}`))
-      : [];
+    const files = headedFor(join(io.cwd, outDir), specFile).map((f) => basename(f));
     for (const f of files) io.err(`${PRODUCT} ci: agent.${t} workflow at ${join(outDir, f).replace(/^\.\//, "")}`);
     io.err(...noteFor(t, a, forge));
   }

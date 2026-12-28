@@ -24,7 +24,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readDeclarationText, withDeclarationHooks } from "@intentius/chant/components/product-hooks";
-import { GENERATED_MARKER } from "@intentius/chant/discovery/files";
 import type { OpWavesSpec } from "@intentius/chant/op";
 import type { CiResponses, ControlTarget } from "@intentius/chant/product/api";
 import { chantProduct, type ChantProduct, type ForgeKind, type ProductPipelineJobs, type ProductPipelineOptions } from "./chant-product";
@@ -44,6 +43,7 @@ import { otherForgeRefused, pickForge } from "./forge";
 import { sayMovedDefaults } from "./moved-defaults";
 import { sealedGateProblem } from "./sealed-gate";
 import { rememberFiles } from "./written-files";
+import { workflowHeader } from "./generated-files";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
 import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
@@ -647,16 +647,7 @@ export function workflowPlan(
       // previews; an update of a review stack runs to its end.
       ...(forge === "forgejo" ? { concurrency: { cancelInProgress: !reviewStacks } } : {}),
     },
-    ...(member !== undefined
-      ? {
-          header: [
-            // chant's marker, read by code; the two lines after it are for the reader.
-            `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`,
-            "# This file is yours, generated from plywood.yml.",
-            "# The next `plywood ci` rewrites the generated jobs, so change plywood.yml and keep jobs of your own beside them.",
-          ],
-        }
-      : {}),
+    header: workflowHeader(),
     ...(shape.waves ? { waves, applyStatus: true } : {}),
     ...(shape.locks ? { locks: shape.locks } : {}),
     // chant#4607, chant#4636, chant#5399: an update before merge asks apply.requires, merges after it under

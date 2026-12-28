@@ -40,7 +40,8 @@ import { chantPipeline, PIPELINE_FILE, PIPELINE_NAME, PIPELINE_SOURCE, pipelineF
 import type { StageIo } from "./stages";
 import { verifyFailedFacts } from "./agent-triggers";
 import { rejectCommentWorkflow, REJECT_WORKFLOW } from "./reject-comment";
-import { generatedFor, WAVES_OUTPUT_DIR } from "./waves-workflow";
+import { generatedFor, workflowHeader } from "./generated-files";
+import { WAVES_OUTPUT_DIR } from "./waves-workflow";
 import { BIN, NOTE_SCHEDULE, OP_NAME, PRODUCT, type ProductWordsInput } from "./words";
 
 export interface PipelineJobsInput {
@@ -229,13 +230,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
   const write = (name: string, yaml: string, said: string): void => {
     written.add(name);
     const path = join(outDir, name);
-    // The first line is chant's marker, read by code; the two after it are for the reader.
-    const header = [
-      `# ${GENERATED_MARKER}. Regenerate with: ${PRODUCT} ci`,
-      "# This file is yours, generated from plywood.yml.",
-      "# The next `plywood ci` rewrites the generated jobs, so change plywood.yml and keep jobs of your own in a file beside this one.",
-    ].join("\n");
-    if (writeText(join(io.cwd, path), `${header}\n${yaml}`))io.err(`${PRODUCT} ci: ${said} at ${path.replace(/^\.\//, "")}`);
+    if (writeText(join(io.cwd, path), [...workflowHeader(), yaml].join("\n"))) io.err(`${PRODUCT} ci: ${said} at ${path.replace(/^\.\//, "")}`);
   };
   const remove = (files: readonly string[], why: string): void => {
     for (const at of files) {

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { readerLines } from "../src/generated-files";
 import { setChantProductForTests, type ChantProduct, type PendingGateByPlan } from "../src/chant-product";
 import { EXIT } from "../src/exit-codes";
 import { refusalLine, refusalOf, REFUSALS } from "../src/refusals";
@@ -441,7 +442,7 @@ describe("apply.requires on chant#4607 (plywood#26)", () => {
 });
 
 describe("wave jobs on chant#4607 (plywood#26)", () => {
-  it("leaves the waves workflow as chant wrote it, with plywood's bin from chant's generator", async () => {
+  it("leaves the waves workflow's jobs as chant wrote them, with plywood's bin from chant's generator", async () => {
     const dir = repo();
     const text = `# generated. Regenerate with: chant run --generate github --spec ${WAVES_SPEC_FILE}\njobs:\n  a:\n    steps:\n      - run: npx --no-install plywood run wave --spec ${WAVES_SPEC_FILE} --wave 1\n`;
     const chant = chant4607([], [], (argv) => {
@@ -451,7 +452,8 @@ describe("wave jobs on chant#4607 (plywood#26)", () => {
     });
     setChantProductForTests(chant.api);
     expect(await ci(["--forge", "github"], false, EXIT, io(dir))).toBe(0);
-    expect(readFileSync(join(dir, ".github/workflows/pulumi-up.yml"), "utf8")).toBe(text);
+    const [first, ...jobs] = text.split("\n");
+    expect(readFileSync(join(dir, ".github/workflows/pulumi-up.yml"), "utf8")).toBe([first, ...readerLines("#"), ...jobs].join("\n"));
   });
 });
 

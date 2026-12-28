@@ -20,7 +20,7 @@ import type { OpWavesSpec } from "@intentius/chant/op";
 import type { OpWave, OpWaveJobGroup } from "@intentius/chant/product/api";
 import { isOneRunner, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ForgeKind, ProductPipelineOptions } from "./chant-product";
-import { applyMergeOf, applyRuntimeOf, applyWhenOf, runtimeProfileFor, sharedProfileProblem, startSecrets, type ApplyRuntime } from "./config/apply";
+import { applyMergeOf, applyRuntimeOf, applyWhenOf, mixedWaveProblem, runtimeCovers, runtimeProfileFor, sharedProfileProblem, startSecrets, type ApplyRuntime } from "./config/apply";
 import type { ForgeEnvironment, JobSettings } from "./config/jobs";
 import { globMatches } from "./config/images";
 import type { RawConfig } from "./config/types";
@@ -204,21 +204,27 @@ export function groupName(environment: ForgeEnvironment | undefined, taken: Set<
  * holds an up identity. Its stacks then split by environment and, where
  * `profile` maps stack globs, by profile: a job group, and a machine, per
  * profile. Stacks with different up identities under one profile are
- * refused. A runtime an earlier run wrote goes with the key.
+ * refused. A runtime an earlier run wrote goes with the key. With
+ * `apply.runtime.stacks` this holds for the waves whose stacks it covers, and
+ * every other wave updates on the forge's runner as if there were no runtime;
+ * a wave with stacks of both kinds is refused by name.
  */
-export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity, runtime?: JobRuntime): OpWavesSpec {
+export function withJobSettings(spec: OpWavesSpec, s: JobSettings = NO_JOB_SETTINGS, forge: ForgeKind, identity?: WaveIdentity, applyRuntime?: JobRuntime): OpWavesSpec {
   const variables = jobVariables(forge, s);
-  const shared = runtime && identity ? sharedProfileProblem(identity.cloud, { [identity.env]: (spec.waves ?? []).flatMap((w) => (w.runs ?? []).map((r) => r.target)) }, runtime) : undefined;
+  const shared = applyRuntime && identity ? sharedProfileProblem(identity.cloud, { [identity.env]: (spec.waves ?? []).flatMap((w) => (w.runs ?? []).map((r) => r.target)) }, applyRuntime) : undefined;
   if (shared) throw new Error(`apply.runtime.profile ${shared}`);
-  const profiles = typeof runtime?.profile === "object";
   const waves = (spec.waves ?? []).map((wave) => {
+    const runs = (wave.runs ?? []).map((r) => r.target);
+    const mixed = applyRuntime && mixedWaveProblem(applyRuntime, wave.name, runs);
+    if (mixed) throw new Error(`apply.runtime.stacks ${mixed}`);
+    const runtime = applyRuntime && runs.every((stack) => runtimeCovers(applyRuntime, stack)) ? applyRuntime : undefined;
+    const profiles = typeof runtime?.profile === "object";
     const out: OpWave = { ...wave };
     if (Object.keys(variables).length) out.variables = { ...wave.variables, ...variables };
     // The logins and profiles an earlier run wrote go with the ones plywood.yml has now, and so do the jobs it split the wave into for them.
     const loggedIn = wave.cloud !== undefined || (wave.jobs ?? []).some((g) => g.cloud !== undefined || g.profile !== undefined);
     delete out.cloud;
     delete out.runtime;
-    const runs = (wave.runs ?? []).map((r) => r.target);
     const wanted = runtime ? [...new Set((runs.length ? runs : [""]).map((target) => runtimeProfileFor(runtime, target)))] : [];
     // Where the stacks take several profiles, each job group names its own.
     if (runtime) out.runtime = waveRuntime(forge, runtime, wanted.length === 1 ? wanted[0] : undefined);

@@ -28,6 +28,7 @@ import { detectForge, repoRoot } from "./init/detect";
 import { committedWorkflow } from "./init/workflow";
 import { requiredLine, requiredStatus, rootMember, ruleChange } from "./required-check";
 import type { ForgeKind } from "./chant-product";
+import { listedRuntimeStacks } from "./runtime-stacks";
 import { crossEnvironmentReads, sharedIdentities, sharedRunner } from "./sharing";
 import type { StackEdge } from "./stack-order";
 import { upTrustNotice } from "./up-trust";
@@ -40,8 +41,8 @@ export interface ConfigCheckResult {
   envelope: Record<string, unknown>;
 }
 
-/** Runs the check from `cwd`, or on `file` when given. `reads` are the stacks that read one another (src/sharing.ts `checkoutReads`). */
-export function configCheck(cwd: string, file?: string, reads: readonly StackEdge[] = []): ConfigCheckResult {
+/** Runs the check from `cwd`, or on `file` when given. `reads` are the stacks that read one another (src/sharing.ts `checkoutReads`); without them the waves are not checked against `apply.runtime.stacks`. */
+export function configCheck(cwd: string, file?: string, reads?: readonly StackEdge[]): ConfigCheckResult {
   const path = file ?? findConfig(cwd);
   if (!path) {
     const message = `no plywood.yml in ${cwd} or above it up to the repository root; run '${PRODUCT} init', or give the file's path`;
@@ -58,8 +59,10 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
   const refused = previewLocksRefused(config.doc, forge);
   const unsealed = sealedGateProblem(dirname(path), config.doc);
   const problems = [...checkConfig(config), ...(refused ? [refused] : []), ...(unsealed ? [unsealed] : [])];
+  // The waves are only worked out for a config whose keys read well, and with the stacks' reads, which cut them.
+  if (reads && !problems.some((p) => p.severity === "error")) problems.push(...listedRuntimeStacks(config.doc, reads));
   const errors = problems.filter((p) => p.severity === "error");
-  if (!errors.length) problems.push(...sharedIdentities(config.doc), ...sharedRunner(config.doc, forge), ...crossEnvironmentReads(config.doc, reads));
+  if (!errors.length) problems.push(...sharedIdentities(config.doc), ...sharedRunner(config.doc, forge), ...crossEnvironmentReads(config.doc, reads ?? []));
   const lines = problems.map((p) => `${path}: ${p.key} ${p.message}${p.severity === "warning" ? " (warning)" : ""}`);
   if (errors.length) return { ok: false, lines, envelope: { file: path, problems } };
 

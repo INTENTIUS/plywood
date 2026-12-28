@@ -28,7 +28,7 @@ import type { PipelineGenerateOptions } from "@intentius/chant/pipeline/generate
 import type { ChantProduct, ForgeKind } from "./chant-product";
 import type { ChantSettings } from "./chant-config";
 import { agentOf, modelKeysOptions } from "./config/agents";
-import { applyRuntimeOf, applyWhenOf, sharedProfileProblem } from "./config/apply";
+import { applyWhenOf, mixedWaveProblem, runtimeCovers, sharedProfileProblem } from "./config/apply";
 import { ciRiskOf } from "./config/stage";
 import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
@@ -80,9 +80,13 @@ export async function pipelineWaves(i: Pick<PipelineJobsInput, "doc" | "settings
   const runtime = jobRuntimeOf(i.doc, cloud);
   const shared = runtime && sharedProfileProblem(cloud, Object.fromEntries(Object.entries(waves).map(([env, w]) => [env, targetsOf(w)])), runtime);
   if (shared) return { waves, problems: [...problems, `apply.runtime.profile ${shared}`] };
+  const mixed = runtime && Object.entries(waves).flatMap(([env, w]) => w.flatMap((x) => mixedWaveProblem(runtime, `${x.name} of ${env}`, targetsOf([x])) ?? []))[0];
+  if (mixed) return { waves, problems: [...problems, `apply.runtime.stacks ${mixed}`] };
   for (const [env, w] of Object.entries(waves)) {
-    // plywood#14: a merge's waves log in one identity to a job, and so do a promote's on a runtime, so where the stage's stacks take several, each wave names its own.
-    const identity = cloud && (env === merges || runtime) && !oneIdentity(cloud, env, targetsOf(w)) ? { cloud, env } : undefined;
+    const covered = runtime ? targetsOf(w).filter((stack) => runtimeCovers(runtime, stack)) : [];
+    // plywood#14: a merge's waves log in one identity to a job, and so do a promote's on a runtime, so where the stage's stacks take several, or some update on the forge's runner beside a machine, each wave names its own.
+    const each = covered.length > 0 && covered.length < targetsOf(w).length;
+    const identity = cloud && (env === merges || covered.length > 0) && (each || !oneIdentity(cloud, env, targetsOf(w))) ? { cloud, env } : undefined;
     if (jobs || identity || runtime) waves[env] = withJobSettings({ ...i.spec, waves: w }, jobs, i.forge, identity, runtime).waves;
   }
   return { waves, problems };
@@ -102,19 +106,23 @@ function oneIdentity(cloud: CloudIdentityDeclaration, env: string, targets: read
  * one. A first stage updated on merge whose stacks take several gets none
  * here, since its waves name theirs ({@link pipelineWaves}). A promote on the
  * forge's runner runs a stage in one job, so a stage with several keeps every
- * rule that covers it and is named in `several`.
+ * rule that covers it and is named in `several`. A promote with a wave on
+ * `apply.runtime` has a job for each wave, which names its own up identity,
+ * so the stage's rules give the preview identities alone.
  */
 export function stageIdentities(cloud: CloudIdentityDeclaration, waves: Record<string, SpecWave[]>, merged?: string): { cloud: CloudIdentityDeclaration; several: string[] } {
-  const several = Object.keys(waves).filter((env) => env !== merged && !oneIdentity(cloud, env, targetsOf(waves[env]!)));
+  const hosted = (env: string): boolean => waves[env]!.some((w) => w.runtime !== undefined);
+  const several = Object.keys(waves).filter((env) => env !== merged && !hosted(env) && !oneIdentity(cloud, env, targetsOf(waves[env]!)));
   const out: Record<string, unknown> = {};
   for (const c of IDENTITY_CLOUDS) {
     const own = cloud[c];
     if (!own) continue;
     const rules = Object.entries(waves).flatMap(([env, w]): CloudIdentityRule[] => {
       const targets = targetsOf(w);
-      if (!oneIdentity(cloud, env, targets)) return env === merged ? [] : own.rules.filter((r) => ruleFor([{ ...r, targets: undefined }], env) !== undefined).map((r) => ({ ...r, environments: [env] }));
+      const up = (r: CloudIdentityRule): CloudIdentityRule["apply"] => (env !== merged && hosted(env) ? r.plan : r.apply);
+      if (!oneIdentity(cloud, env, targets)) return env === merged ? [] : own.rules.filter((r) => ruleFor([{ ...r, targets: undefined }], env) !== undefined).map((r) => ({ ...r, environments: [env], apply: up(r) }));
       const rule = targets.length ? ruleFor(own.rules, env, undefined, targets[0]!) : undefined;
-      return rule ? [{ environments: [env], plan: rule.plan, apply: rule.apply }] : [];
+      return rule ? [{ environments: [env], plan: rule.plan, apply: up(rule) }] : [];
     });
     if (rules.length) out[c] = { ...own, rules };
   }
@@ -209,8 +217,7 @@ async function generatePipelineJobs(chant: ChantProduct, declaration: unknown, w
   const spec = asPipelineSpec(structuredClone(declaration));
   const fromRelease = spec.promote?.first === true;
   const { cloud: identity, several } = declared ? stageIdentities(declared, waves, fromRelease ? undefined : spec.stages[0]!.name) : { cloud: undefined, several: [] };
-  // On a runtime each of the promote's machines holds its own profile's identity.
-  for (const env of applyRuntimeOf(i.doc) ? [] : several) io.err(`${PRODUCT} ci: the stacks of ${env} take several up identities, and its promote is one job that holds them all; give ${env} one pair with identity.stacks and environments`);
+  for (const env of several) io.err(`${PRODUCT} ci: the stacks of ${env} take several up identities, and its promote is one job that holds them all; give ${env} one pair with identity.stacks and environments`);
   const options: PipelineGenerateOptions = {
     ...pipelineGenerateOptions(i),
     // GitLab's cut is in the merge's own pipeline, so it names the job there that it counts; chant refuses this elsewhere.

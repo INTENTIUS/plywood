@@ -10,7 +10,8 @@
  *                       A promote and an update before the merge run in none.
  *   apply.runtime       a machine updates each wave with its own token, and
  *                       the job that starts it logs in to no cloud, or with
- *                       `role` to the AWS role that starts a build
+ *                       `role` to the AWS role that starts a build. A stack
+ *                       `stacks` leaves out keeps an up job of its own
  *   apply.when: pull-request
  *                       a job of its own previews the approved head with the
  *                       preview identity before the one that updates it
@@ -33,7 +34,7 @@ import type { JobSettings } from "./config/jobs";
 import { promotionOf } from "./config/promotion";
 import { reviewIdentityOf } from "./config/review-stacks";
 import { hasActions, stacksOf } from "./config/stacks";
-import type { RawConfig } from "./config/types";
+import { isObject, type RawConfig } from "./config/types";
 import { environmentFor, startTrade } from "./jobs";
 import { PRODUCT_WORDS } from "./words";
 import type { RuntimeIdentity } from "./runtime-identity";
@@ -82,6 +83,14 @@ const wavesAlone = (doc: RawConfig): boolean => applyWhenOf(doc) === "merge" && 
 
 const stacksInEnvironments = (i: IdentityJobsInput): boolean =>
   i.forge !== "forgejo" && !!i.jobs && Object.keys(stacksOf(i.doc)).some((s) => environmentFor(s, i.jobs!) !== undefined);
+
+/** The forge environment `environments.<env>.forge_environment` gives the stage's jobs. */
+function stageForgeEnvironment({ doc, env }: IdentityJobsInput): string | undefined {
+  const stage = isObject(doc.environments) ? doc.environments[env] : undefined;
+  const at = isObject(stage) ? stage.forge_environment : undefined;
+  const name = isObject(at) ? at.name : at;
+  return typeof name === "string" ? name : undefined;
+}
 
 /** Whether a scheduled drift job updates a stack from no forge environment, with the default branch's token. */
 const driftUpOnBranch = (i: IdentityJobsInput): boolean => {
@@ -161,6 +170,12 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
     }
   }
 
+  // With apply.runtime.stacks, the stacks it leaves out update in a wave job of the forge, after a merge and in a promote alike.
+  for (const stack of i.runtime?.onRunner ?? []) {
+    const forgeEnvironment = i.forge === "forgejo" ? undefined : ((i.jobs && environmentFor(stack, i.jobs)?.name) ?? stageForgeEnvironment(i));
+    add(`${stack} up`, "apply", resolveTargetCloudIdentity(i.cloud, i.env, stack, stack)?.apply, { on: "branch", ...(forgeEnvironment ? { forgeEnvironment } : {}) });
+  }
+
   // The preview an update before merge starts from: a merge request's own pipeline on GitLab, and a pipeline of the default branch on the other forges.
   if (applyWhenOf(i.doc) === "pull-request" && (promotionOf(i.doc)?.[0] ?? i.env) === i.env) add(`${i.env} preview before the update`, "plan", resolveCloudIdentity(i.cloud, i.env)?.plan, { on: i.forge === "gitlab" ? "pull-request" : "branch" });
   out.push(...reviewJobs(i, tokens));
@@ -172,10 +187,13 @@ export function identityJobs(i: IdentityJobsInput, tokens: JobTokens): ForgeChec
  * a job of its stack's ({@link identityJobs}): with a forge environment on
  * the stack, a token of the default branch alone is no update job's, and no
  * up role should take it. The same goes where every update runs on a
- * machine, unless a drift job updates with the branch's token.
+ * machine, unless a drift job updates with the branch's token. With
+ * `apply.runtime.stacks` the stacks on the forge's runner have jobs of their
+ * own too, once the environment's stacks are known.
  */
 export function withStackJobs(contract: ForgeCheckContract, i: IdentityJobsInput, own: readonly ForgeCheckJob[]): ForgeCheckContract {
   // A runtime holds for a merge and a promote alike, so under promotion too the machines are every update.
-  if (!i.cloud || (i.runtime ? hasActions(i.doc) || driftUpOnBranch(i) : !wavesAlone(i.doc) || !stacksInEnvironments(i))) return contract;
+  const unknown = i.runtime?.stacks !== undefined && i.runtime.updates.some((u) => u.stacks.length === 0);
+  if (!i.cloud || (i.runtime ? unknown || hasActions(i.doc) || driftUpOnBranch(i) : !wavesAlone(i.doc) || !stacksInEnvironments(i))) return contract;
   return { ...contract, jobs: contract.jobs.filter((j) => j.identity === "plan" || own.includes(j)) };
 }

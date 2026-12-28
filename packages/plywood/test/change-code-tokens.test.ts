@@ -47,6 +47,8 @@ const SETUPS: Record<string, { yml: string[]; forges?: readonly ForgeKind[] }> =
   "an update on merge in a forge environment": { yml: [REVIEW_STACKS, "apply: { when: merge }", "forge_environments: { shop/prod: live }"], forges: ["github", "gitlab"] },
   "an update on merge that tells a control repo": { yml: [REVIEW_STACKS, "apply: { when: merge }", "control: { repo: github.com/acme/control }"] },
   "an update on merge on a Fly machine": { yml: [REVIEW_STACKS, "apply: { when: merge, runtime: { on: fly, profile: prod } }"] },
+  "an update on merge with prod alone on a Fly machine": { yml: [REVIEW_STACKS, "apply: { when: merge, runtime: { on: fly, stacks: [shop/prod], profile: prod } }"] },
+  "a promotion with prod alone on a Fly machine": { yml: [REVIEW_STACKS, "promotion: [dev, prod]", "apply: { runtime: { on: fly, stacks: [shop/prod], profile: prod } }"] },
   "an update on merge in a CodeBuild build": { yml: [REVIEW_STACKS, `apply: { when: merge, runtime: { on: aws, profile: prod, role: "${ROLE}/start" } }`] },
   "an update before merge": { yml: [REVIEW_STACKS, "apply: { when: pull-request, requires: [approved, checks], merge: auto, merge_token_env: MERGE_TOKEN }"] },
   "an update before merge on a Fly machine": { yml: [REVIEW_STACKS, "apply: { when: pull-request, runtime: { on: fly, profile: prod } }"] },
@@ -81,7 +83,7 @@ const CHANGE: Record<ForgeKind, RegExp> = {
 };
 /** The jobs that run the target branch's commit, a merged or a released one, or nothing of the repository. */
 const TARGET: Record<ForgeKind, RegExp> = (() => {
-  const shared = "action|apply-(check|gate|record|model|summary|status-\\d+)|control-dispatch|env-(check|post|down|sweep|record)|plan-note|plywood-(review-(model|note)|(fmt|agent)-push|drift-shop-(dev|prod)(-update)?)|promote-(dev|prod)|record|release-cut|stale-notes|wave-\\d+-(dev|prod)(-decide|-share-1)?";
+  const shared = "action|apply-(check|gate|record|model|summary|status-\\d+)|control-dispatch|env-(check|post|down|sweep|record)|plan-note|plywood-(review-(model|note)|(fmt|agent)-push|drift-shop-(dev|prod)(-update)?)|promote-(dev|prod)(-wave-\\d+-dev(-decide|-share-1)|-finish)?|record|release-cut|stale-notes|wave-\\d+-(dev|prod)(-decide|-share-1)?";
   const actions = new RegExp(`^(${shared}|approval-status|comment-preview-(start|note)|record-plans-write|reject)$`);
   // On GitLab apply-plan and plywood-fmt play the job that runs the change, and run none of it.
   return { github: actions, forgejo: actions, gitlab: new RegExp(`^(${shared}|apply-plan|plywood-fmt|note-commands|(pulumi-up|plywood-dev)-(record-plans-write|approval-status))$`) };

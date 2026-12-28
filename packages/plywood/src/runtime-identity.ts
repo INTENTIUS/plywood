@@ -24,9 +24,9 @@ import type { OpWavesSpec } from "@intentius/chant/op";
 import type { ForgeTarget } from "@intentius/chant/product/api";
 import { parseDeclaration } from "@intentius/chant/workspace/declaration";
 import { memberAtCwd } from "@intentius/chant/workspace/security";
-import { applyRuntimeOf, applyWhenOf, flyOrganization, type ApplyRuntime } from "./config/apply";
+import { applyRuntimeOf, applyWhenOf, flyOrganization, runtimeCovers, runtimeProfileFor, type ApplyRuntime } from "./config/apply";
 import { isObject, type RawConfig } from "./config/types";
-import { promotionOf } from "./config/promotion";
+import { listedPromotionStacks, promotionOf, promotionTargets, stageTargetsOf } from "./config/promotion";
 import { chantPipeline } from "./pipeline";
 import { readWavesSpec } from "./stages";
 
@@ -54,6 +54,8 @@ export interface RuntimeUpdate {
 
 export interface RuntimeIdentity extends ApplyRuntime {
   updates: RuntimeUpdate[];
+  /** With `stacks`, the environment's stacks it does not cover, which update in jobs of the forge. Absent when it covers all of them. */
+  onRunner?: string[];
   /** Why chant.config.ts gave no profile for one of them. */
   problem?: string;
 }
@@ -104,8 +106,8 @@ export type RuntimeIdentityOf = (repository: Pick<ForgeCheckRepository, "host" |
 
 /**
  * Reads the runtime's profiles and the waves beside plywood.yml, in `root`.
- * Undefined without `apply.runtime`, and for an `environment` that
- * `promotion` leaves out. Under promotion the machines are named for the
+ * Undefined without `apply.runtime`, for an `environment` that `promotion`
+ * leaves out, and for one whose stacks `apply.runtime.stacks` covers none of. Under promotion the machines are named for the
  * environment's stage of `.chant/pipeline.ts`, whose waves a merge runs in
  * the first one under `apply.when: merge` and a promote runs in the others.
  */
@@ -122,11 +124,22 @@ export async function loadRuntimeIdentity(doc: RawConfig, root: string, env: Nod
     return (repository, forge) => beforeMergeIdentity({ r, profileOf, env, kept: (repo) => kept?.(wave.runtime, repo), job: forge === "gitlab" ? `${memberAt(root)}apply` : "apply" }, repository);
   }
   const spec = promotion ? await stageSpec(root, environment) : readWavesSpec(root);
+  const targets = environmentStacks(doc, environment, spec);
+  if (targets.length > 0 && !targets.some((stack) => runtimeCovers(r, stack))) return undefined;
   // A profile that keeps machines has any of them take a wave, so the cloud trusts each. A config chant cannot load keeps none here, and the profile's problem says why.
   const kept = spec ? await chant.opWaveKeptMachines(spec, { cwd: root }).catch(() => undefined) : undefined;
   const opWaveMachines: RuntimeSources["opWaveMachines"] = (waves, repo) => chant.opWaveMachines(waves, repo, kept ? { kept } : {});
   const promoted = promotion !== undefined && (applyWhenOf(doc) === "release" || environment !== promotion[0]);
-  return (repository) => runtimeIdentity({ r, profileOf, spec, opWaveMachines, env, prefix: promoted ? `promote-${environment}-` : "" }, repository);
+  return (repository) => runtimeIdentity({ r, targets, profileOf, spec, opWaveMachines, env, prefix: promoted ? `promote-${environment}-` : "" }, repository);
+}
+
+/** The stacks that update in `environment`: its waves', else the ones plywood.yml lists for it. */
+function environmentStacks(doc: RawConfig, environment: string, spec: OpWavesSpec | undefined): string[] {
+  const runs = (spec?.waves ?? []).flatMap((w) => (w.runs ?? []).map((x) => x.target));
+  if (runs.length) return runs;
+  const listed = listedPromotionStacks(doc);
+  const promotion = promotionOf(doc);
+  return promotion ? promotionTargets(promotion, listed, stageTargetsOf(doc)).components.flatMap((c) => c.byEnvironment[environment] ?? []) : listed.map((s) => s.key);
 }
 
 /** The waves of a stage of the repository's pipeline; undefined before `plywood ci` wrote it. */
@@ -138,6 +151,8 @@ async function stageSpec(root: string, stage: string): Promise<OpWavesSpec | und
 
 interface RuntimeSources {
   r: ApplyRuntime;
+  /** The environment's stacks; empty when nothing names them yet. */
+  targets: readonly string[];
   profileOf: ProfileOf;
   spec: OpWavesSpec | undefined;
   /** The machines of the waves for a repository, one entry for each a profile keeps. */
@@ -147,7 +162,7 @@ interface RuntimeSources {
   prefix: string;
 }
 
-function runtimeIdentity({ r, profileOf, spec, opWaveMachines, env, prefix }: RuntimeSources, repository: Pick<ForgeCheckRepository, "host" | "path">): RuntimeIdentity {
+function runtimeIdentity({ r, targets, profileOf, spec, opWaveMachines, env, prefix }: RuntimeSources, repository: Pick<ForgeCheckRepository, "host" | "path">): RuntimeIdentity {
   // A machine is named for the repository its profile clones, so each is read under its own.
   const own = repositoryUrl(repository);
   const machines = spec ? opWaveMachines(spec, own).map((m, i) => {
@@ -161,6 +176,19 @@ function runtimeIdentity({ r, profileOf, spec, opWaveMachines, env, prefix }: Ru
     const environment = (group?.environment ?? wave?.environment)?.name;
     return { job: `${prefix}${m.job}`, stacks: [...(runs ?? [])], machine: m.machine, ...(m.profile !== undefined ? { profile: m.profile } : {}), ...(environment !== undefined ? { environment } : {}) };
   });
+  if (r.stacks && targets.length > 0) {
+    // The committed waves may be from before `stacks` was set or changed: a machine of a stack it leaves out goes, and one it covers has no name yet.
+    const named = started.filter((u) => u.stacks.every((stack) => runtimeCovers(r, stack)));
+    const waiting = new Map<string | undefined, string[]>();
+    for (const stack of targets) {
+      if (!runtimeCovers(r, stack) || named.some((u) => u.stacks.includes(stack))) continue;
+      const profile = runtimeProfileFor(r, stack);
+      waiting.set(profile, [...(waiting.get(profile) ?? []), stack]);
+    }
+    for (const [profile, stacks] of waiting) named.push({ job: `${prefix}up`, stacks, ...(profile !== undefined ? { profile } : {}) });
+    const onRunner = targets.filter((stack) => !runtimeCovers(r, stack));
+    return { ...identityOf(r, profileOf, env, named), ...(onRunner.length ? { onRunner } : {}) };
+  }
   // A spec from before the key was set starts no machine, so the job and the machine have no name yet.
   if (started.length === 0) {
     const profiles = typeof r.profile === "object" ? [...new Set(Object.values(r.profile))] : [r.profile];
@@ -227,15 +255,16 @@ type StartedMachine = Pick<RuntimeUpdate, "job" | "stacks" | "machine" | "profil
 export function runtimeLines(r: RuntimeIdentity): string[] {
   const profile = (p: string | undefined): string => (p !== undefined ? `profile ${p}` : "its default profile");
   const several = typeof r.profile === "object";
-  const lines = [`  Updates run on ${r.on}, ${typeof r.profile === "object" ? "a profile each" : profile(r.profile)}, with the machine's own identity; no job on the forge holds an up identity for them`];
+  const lines = [`  ${r.stacks ? `Updates of ${r.updates.flatMap((u) => u.stacks).join(", ") || r.stacks.join(", ")}` : "Updates"} run on ${r.on}, ${typeof r.profile === "object" ? "a profile each" : profile(r.profile)}, with the machine's own identity; no job on the forge holds an up identity for them`];
   for (const u of r.updates) {
-    lines.push(`    ${u.stacks.join(", ") || "every stack"}`, `      started by  ${u.job}`);
+    lines.push(`    ${u.stacks.join(", ") || r.stacks?.join(", ") || "every stack"}`, `      started by  ${u.job}`);
     if (several) lines.push(`      runs under  ${profile(u.profile)}`);
     if (u.machine !== undefined && r.on === "fly") lines.push(`      machine  ${u.machine}`);
     if (u.token) lines.push(`      trust  issuer ${u.token.issuer}, subject ${u.token.subject}`);
     if (u.project !== undefined) lines.push(`      trust  the service role of the CodeBuild project ${u.project}`);
   }
   if (r.role !== undefined) lines.push(`    the jobs that start a build take ${r.role}`);
+  if (r.onRunner) lines.push(`  Updates of ${r.onRunner.join(", ")} run on the forge's runner, each job with its own stacks' up identity`);
   const open = [...new Set(r.updates.flatMap((u) => u.placeholders))];
   if (open.length) lines.push(`    placeholders to fill in  ${open.map((p) => `<${p}>`).join(", ")}`);
   return lines;

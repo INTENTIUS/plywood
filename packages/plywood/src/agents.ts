@@ -44,6 +44,7 @@ import type { ExitTable } from "./exit-codes";
 import { chantPipelineOptions } from "./images";
 import { proposeTools, type ProposeContext } from "./mcp-propose";
 import { recordTools } from "./mcp-reads";
+import { checkoutReads } from "./sharing";
 import { takeFlag, usage, withChant, type StageIo } from "./stages";
 import { tipLines, TIPS } from "./tips";
 import { headedFor, readerLines } from "./generated-files";
@@ -85,7 +86,7 @@ export function plywoodMcpTools(ctx: { cwd: string; reportUrl?: string } & ToolI
       inputSchema: none,
       readOnly: true,
       handler: async () => {
-        const r = configCheck(ctx.cwd);
+        const r = configCheck(ctx.cwd, undefined, await checkoutReads(ctx.cwd));
         return { ok: r.ok, ...r.envelope };
       },
     },

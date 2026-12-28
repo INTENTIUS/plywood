@@ -37,10 +37,14 @@
  * takes for that. `issuer` is the machine's token issuer, for `config
  * identities` and `forge check` (src/runtime-identity.ts). Off when absent.
  * It holds for a merge's waves and for each environment `plywood promote`
- * updates. `profile` may map a stack glob to a profile, so stacks with
+ * updates. `stacks` lists the stack globs it covers, spelled as
+ * `drift.stacks` is; every stack when absent. The rest update on the forge's
+ * runner with their up identity. chant sets the runtime on a whole wave, so a
+ * wave holds stacks of one kind ({@link mixedWaveProblem}).
+ * `profile` may map a stack glob to a profile, so stacks with
  * different up identities each update on a machine that holds their own. An
  * update before the merge is one job and one machine (chant's `applyRuntime`),
- * so it takes one profile. That machine runs a commit nobody merged, so no
+ * so it takes one profile and no `stacks`. That machine runs a commit nobody merged, so no
  * token that writes to the repository goes with it: a private repository on
  * GitLab or Forgejo names a read-only one as `CHANT_GIT_READ_TOKEN`.
  */
@@ -82,12 +86,14 @@ const ISSUER = /^https:\/\/[^\s/?#]+(\/[^\s?#]*)?$/;
 /** Fly's, which ends in the organization a token's subject starts with. */
 const FLY_ISSUER = /^https:\/\/oidc\.fly\.io\/([a-z0-9-]+)\/?$/;
 const ROLE_ARN = /^arn:aws[\w-]*:iam::\d{12}:role\/\S+$/;
-const RUNTIME_KEYS = ["on", "profile", "secrets", "issuer", "role"] as const;
+const RUNTIME_KEYS = ["on", "stacks", "profile", "secrets", "issuer", "role"] as const;
 
 /** `apply.runtime` in the contract's shape. */
 export interface ApplyRuntime {
   /** The lexicon whose runtime applies the waves. */
   on: (typeof APPLY_RUNTIMES)[number];
+  /** The stack globs it covers; every stack when absent. */
+  stacks?: string[];
   /** The runtime's profile, or stack glob to profile; the lexicon's default when absent and for a stack no glob matches. */
   profile?: string | Record<string, string>;
   /** The secrets the jobs that start a machine alone are given, each under its own name. */
@@ -105,11 +111,33 @@ export function applyRuntimeOf(doc: RawConfig): ApplyRuntime | undefined {
   if (!r || !on) return undefined;
   return {
     on,
+    ...(Array.isArray(r.stacks) ? { stacks: r.stacks.map(String) } : {}),
     ...(typeof r.profile === "string" ? { profile: r.profile } : isObject(r.profile) ? { profile: Object.fromEntries(Object.entries(r.profile).map(([glob, v]) => [glob, String(v)])) } : {}),
     ...(Array.isArray(r.secrets) ? { secrets: r.secrets.map(String) } : {}),
     ...(typeof r.issuer === "string" ? { issuer: r.issuer } : {}),
     ...(typeof r.role === "string" ? { role: r.role } : {}),
   };
+}
+
+/** Whether `stack` updates on the runtime: a glob of `stacks` matches it, or there is no `stacks`. */
+export const runtimeCovers = (r: Pick<ApplyRuntime, "stacks">, stack: string): boolean => r.stacks === undefined || r.stacks.some((glob) => globMatches(glob, stack));
+
+/** Why `stacks` cannot pick from `known`: a glob that matches none of them, whose stacks would update on the forge's runner. */
+export function unmatchedStacksProblem(r: Pick<ApplyRuntime, "stacks">, known: readonly string[]): string | undefined {
+  const none = (r.stacks ?? []).filter((glob) => !known.some((stack) => globMatches(glob, stack)));
+  return none.length ? `${none.join(", ")} matches no stack; the stacks are ${known.join(", ") || "none"}` : undefined;
+}
+
+/**
+ * Why a wave cannot update: some of its stacks are on the runtime and some
+ * are not. chant's `runtime` is the wave's, and every job group and share of
+ * the wave takes it, so the stacks cannot be told apart within one.
+ */
+export function mixedWaveProblem(r: Pick<ApplyRuntime, "on" | "stacks">, wave: string, stacks: readonly string[]): string | undefined {
+  const covered = stacks.filter((stack) => runtimeCovers(r, stack));
+  if (covered.length === 0 || covered.length === stacks.length) return undefined;
+  const rest = stacks.filter((stack) => !covered.includes(stack));
+  return `covers ${covered.join(", ")} and not ${rest.join(", ")}, and wave ${wave} updates them together; a wave updates on ${r.on} or on the forge's runner, so put them in waves of their own under waves`;
 }
 
 /** The variable the Fly runtime reads its API token from, and the secret of the same name that holds it. */
@@ -141,10 +169,19 @@ function startProblems({ on, secrets, issuer, role }: RawConfig): ConfigProblem[
 
 function runtimeProblems(doc: RawConfig, runtime: unknown): ConfigProblem[] {
   if (runtime === undefined) return [];
-  if (!isObject(runtime)) return [error("apply.runtime", `is a mapping with on (${APPLY_RUNTIMES.join(", ")}), profile, secrets, issuer and role`)];
+  if (!isObject(runtime)) return [error("apply.runtime", `is a mapping with on (${APPLY_RUNTIMES.join(", ")}), stacks, profile, secrets, issuer and role`)];
   const out: ConfigProblem[] = [...onlyKeys(runtime, RUNTIME_KEYS, "apply.runtime")];
   if (runtime.on === undefined) out.push(error("apply.runtime.on", `names the runtime the updates run on; give one of ${APPLY_RUNTIMES.join(", ")}`));
   else out.push(...oneOf(runtime.on, APPLY_RUNTIMES, "apply.runtime.on"));
+  if (runtime.stacks !== undefined) {
+    const { stacks } = runtime;
+    if (!Array.isArray(stacks) || stacks.length === 0 || !stacks.every((s) => typeof s === "string" && s !== "")) out.push(error("apply.runtime.stacks", "lists the stacks the runtime covers, by name or glob, such as [shop/prod]; leave it out for every stack"));
+    else if (applyWhenOf(doc) === "pull-request") out.push(error("apply.runtime.stacks", "picks the stacks that update on a machine, and an update before merge is one job for every stack; leave stacks out, or set apply.when: merge"));
+    else if (isObject(doc.stacks)) {
+      const none = unmatchedStacksProblem({ stacks: stacks as string[] }, Object.keys(doc.stacks));
+      if (none) out.push(error("apply.runtime.stacks", none));
+    }
+  }
   const named = (v: unknown): boolean => typeof v === "string" && PROFILE_NAME.test(v);
   if (isObject(runtime.profile)) {
     if (Object.keys(runtime.profile).length === 0) out.push(error("apply.runtime.profile", "maps each stack glob to a profile, and names none"));
@@ -179,12 +216,13 @@ export function runtimeProfileFor(r: Pick<ApplyRuntime, "profile">, stack: strin
  * Why each environment's stacks cannot update under these profiles, or
  * undefined. A machine updates with its profile's one identity, so two
  * stacks `identity` gives different up identities, or one of them none, take
- * a profile each, in one environment or two. `advice` ends the message.
+ * a profile each, in one environment or two. A stack the runtime does not
+ * cover takes no profile. `advice` ends the message.
  */
-export function sharedProfileProblem(cloud: CloudIdentityDeclaration | undefined, stacks: Readonly<Record<string, readonly string[]>>, r: Pick<ApplyRuntime, "profile">, advice: string = PROFILE_EACH): string | undefined {
+export function sharedProfileProblem(cloud: CloudIdentityDeclaration | undefined, stacks: Readonly<Record<string, readonly string[]>>, r: Pick<ApplyRuntime, "profile" | "stacks">, advice: string = PROFILE_EACH): string | undefined {
   if (!cloud) return undefined;
   const byProfile = new Map<string | undefined, Map<string, string[]>>();
-  for (const { targets, identity } of Object.entries(stacks).flatMap(([env, keys]) => cloudIdentityGroups(cloud, env, undefined, keys))) {
+  for (const { targets, identity } of Object.entries(stacks).flatMap(([env, keys]) => cloudIdentityGroups(cloud, env, undefined, keys.filter((stack) => runtimeCovers(r, stack))))) {
     for (const stack of targets) {
       const profile = runtimeProfileFor(r, stack);
       const ups = byProfile.get(profile) ?? new Map<string, string[]>();
@@ -270,9 +308,10 @@ export const apply: ConfigGroup = {
           type: "object",
           additionalProperties: false,
           required: ["on"],
-          description: "Runs each update on a machine started for it, with the machine's own identity. The forge's runner when absent.",
+          description: "Runs each update, or those of the stacks it lists, on a machine started for it, with the machine's own identity. The forge's runner when absent.",
           properties: {
             on: { type: "string", enum: [...APPLY_RUNTIMES], description: "The chant lexicon whose runtime starts the machine. chant.config.ts lists it in lexicons." },
+            stacks: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "The stacks that update on the machine, by name or glob. The rest update on the forge's runner. A wave holds stacks of one kind. Every stack when absent. Not with when: pull-request." },
             profile: {
               anyOf: [
                 { type: "string", pattern: PROFILE_NAME.source },

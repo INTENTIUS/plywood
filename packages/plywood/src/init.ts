@@ -79,6 +79,7 @@ import { sayBeforeWriting, type MovedDefault } from "./moved-defaults";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
 import { recordPlansLogin, wavesRuntimeOf, withJobSettings } from "./jobs";
+import { runtimeStacksProblem } from "./runtime-stacks";
 import { backendOf, bucketLines, bucketTarget, chantBucketCheck, isPulumiCloud, type BucketReport } from "./init/backend";
 import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chantAdopt, stacksToAdopt, type AdoptPreview } from "./init/adopt";
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
@@ -472,6 +473,8 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   const ordered = orderWaves(wavesOf(merged, settings.pipeline.waves), order.edges, settings.pipeline.canary);
   const waves = ordered.waves;
   if (order.edges.length || order.outside.length || ordered.unmet.length) notes.push(...orderLines(order, ordered.unmet));
+  const uncovered = runtimeStacksProblem(doc, stacks, waves);
+  if (uncovered) return fail(`${kept ?? "plywood.yml"}: apply.runtime.stacks ${uncovered}`, forge);
 
   // chant's defaults that moved for what a kept plywood.yml leaves out, and the trust the up jobs' tokens need, said before any file changes with them.
   const { moved, notices } = await sayBeforeWriting(config, { root, forge: forge.kind, env: io.env, kept: kept !== undefined }, io.err);
@@ -491,7 +494,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   }
   const runtime = applyRuntimeOf(doc);
   if (runtime && !new RegExp(`["']${runtime.on}["']`).test(configText ?? "")) {
-    notes.push(`apply.runtime runs the updates on ${runtime.on}: install @intentius/chant-lexicon-${runtime.on} in the project, and in ${CHANT_CONFIG_FILE} add "${runtime.on}" to lexicons and a profile under ${runtime.on}.profiles`);
+    notes.push(`apply.runtime runs the updates${runtime.stacks ? ` of ${runtime.stacks.join(", ")}` : ""} on ${runtime.on}: install @intentius/chant-lexicon-${runtime.on} in the project, and in ${CHANT_CONFIG_FILE} add "${runtime.on}" to lexicons and a profile under ${runtime.on}.profiles`);
   }
   const byKey = new Map(stacks.map((s) => [s.key, s]));
   const componentsText = promoted

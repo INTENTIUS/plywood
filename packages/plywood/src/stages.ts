@@ -32,7 +32,7 @@ import { approvalOf, wavesApprovalOf } from "./config/approval";
 import { configCheck } from "./config-check";
 import { deliveryChange } from "./delivery";
 import { replanJobChange, replanJobOf } from "./config/replan-job";
-import { APPLY_REQUIRES, applyRequiresOf, applyWhenOf, mergeApprovalOf, withMergeApproval } from "./config/apply";
+import { APPLY_REQUIRES, applyRequiresOf, applyRuntimeOf, applyWhenOf, mergeApprovalOf, unmatchedStacksProblem, withMergeApproval } from "./config/apply";
 import { checkConfig, findConfig, loadConfig, type RawConfig } from "./config/index";
 import { planEnvironment, promotionOf } from "./config/promotion";
 import { locksOf, previewLocksRefused } from "./config/locks";
@@ -43,6 +43,7 @@ import { otherForgeRefused, pickForge } from "./forge";
 import { mergeRequestTokenLine } from "./merge-request-jobs";
 import { sayBeforeWriting } from "./moved-defaults";
 import { sealedGateProblem } from "./sealed-gate";
+import { checkoutReads } from "./sharing";
 import { rememberFiles } from "./written-files";
 import { workflowHeader } from "./generated-files";
 import { requiredStatus, rootMember, ruleChange } from "./required-check";
@@ -184,7 +185,7 @@ export async function check(args: string[], json: boolean, table: ExitTable, io:
   if (file.missing) return usage("--file takes a path", table, io);
   const base = takeFlag(file.rest, "--base");
   if (base.missing) return usage("--base takes a commit", table, io);
-  const r = configCheck(io.cwd, file.value);
+  const r = configCheck(io.cwd, file.value, await checkoutReads(io.cwd, file.value));
   if (!r.ok) {
     for (const line of r.lines) io.err(line);
     return table.failed;
@@ -348,6 +349,16 @@ export async function ci(args: string[], json: boolean, table: ExitTable, given:
   if (refused) {
     io.err(`${path}: ${refused.key} ${refused.message}`);
     if (refused.severity === "error") return table.failed;
+  }
+  // The stacks init finds count too: a glob that matches none would leave its stacks on the forge's runner unsaid.
+  const runtime = applyRuntimeOf(config.doc);
+  if (runtime?.stacks) {
+    const { repositoryStacks } = await import("./pipeline-jobs");
+    const none = unmatchedStacksProblem(runtime, (await repositoryStacks(io.cwd, config.doc, toChantSettings(config))).map((s) => s.key));
+    if (none) {
+      io.err(`${path}: apply.runtime.stacks ${none}`);
+      return table.failed;
+    }
   }
   const env = envFlag.value ?? planEnvironment(config.doc);
   const first = promotionOf(config.doc)?.[0];

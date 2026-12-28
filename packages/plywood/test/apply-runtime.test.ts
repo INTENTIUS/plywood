@@ -118,6 +118,14 @@ describe("the key", () => {
     expect(problems(of("on: fly, secrets: [FLY_START]", "pass: { TOKEN: FLY_START }\n"))[0]!.message).toContain("name it in one place");
   });
 
+  it("refuses the variable that turns run records off, since the machine reads the decision's", () => {
+    for (const [key, settings] of [["env", "env: { CHANT_NO_RECORD: 1 }"], ["pass", "pass: [CHANT_NO_RECORD]"]] as const) {
+      const wrong = (yml: string) => checkConfig(parseConfig(yml)).filter((p) => p.severity === "error").map((p) => p.key);
+      expect(wrong(`${YML}${settings}\n${FLY}`)).toEqual([`${key}.CHANT_NO_RECORD`]);
+      expect(wrong(`${YML}${settings}\n`)).toEqual([]);
+    }
+  });
+
   it("asks for a profile per up identity, since a machine holds one", () => {
     const PROFILES = "runtime: { on: fly, profile: { shop/dev: dev, '*': prod } }";
     // Within one merge, and across the environments of a promotion.
@@ -446,13 +454,21 @@ describe("a wave on chant's in-memory machine host", () => {
     const host = fakeRunMachineHost({ onStart: (m) => m.end({ kind: "lost", reason: "host failure" }) });
     const provider = createMachinePerRunRuntime({ name: "fly", config: {} as never, env: {}, git: async (a) => git[a.join(" ")], ledger: memoryRunLedger(), stderr: () => {}, outputDrainMs: 50, resolve: () => ({ host }) });
     const log: string[] = [];
-    const common = { spec, specFile: ".chant/op-waves/pulumi-up.spec.json", wave: 1, head: commit, cwd: dir, exec, gates: memoryGateLedgerPort(), show: () => ({ sha: "b".repeat(40), text: JSON.stringify(spec) }), runs: { append: async () => {} }, log: (l: string) => void log.push(l) };
+    const records: Array<{ wave?: { job?: string; decision?: string } }> = [];
+    const common = { spec, specFile: ".chant/op-waves/pulumi-up.spec.json", wave: 1, head: commit, cwd: dir, exec, gates: memoryGateLedgerPort(), show: () => ({ sha: "b".repeat(40), text: JSON.stringify(spec) }), runs: { append: async (r: object) => void records.push(r) }, log: (l: string) => void log.push(l) };
     expect(await runOpWave({ ...common, decide: true }), log.join("\n")).toMatchObject({ exitCode: 0 });
+    // The machine holds the decision against this record, and exits 3 without one.
+    expect(records.map((r) => r.wave)).toEqual([expect.objectContaining({ job: "decide", decision: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) })]);
     expect(await runOpWave({ ...common, share: 1, host: { provider, profile: "prod", bin: "npx --no-install plywood" } })).toMatchObject({ exitCode: 1, applied: [], failed: ["shop/dev"] });
     expect(applied).toEqual([]);
     expect(log.join("\n")).toContain("machine-lost");
     const started = host.started[0]!.spec;
-    expect(started.command[2]).toContain("npx --no-install plywood run wave --spec .chant/op-waves/pulumi-up.spec.json --wave 1");
+    // The machine checks the decision with the target branch's plywood, then runs the same line for the update.
+    const line = "plywood run wave --spec .chant/op-waves/pulumi-up.spec.json --wave 1";
+    const [check, update] = [started.command[2]!.indexOf("CHANT_HOSTED_CHECK="), started.command[2]!.lastIndexOf(line)];
+    expect(check).toBeGreaterThan(-1);
+    expect(started.command[2]!.indexOf(line)).toBeGreaterThan(check);
+    expect(update).toBeGreaterThan(started.command[2]!.indexOf(line));
     expect(execFileSync("bash", ["-n", "-c", started.command[2]!]).toString()).toBe("");
     const t = io(dir);
     await configIdentities(["--forge", "github", "--repo", "acme/infra"], true, EXIT, t.stageIo);

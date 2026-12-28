@@ -246,6 +246,18 @@ describe("plywood up", () => {
     expect(chant.calls[0]!.argv).toEqual(["run", "wave", "--spec", WAVES_SPEC_FILE, "--wave", "2", "--base", "HEAD^1", "--share", "1", "--json"]);
   });
 
+  it("keeps the record of a decision a machine reads", async () => {
+    const chant = fakeChant();
+    setChantProductForTests(chant.api);
+    const dir = repo(undefined, { ...SPEC, waves: [SPEC.waves[0], { ...SPEC.waves[1], runtime: { name: "fly" } }] });
+    const o = io(dir);
+    expect(await up(["--wave", "2", "--decide", "--no-record"], false, EXIT, o)).toBe(EXIT.failed);
+    expect(o.stderr.join("\n")).toContain("drop --no-record");
+    expect(chant.calls).toEqual([]);
+    expect(await up(["--wave", "1", "--decide", "--no-record"], false, EXIT, io(dir))).toBe(0);
+    expect(await up(["--wave", "2", "--decide"], false, EXIT, io(dir))).toBe(0);
+  });
+
   it("refuses a spec that does not apply through the pulumi-up step", () => {
     const dir = repo(undefined, { ...SPEC, step: { kind: "terraform-apply" } });
     expect(readUpSpec(dir)).toHaveProperty("error");

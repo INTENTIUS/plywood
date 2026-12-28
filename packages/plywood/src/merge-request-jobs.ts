@@ -56,7 +56,7 @@ export function gitlabSecretScopes(doc: RawConfig): SecretScope[] {
   };
   const afterMerge = applyWhenOf(doc) !== "pull-request";
   // A wave in a forge environment of its own names that one in place of plywood-forge.
-  const updates = [FORGE_ENVIRONMENT, ...(afterMerge ? environmentsOf(doc).map((e) => e.environment.name) : [])];
+  const updates = [...new Set([FORGE_ENVIRONMENT, ...(afterMerge ? environmentsOf(doc).map((e) => e.environment.name) : [])])];
   const agent = agentOf(doc);
   const runtime = applyRuntimeOf(doc);
   const control = controlOf(doc);

@@ -39,6 +39,9 @@ export const RESERVED_VARIABLES: readonly string[] = [
   "BASE_SHA", "PR_NUMBER", "HEAD_SHA", "GREEN_SHA", "CHANT_RUN_EVENTS_DIR", "CHANT_RUNNER_KEY",
 ];
 
+/** chant's variable that turns a job's run records off (chant lifecycle/no-record.ts). */
+const NO_RECORD = "CHANT_NO_RECORD";
+
 /** One forge environment: its name as the forge spells it, and the URL its deployments show. */
 export interface ForgeEnvironment {
   name: string;
@@ -188,6 +191,11 @@ export const jobs: ConfigGroup = {
     for (const name of start) out.push(...(RESERVED_VARIABLES.includes(name) ? [error("apply.runtime.secrets", `${name} is a name the jobs set or drop themselves; use another secret`)] : []));
     const passed = start.filter((name) => Object.values(passedSecrets(doc.pass)).includes(name));
     if (passed.length) out.push(error("apply.runtime.secrets", `${passed.join(", ")} ${passed.length === 1 ? "is" : "are"} under pass too, which gives every preview job the token that starts the machine; name it in one place, here`));
+    // A machine applies a decision only when chant/lifecycle holds the deciding job's record of it.
+    for (const key of ["env", "pass"] as const) {
+      const names = key === "env" ? (isObject(doc.env) ? Object.keys(doc.env) : []) : Object.keys(passedSecrets(doc.pass));
+      if (applyRuntimeOf(doc) && names.includes(NO_RECORD)) out.push(error(`${key}.${NO_RECORD}`, "turns off the run records, and with apply.runtime the machine updates only what a recorded decision allows; drop it"));
+    }
     // Two of the jobs of an update before merge run the pull request's program with the passed secrets, and the merge token is the last job's alone.
     const merge = applyMergeOf(doc)?.tokenEnv;
     if (merge !== undefined && Object.entries(passedSecrets(doc.pass)).some((names) => names.includes(merge))) out.push(error("pass", `gives ${merge}, apply.merge_token_env's token, to the jobs that run a pull request's program; drop it from pass, and the job that merges is given it`));

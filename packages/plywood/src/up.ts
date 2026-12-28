@@ -389,7 +389,7 @@ export async function override(args: string[], json: boolean, table: ExitTable, 
 
 /** The parts of the waves spec `plywood up` reads before handing it to chant. */
 export interface UpSpec {
-  waves: Array<{ name: string }>;
+  waves: Array<{ name: string; runtime?: unknown }>;
   step?: { kind?: string };
 }
 
@@ -443,6 +443,10 @@ export async function up(args: string[], json: boolean, table: ExitTable, io: St
   if ("error" in spec) return usage(spec.error, table, io);
   const waves = wave.value !== undefined ? [Number(wave.value)] : spec.waves.map((_, i) => i + 1);
   if (waves.some((k) => k > spec.waves.length)) return usage(`${file} has ${spec.waves.length} wave${spec.waves.length === 1 ? "" : "s"}, so there is no wave ${wave.value}`, table, io);
+  // The machine applies a decision only when chant/lifecycle holds the deciding job's record of it.
+  if (switches.includes("--decide") && switches.includes("--no-record") && spec.waves[Number(wave.value) - 1]!.runtime !== undefined) {
+    return usage(`wave ${wave.value} updates on a machine, which reads the decision's record on chant/lifecycle; drop --no-record`, table, io);
+  }
 
   return withChant(`${PRODUCT} up`, table, io, async (chant) => {
     for (const k of waves) {

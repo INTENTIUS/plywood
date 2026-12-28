@@ -44,6 +44,7 @@ import { sayMovedDefaults } from "./moved-defaults";
 import { sealedGateProblem } from "./sealed-gate";
 import { rememberFiles } from "./written-files";
 import { workflowHeader } from "./generated-files";
+import { requiredStatus, ruleChange } from "./required-check";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
 import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
@@ -445,8 +446,10 @@ export async function ci(args: string[], json: boolean, table: ExitTable, given:
     }
     // plywood#192: the files written here may deliver otherwise than the committed ones, which is read before any is written.
     const change = deliveryChange(io.cwd, config.doc);
-    const renamed = replanJobChange(committedWorkflow(io.cwd, forge, output), config.doc);
-    for (const line of [...(change?.lines ?? []), ...(renamed?.lines ?? [])]) io.err(`${PRODUCT} ci: ${line}`);
+    const committed = committedWorkflow(io.cwd, forge, output);
+    const renamed = replanJobChange(committed, config.doc);
+    const rule = ruleChange(committed, config.doc);
+    for (const line of [...(change?.lines ?? []), ...(renamed?.lines ?? []), ...(rule ? [rule] : [])]) io.err(`${PRODUCT} ci: ${line}`);
     if (checkOnly) {
       if (!pipelineJobs) {
         io.err(`${PRODUCT} ci --check: plywood.yml sets no promotion, so there is no .chant/pipeline.ts to check`);
@@ -471,6 +474,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, given:
       ...(controlled.repo !== undefined ? { control: controlled.repo } : {}),
       ...(change ? { delivery: { from: change.from, to: change.to } } : {}),
       ...(moved.length ? { moved } : {}),
+      ...(rule ? { requiredStatus: requiredStatus(config.doc) } : {}),
       ...(renamed ? { jobNames: { from: renamed.from, to: renamed.to } } : {}),
       ...(jobs.action ? { action: { command: jobs.action.command, comment: jobs.action.comment, inputs: jobs.action.inputs } } : {}),
     };

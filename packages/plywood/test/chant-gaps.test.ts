@@ -127,7 +127,7 @@ describe("plywood forge check on chant#4608", () => {
     expect(contract.repository.defaultBranch).toBe("main");
     // No chant.workspace.json: one pipeline for the environment, as chant names a single project's.
     expect(contract.pipelines.map((p) => p.name)).toEqual(["production"]);
-    expect(JSON.parse(t.out[0]!)).toEqual({ ok: false, rows: [{ status: "mismatch", where: "pulumi" }] });
+    expect(JSON.parse(t.out[0]!)).toMatchObject({ command: "forge check", ok: false, rows: [{ status: "mismatch", where: "pulumi" }] });
   });
 
   it("refuses an unknown forge and an unknown flag before reading anything", async () => {

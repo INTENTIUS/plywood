@@ -23,6 +23,8 @@ import { chantPolicyOf, policyPacksOf } from "./config/policy";
 import { isObject, type RawConfig } from "./config/types";
 import { pickForge } from "./forge";
 import { detectForge, repoRoot } from "./init/detect";
+import { committedWorkflow } from "./init/workflow";
+import { requiredLine, requiredStatus, ruleChange } from "./required-check";
 import type { ForgeKind } from "./chant-product";
 import { crossEnvironmentReads, sharedIdentities, sharedRunner } from "./sharing";
 import type { StackEdge } from "./stack-order";
@@ -67,11 +69,13 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
     applyWhen: applyWhenOf(doc),
     gate: gateOf(doc),
     approval: approvalOf(doc),
+    requiredStatus: requiredStatus(doc),
     locksWhen: locks.when,
     lockGrain: lockGrainFor(doc, engine?.engine),
   };
   // plywood#192: the workflows `plywood ci` writes next would deliver otherwise than the committed ones.
   const change = deliveryChange(dirname(path), doc);
+  const rule = forge === undefined ? undefined : ruleChange(committedWorkflow(dirname(path), forge), doc);
   // chant's defaults that moved for a setting this file leaves out.
   const moved = movedDefaults(config, forge);
   lines.push(
@@ -80,11 +84,13 @@ export function configCheck(cwd: string, file?: string, reads: readonly StackEdg
     `  apply.when   ${settings.applyWhen}${whyWhen(doc)}`,
     `  gate         ${settings.gate}`,
     `  approval     ${settings.approval}`,
+    requiredLine(doc),
     `  locks.when   ${locks.when} (ci.locks ${CI_LOCKS_OF[locks.when]})`,
     `  locks.grain  ${locks.grain ? `${locks.grain} (ci.lockGrain ${LOCK_GRAIN_OF[locks.grain]})` : LOCK_GRAIN_WORDS.perEngine(engine?.engine)}`,
     `  policy       ${policyLine(doc)}`,
     ...(later.length ? [`  read as written, not yet passed to chant: ${later.join(", ")}`] : []),
     ...(change ? [`the next '${PRODUCT} ci' changes how this repository delivers`, ...change.lines] : []),
+    ...(rule ? [rule] : []),
     ...moved.map((m) => m.notice),
   );
   return { ok: true, lines, envelope: { file: path, problems, settings, ...(change ? { delivery: change } : {}), ...(moved.length ? { moved } : {}), chant: toChantSettings(config) } };

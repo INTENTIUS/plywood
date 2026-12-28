@@ -38,6 +38,8 @@ import type { ContractPipeline, ContractTrust, ForgeCheckModule, ForgeCheckResul
 import type { ForgeKind } from "./chant-product";
 import { identityJobs, withStackJobs, type IdentityJobsInput, type JobTokens } from "./identity-jobs";
 import { jsonLine } from "./envelope";
+import { applyWhenOf } from "./config/apply";
+import { EARLIER_CHECK, requiredStatus, ruleRequiringEarlier } from "./required-check";
 import { loadRuntimeIdentity, runtimeLines, type RuntimeIdentity } from "./runtime-identity";
 
 export interface StackIdentityRow {
@@ -271,10 +273,13 @@ function identityContract(
     ...(i.runtime ? { runtime: i.runtime } : {}),
   };
   const own = identityJobs(input, tokens);
+  const pipelines = contractPipelines(fc, cloud, i.env, workspaceMembers(i.root), settings.pipeline.runner, settings.pipeline.jobs);
   const contract = fc.pipelineContract({
     forge: i.forge,
     repository: i.repository,
-    pipelines: contractPipelines(fc, cloud, i.env, workspaceMembers(i.root), settings.pipeline.runner, settings.pipeline.jobs),
+    pipelines,
+    // chant takes the statuses from the pipelines, and without identity there is none. An update before merge has the branch rule read all the same (src/required-check.ts).
+    ...(pipelines.length === 0 && applyWhenOf(i.config.doc) === "pull-request" ? { requiredStatuses: [requiredStatus(i.config.doc)] } : {}),
     jobs: own,
     words: PRODUCT_WORDS,
     ...(i.refGateStatus ? { refGateStatus: i.refGateStatus } : {}),
@@ -395,8 +400,13 @@ export async function forgeCheck(args: string[], json: boolean, table: ExitTable
   const result: ForgeCheckResult = uncompared.length
     ? { ...read, rows: [...read.rows, ...uncompared], counts: { ...read.counts, "not-checked": read.counts["not-checked"] + uncompared.length }, ok: read.ok && !requireClouds }
     : read;
-  if (json) io.out(jsonLine("forge check", fc.forgeCheckExit(result), result));
+  const branch = ruleRequiringEarlier(result.rows);
+  const change = branch === undefined ? undefined : { branch, from: EARLIER_CHECK, to: requiredStatus(config.doc) };
+  // The envelope carries its own schema and ok; ok there is the exit code's, which is this result's.
+  const { schema: _schema, ok: _ok, ...fields } = result;
+  if (json) io.out(jsonLine("forge check", fc.forgeCheckExit(result), { ...fields, ...(change ? { requiredStatus: change } : {}) }));
   else io.out(fc.describeForgeCheck(result));
+  if (change) io.err(`${PRODUCT} forge check: the branch rule on ${change.branch} requires the check ${change.from}, which an update before merge no longer reports on a pull request; require ${change.to} in its place`);
   if (!cloud && !runtimeOf) io.err(`${PRODUCT} forge check: ${path} sets no identity, so no trust was checked`);
   else if (cloud && !covered) io.err(`${PRODUCT} forge check: no identity rule covers environment ${env}, so no trust was checked`);
   return fc.forgeCheckExit(result);

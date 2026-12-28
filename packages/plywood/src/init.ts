@@ -83,6 +83,7 @@ import { ADOPT_OP_FILE, adoptLines, adoptOpFile, adoptPreviews, adoptTodo, chant
 import { detect, originUrl, repoName, slug, type Detected } from "./init/detect";
 import { detectedPromotion } from "./init/promotion";
 import { deliveryChange } from "./delivery";
+import { requiredStatus, ruleChange } from "./required-check";
 import { NEW_REPLAN_JOB, replanJobChange } from "./config/replan-job";
 import { engineStep, INIT_ENGINES, type InitEngine } from "./init/engine";
 import { DEFAULT_PRESET, gateFlag, PRESETS, PRESET_NAMES, preCommitHook, presetByName, type Preset, type PresetName } from "./init/presets";
@@ -441,6 +442,8 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   if (problems.length) return fail(problems.map((p) => `${kept}: ${p.key} ${p.message}`).join("\n"), forge);
   const doc = config.doc;
   notes.push(...(deliveryChange(root, doc)?.lines ?? []), ...(replanJobChange(committedWorkflow(root, forge.kind), doc)?.lines ?? []));
+  const rule = ruleChange(committedWorkflow(root, forge.kind), doc);
+  if (rule) notes.push(rule);
   const refusedLocks = previewLocksRefused(doc, forge.kind);
   if (refusedLocks) return fail(`${kept ?? "plywood.yml"}: ${refusedLocks.key} ${refusedLocks.message}`, forge);
   // init writes the gate's entry into chant.workspace.json, and leaves a chant.workspace.jsonc to the person.
@@ -549,7 +552,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
   if (evidenceOf(doc)) files.push(...await trustStep(root, detected, doc, forge.kind, declaration.doc, opts.dryRun, todo));
 
   // chant#4964: with evidence, the ref gate's status decides the whole update, so it is the one to require.
-  const required = evidenceOf(doc) ? (await import("@intentius/chant/ref-gate-rules")).REF_GATE_STATUS : `${PRODUCT}/preview`;
+  const required = requiredStatus(doc);
   todo.push(...todoLines(detected, doc, forge.kind, io.env, required));
   // With `preview: true` the waves apply what the pull request previewed, so the wave job reads the merged request: GitLab needs a token for that.
   if (forge.kind === "gitlab" && stacks.length > 0 && (previewOf(doc) || readsAuthor)) {

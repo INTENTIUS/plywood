@@ -15,7 +15,8 @@ describe("--json on a failure", () => {
   it.each([
     ["packages", ["packages"]],
     ["query", ["query", "audit"]],
-    ["forge check", ["forge", "check"]],
+    // An unknown forge fails before any request, so the case holds in a forge job too.
+    ["forge check", ["forge", "check", "--forge", "nope"]],
     ["state export", ["state", "export"]],
     ["check", ["check"]],
     ["preview", ["preview"]],

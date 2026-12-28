@@ -21,7 +21,7 @@ Run `plywood ci` (or `plywood init`) after you set it.
 
 ## The signed checks
 
-Each wave job that decides a wave signs `plan:<wave>` once the wave is planned, and `policy:<wave>` when the wave's policy ran and denied nothing. The evidence is a git note under `refs/notes/chant/evidence`, bound to the commit's tree. For keyless evidence the job asks the forge for an OIDC token. On GitHub that is the `id-token: write` permission. GitLab jobs get an `id_tokens` entry; Forgejo jobs get `enable-openid-connect`. With `runner_key_secret` the job reads the key from the secret instead.
+Each wave job that decides a wave signs `plan:<wave>` once the wave is planned, and `policy:<wave>` when the wave's policy ran and denied nothing. The evidence is a git note under `refs/notes/chant/evidence`, bound to the commit's tree. For keyless evidence the job asks the forge for an OIDC token. On GitHub that is the `id-token: write` permission. GitLab jobs get an `id_tokens` entry; Forgejo jobs get `enable-openid-connect`. With `runner_key_secret` the job reads the key from the secret instead. On GitLab a separate job signs, so scope the variable to its environment, `chant-evidence`.
 
 `plywood check` runs chant's check stage. In a job with `CHANT_RUNNER_IDENTITY=oidc` or `CHANT_RUNNER_KEY` set, each check hook that passed gets evidence under the hook's name, such as `pre-commit`.
 

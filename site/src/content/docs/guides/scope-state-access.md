@@ -45,6 +45,10 @@ identity:
 
 5. Run `npx plywood forge check`. It compares each cloud's policy with the printed one, and fails without `up_trust`.
 
+The policy for GitHub names the repository as `<owner>/<name>`. For a repository created after 15 July 2026, GitHub puts numeric ids in the subject by default. The same holds after a rename or a transfer. `gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix` prints the form yours uses. Put that form in the policy.
+
+With `apply.runtime` a machine holds the up identity, and the policy trusts the machine. [Choose where updates run](/plywood/guides/choose-where-updates-run/) compares the runtimes.
+
 A repository without the key sees the policies again from `init`, `ci`, `upgrade` and `config check`. [Threat model](/plywood/reference/threat-model/#the-up-identity) has the claims per forge.
 
 ## Upgrade an existing repository
@@ -56,7 +60,7 @@ A pipeline from an earlier plywood presents the older token for its updates. Cha
 3. Add the GitHub environments of the list above.
 4. Wait for running updates to finish. Then set the new policies and merge the pull request.
 5. Add `up_trust: separate` in a second pull request.
-6. On GitLab, give [`CHANT_FORGE_TOKEN`](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) the `api` scope. Rebase the open merge requests.
+6. On GitLab, give [`CHANT_FORGE_TOKEN`](/plywood/guides/add-to-a-repo/#comment-commands-on-gitlab) the `api` scope. [Scope each CI/CD variable](/plywood/guides/add-to-a-repo/#scope-the-variables-on-gitlab) to its environment before you merge, and rebase the open merge requests afterwards.
 
 A project at the root of its repository posts its status as `plywood/preview/<project>`. `npx plywood config check` prints the exact name for your branch rule.
 

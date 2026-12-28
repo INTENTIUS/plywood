@@ -57,10 +57,12 @@ Give the preview identity read access to the review stacks' state. The up identi
 |---|---|---|
 | GitHub | the target branch's, on `pull_request_target` | refused: the trust asks for the environment `plywood-review` and the default branch |
 | GitLab | the merge request's own | open to anyone who can push a branch to the project |
-| Forgejo | the pull request's own | open to anyone who can push a branch to the repository |
+| Forgejo | the default branch's, on `pull_request_target` | refused: the trust asks for the default branch's subject and the audience `<audience>/review` |
 
-On GitHub, limit the deployment branches of `plywood-review` to the default branch. The jobs run for pull requests of the same repository, and a change to the workflow file takes effect once it merges.
+The jobs on GitHub and Forgejo run for pull requests of the same repository. A change to the workflow file takes effect there once it merges. Limit the deployment branches of GitHub's `plywood-review` environment to the default branch.
 
-On GitLab and Forgejo a branch can change the file and skip `env-check`. Its job then takes the review stacks' up identity. `plywood init`, `plywood ci` and `plywood config check` say so. Give that identity an account set aside for previews, or leave `ephemeral` off there.
+Forgejo has two more jobs, `env-plan-identity` and `env-up-identity`, which log in for `env-plan` and `env-up`. They check nothing out and hand over credentials that expire.
+
+On GitLab a branch can change the file and skip `env-check`. Its job then takes the review stacks' up identity. `plywood init`, `plywood ci` and `plywood config check` say so. Give that identity an account set aside for previews, or leave `ephemeral` off there.
 
 `ephemeral.identity: apply` gives the review stack one job, `env-up`. It previews and updates with the up identity from its first step, and an approval names the preview's digest alone. That fits an emulator, or an account set aside for previews.

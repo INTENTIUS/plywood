@@ -1,8 +1,6 @@
 ---
 title: 'Update on a Fly Machine'
 description: 'Each update starts a Fly Machine that signs in to your cloud with its own token.'
-needs: [chant#5706]
-draft: true
 ---
 
 Set `apply.runtime.on: fly`, and the job that updates a wave starts a Fly Machine. The machine takes the up role with a token Fly signs for it. [Choose where updates run](/plywood/guides/choose-where-updates-run/) covers the steps every runtime shares.
@@ -54,7 +52,7 @@ Set `apply.runtime.on: fly`, and the job that updates a wave starts a Fly Machin
    `issuer` ends in your organization's slug.
 
 5. Run `npx plywood init` and `npx plywood ci`, and commit the files they write.
-6. Save the token from step 1 as the secret `FLY_API_TOKEN`, in the forge environment of the jobs that update.
+6. Save the token from step 1 as the secret `FLY_API_TOKEN`. [The start access](/plywood/guides/choose-where-updates-run/#the-start-access) says where it goes on each forge.
 7. Run `npx plywood config identities`. Set the trust it prints on the up role.
 
 ## The profile
@@ -75,9 +73,11 @@ Give the machine a secret, such as a Pulumi Cloud token, through the app's Fly s
 
 ## The machine's subject
 
-The cloud trusts the issuer `https://oidc.fly.io/<organization>` and the subject `<organization>:<app>:<machine name>`. A machine's name stays the same for every run of its job, so the trust can name it exactly.
+The cloud trusts the issuer `https://oidc.fly.io/<organization>` and the subject `<organization>:<app>:<machine name>`. For an update after the merge, a machine's name stays the same for every run of its job, so the trust can name it exactly.
 
 The name follows from the repository's address and the wave's place in `waves`. Print the identities again after you change `waves` or move the repository. Do the same after an upgrade of plywood.
+
+For an update before the merge, chant names the machine as it starts it. `config identities` then prints `<machine>` in the subject, and the trust accepts `<organization>:<app>:*`. That trust covers every machine in the app, so keep the app for these updates alone.
 
 ## Tokens
 
@@ -86,8 +86,25 @@ The name follows from the repository's address and the wave's place in `waves`. 
 | `FLY_API_TOKEN` | the job that starts the machine |
 | `CHANT_GIT_TOKEN` | the same job, which sends it to the machine. On GitHub and Forgejo it is the job's own token |
 
-GitLab holds both as protected CI/CD variables, scoped to the environment. There `CHANT_GIT_TOKEN` is a project access token with the `write_repository` scope.
+A holder of `FLY_API_TOKEN` can run a command on a machine in the app. The token also reads a machine's configuration. That reaches the up role, so guard the token as you guard the role.
+
+GitLab holds both as protected CI/CD variables, scoped to the environments of the jobs that update. There `CHANT_GIT_TOKEN` is a project access token with the `write_repository` scope.
 
 The machine clones the repository and pushes the ledger branch, `chant/lifecycle`, with the git token. The update can read it during the run.
 
-With `apply.when: pull-request` the machine clones with `CHANT_GIT_READ_TOKEN`, and a job on the forge pushes the ledger. [An update before the merge](/plywood/guides/choose-where-updates-run/#an-update-before-the-merge) covers both. chant names that machine as it starts it, so `config identities` prints `<machine>` in its subject. Keep an app for these updates alone, and have the trust accept `<organization>:<app>:*`.
+With `apply.when: pull-request` the machine clones with `CHANT_GIT_READ_TOKEN`, and a job on the forge pushes the ledger. [An update before the merge](/plywood/guides/choose-where-updates-run/#an-update-before-the-merge) covers both.
+
+## The output
+
+This is one share of a wave, from a run of chant's wave command on 28 December 2026. The first column is the seconds since the command started. The names of the account and the app are left out.
+
+```
+   3.7 wave 1: wave-1-share-1 applies on the fly runtime, run a6c7d0ba-8a42-45c1-a640-1f4bc9262975, under jcs1-sha256:c1d185aa...
+  52.7 added 21 packages in 7s
+  56.1 blue: start 16:08:41 as arn:aws:sts::<account-id>:assumed-role/<app>-fly/<app>@891d659b4e2958
+  71.1 blue: wrote out/blue.txt at 16:08:56
+  72.7 gold: start 16:08:57 as arn:aws:sts::<account-id>:assumed-role/<app>-fly/<app>@891d659b4e2958
+  87.6 gold: wrote out/gold.txt at 16:09:12
+```
+
+The machine signed in to AWS as the role in its profile. The other share of that wave reached its first step after 57 seconds.

@@ -77,7 +77,7 @@ const RUNS_THE_CHANGE = /^(shop-plan|shop-check|shop-env-plan|shop-env-up|shop-a
  * after it, or a release's; two play the job that runs the change. The jobs that run a model are checked on their
  * own.
  */
-const RUNS_NONE_OF_IT = /^(shop-apply-(check|plan|gate|record|summary)|shop-plywood-fmt|shop-plan-note|note-commands|shop-stale-notes|stale-notes|shop-env-(check|post|record|down|sweep)|(pulumi-up|plywood-dev)-(record-plans-write|approval-status)|wave-\d+-(dev|prod)|apply-status-\d+|promote-prod|shop-plywood-(fmt|agent)-push|shop-plywood-review-note)$/;
+const RUNS_NONE_OF_IT = /^(shop-apply-(check|plan|gate|record|summary)|shop-plywood-fmt|shop-plan-note|note-commands|shop-stale-notes|stale-notes|shop-env-(check|post|record|down|sweep)|(pulumi-up|plywood-dev)-(record-plans-write|approval-status)|wave-\d+-(dev|prod)|apply-status-\d+|promote-prod|shop-plywood-(fmt|agent)-push|shop-plywood-agent-prepare|shop-plywood-review-note)$/;
 /** A line that runs something of the checkout: an engine install, plywood or chant. */
 const RUNS = /command -v pulumi|\bplywood (preview|ci|run|commit|components)\b|^chant /;
 

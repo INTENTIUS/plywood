@@ -123,11 +123,13 @@ const TARGET = [
 ];
 /** On GitLab these play the job of the merge request's pipeline that runs the change, and run none of it. */
 const PLAYS = ["apply-plan", "plywood-fmt"];
+/** The other jobs one forge has alone: the agent's first job on GitLab, and on Forgejo the ones that log in for the job after them. */
+const OWN: Record<ForgeKind, string[]> = { github: [], forgejo: ["comment-preview-identity", "apply-plan-identity"], gitlab: [...PLAYS, "plywood-agent-prepare", "plywood-apply-failed-agent-prepare"] };
 /** The one job a runtime moves from the first list to the second. */
 const runsTheChange = (forge: ForgeKind, name: string, runtime: Runtime): boolean => {
   if (name === "apply") return runtime === RUNNER;
   const change = changeJobs(forge);
-  expect([...change, ...TARGET, ...(forge === "gitlab" ? PLAYS : [])], `${name} is in neither list`).toContain(name);
+  expect([...change, ...TARGET, ...OWN[forge]], `${name} is in neither list`).toContain(name);
   return change.includes(name);
 };
 
@@ -188,7 +190,8 @@ describe.each(FORGES)("an update before the merge on %s", (forge) => {
 
     it("previews with the preview identity, and lets the up identity in after the gate", () => {
       const role = (name: string): string[] => [...new Set(JSON.stringify(all.get(name)).match(/:role\/[a-z]+/g) ?? [])];
-      expect(role(forge === "gitlab" ? "apply-plan-run" : "apply-plan")).toEqual([":role/preview"]);
+      expect(role({ github: "apply-plan", forgejo: "apply-plan-identity", gitlab: "apply-plan-run" }[forge])).toEqual([":role/preview"]);
+      if (forge === "forgejo") expect(role("apply-plan")).toEqual([]);
       if (forge === "gitlab") for (const name of PLAYS) expect(role(name), name).toEqual([]);
       expect([...all.keys()].filter((name) => role(name).includes(":role/up"))).toEqual(runtime === RUNNER ? ["apply"] : []);
       expect([...all.keys()].filter((name) => role(name).includes(":role/start"))).toEqual(runtime === "a CodeBuild build" ? ["apply"] : []);

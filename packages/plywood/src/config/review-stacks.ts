@@ -65,14 +65,14 @@ function reviewIdentityProblems(doc: RawConfig): ConfigProblem[] {
 }
 
 /**
- * On GitLab and Forgejo a review stack's jobs come from the pull request's
- * own pipeline file, and no claim of their token says whether the gate ran.
- * On GitHub they come from the target branch's, and their token names it.
+ * On GitLab a review stack's jobs come from the merge request's own pipeline
+ * file, and no claim of their token says whether the gate ran. On GitHub and
+ * Forgejo they come from the default branch's workflow, and a job of its own
+ * takes the identity once the head commit is approved.
  */
 export function reviewExposure(doc: RawConfig, forge: ForgeKind): string | undefined {
-  if (forge === "github" || doc.review_stacks === undefined || !IDENTITY_CLOUDS.some((c) => identityRules(doc, c).some(forReview))) return undefined;
-  const change = forge === "gitlab" ? "merge request" : "pull request";
-  return `review_stacks on ${forge}: the ${change}'s own branch holds the file these jobs run from, so whoever can push a branch here can take the review stacks' up identity without an approval. Let that identity reach review stacks alone`;
+  if (forge !== "gitlab" || doc.review_stacks === undefined || !IDENTITY_CLOUDS.some((c) => identityRules(doc, c).some(forReview))) return undefined;
+  return "review_stacks on gitlab: the merge request's own branch holds the file these jobs run from, so whoever can push a branch here can take the review stacks' up identity without an approval. Let that identity reach review stacks alone";
 }
 
 export const reviewStacks: ConfigGroup = {

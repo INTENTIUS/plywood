@@ -40,7 +40,8 @@ import { identityJobs, withStackJobs, type IdentityJobsInput, type JobTokens } f
 import { jsonLine, jsonObject } from "./envelope";
 import { applyWhenOf } from "./config/apply";
 import { EARLIER_CHECK, requiredStatus, rootMember, ruleRequiringEarlier } from "./required-check";
-import { loadRuntimeIdentity, runtimeLines, type RuntimeIdentity } from "./runtime-identity";
+import { protectedSecrets } from "./merge-request-jobs";
+import { loadRuntimeIdentity,runtimeLines, type RuntimeIdentity } from "./runtime-identity";
 import { UP_TRUST_KEY, upTrustOf } from "./up-trust";
 
 export interface StackIdentityRow {
@@ -139,6 +140,13 @@ export async function identityTrust(config: PlywoodConfig, root: string, env: st
   return { forge, repository, ...trust, placeholders: [...(repository.host.includes("<") ? ["host"] : []), ...trust.placeholders] };
 }
 
+/** On github.com, the other form a subject has. The trust is printed offline with the repository's name, and `forge check` reads which form it has. */
+function numberedSubject({ forge, repository: { host, path } }: PrintedTarget): string | undefined {
+  if (forge !== "github" || host.toLowerCase() !== "github.com") return undefined;
+  const [owner, name] = path.split("/");
+  return `the trust names repo:${path}. A repository created, renamed or transferred after 2026-07-15 has repo:${owner}@<owner-id>/${name}@<repo-id> in its tokens, so write that in its place. 'gh api repos/${path}/actions/oidc/customization/sub --jq .sub_claim_prefix' prints the form this repository has`;
+}
+
 /** The text lines for a trust: per identity, the jobs it admits and the policy, condition, credentials or grants to set. */
 export function trustLines(t: PrintedTrust): string[] {
   const lines = [`  Trust for ${t.forge} ${t.repository.host}/${t.repository.path}, default branch ${t.repository.defaultBranch}`];
@@ -196,6 +204,8 @@ export async function configIdentities(args: string[], json: boolean, table: Exi
   if (json) io.out(jsonLine("config identities", table.done, { file: path, env: environment, identity, stacks: rows, trust: trust ?? null, ...(runtime ? { runtime } : {}) }));
   else for (const line of [...identityLines(config, environment, rows), ...(runtime ? runtimeLines(runtime) : []), ...(trust ? trustLines(trust) : [])]) io.out(line);
   if (runtime?.problem) io.err(`${PRODUCT} config identities: ${runtime.problem}, so parts of the machine's identity are placeholders`);
+  const numbered = trust && numberedSubject(trust);
+  if (numbered) io.err(`${PRODUCT} config identities: ${numbered}`);
   if ((identity || runtimeOf) && !target) io.err(`${PRODUCT} config identities: cannot tell the forge, so no trust is printed; pass --forge github|gitlab|forgejo`);
   if (trust && Object.keys(stacksOf(config.doc)).length === 0 && toChantSettings(config).pipeline.jobs?.environments.length) {
     io.err(`${PRODUCT} config identities: ${path} lists no stacks, so the trust names no job in a forge environment`);
@@ -295,6 +305,8 @@ function identityContract(
     requiredStatuses: (pipelines.length > 0 || applyWhenOf(i.config.doc) === "pull-request") && !i.refGateStatus ? [requiredStatus(i.config.doc, rootMember(i.root))] : [],
     jobs: own,
     words: PRODUCT_WORDS,
+    // Each secret plywood.yml names, compared with the project's CI/CD variables: protected, and scoped to an environment.
+    ...(i.forge === "gitlab" ? { gitlabSecrets: protectedSecrets(i.config.doc) } : {}),
     ...(i.refGateStatus ? { refGateStatus: i.refGateStatus } : {}),
   });
   return withStackJobs(contract, input, own);

@@ -22,6 +22,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { gitlabForgeEnvironment, gitlabModelEnvironment } from "@intentius/chant/ci-gitlab-secrets";
 import type { ScheduledOpSpec } from "@intentius/chant/product/api";
 import { isOneRunner, toChantSettings, type ChantRunner, type ChantRunnerSpec } from "./chant-config";
 import type { ChantProduct, ForgeKind } from "./chant-product";
@@ -37,6 +38,8 @@ import { PRODUCT, PRODUCT_WORDS, type ProductWordsInput } from "./words";
 
 /** The agent's Op name: its workflow, its jobs and its runs on the ledger. */
 export const AGENT_OP = "plywood-agent";
+/** GitLab: the environments of every agent's push job, this one's and those of src/agent-triggers.ts and drift. Each is `<member>-<op>-push`. */
+export const AGENT_PUSH_ENVIRONMENT = "*-agent-push";
 export const AGENT_SPEC_FILE = ".chant/ops/plywood-agent.spec.json";
 /** The Op file chant's generator discovers the agent's Op from. */
 export const AGENT_OP_FILE = "ops/plywood-agent.op.ts";
@@ -190,8 +193,8 @@ export async function writeAgentJobs(chant: ChantProduct, forge: ForgeKind, env:
   else if (a.tokenEnv !== undefined) io.err(`${PRODUCT} ci: the push job pushes with ${a.tokenEnv}; set it from a secret`);
   if (forge === "gitlab") {
     io.err(`${PRODUCT} ci: on GitLab the note-commands job reads /${PRODUCT} agent <ask> on a merge request and starts the agent, with the note's author as the requester`);
-    // chant's agent jobs read who asked from GitLab: the first with a read token, the push job with the push token.
-    io.err(`${PRODUCT} ci: the agent job reads that note with CHANT_GITLAB_TOKEN (read_api), and the push job with ${a.tokenEnv ?? "CHANT_FORGE_TOKEN"}, which needs the api scope; limit that one to the push job's environment, *-${AGENT_OP}-push`);
+    // Three jobs, and no two of them hold the same secret: the first reads who asked, the second runs the model, the third pushes.
+    io.err(`${PRODUCT} ci: the ${AGENT_OP}-prepare job reads that note with CHANT_GITLAB_TOKEN (read_api), scoped to environment ${gitlabForgeEnvironment(PRODUCT)}; the ${AGENT_OP} job runs the model with ${a.keyEnv}, scoped to ${gitlabModelEnvironment(PRODUCT)}; the push job pushes with ${a.tokenEnv ?? "CHANT_FORGE_TOKEN"}, which needs the api scope, scoped to its own environment, ${AGENT_PUSH_ENVIRONMENT}`);
   }
   return table.done;
 }

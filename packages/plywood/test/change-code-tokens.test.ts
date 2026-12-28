@@ -10,9 +10,10 @@
  * for the same plywood.yml. A job in neither list below fails.
  *
  * The exceptions are named: the update that runs the approved commit after
- * its gate, the agent's own model key beside the change's tree, the jobs
- * GitLab keeps in a pipeline of the default branch (`GITLAB_ON_DEFAULT`), and
- * the jobs whose token Forgejo's trust cannot refuse (`FORGEJO_ON_DEFAULT`).
+ * its gate, a review stack's update after its own, the agent's own model key
+ * beside the change's tree, and the two jobs GitLab keeps in a pipeline of
+ * the default branch (`GITLAB_ON_DEFAULT`), which stop before the change's
+ * code where a secret reaches them.
  */
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -81,20 +82,22 @@ const CHANGE: Record<ForgeKind, RegExp> = {
   forgejo: /^(plan|check|comment-preview|env-plan|env-up|apply-plan|record-plans|plywood-(review|fmt|agent))$/,
   gitlab: /^(plan|check|env-plan|env-up|apply-plan-run|(pulumi-up|plywood-dev)-record-plans|plywood-(review|fmt-run|agent))$/,
 };
+/** Forgejo's jobs that trade a token for the job after them. */
+const IDENTITY = /^(comment-preview|env-plan|env-up|apply-plan)-identity$/;
 /** The jobs that run the target branch's commit, a merged or a released one, or nothing of the repository. */
 const TARGET: Record<ForgeKind, RegExp> = (() => {
   const shared = "action|apply-(check|gate|record|model|summary|status-\\d+)|control-dispatch|env-(check|post|down|sweep|record)|plan-note|plywood-(review-(model|note)|(fmt|agent)-push|drift-shop-(dev|prod)(-update)?)|promote-(dev|prod)(-wave-\\d+-dev(-decide|-share-1)|-finish)?|record|release-cut|stale-notes|wave-\\d+-(dev|prod)(-decide|-share-1)?";
   const actions = new RegExp(`^(${shared}|approval-status|comment-preview-(start|note)|record-plans-write|reject)$`);
+  // On Forgejo a job of its own takes the identity of each job that runs the change on the default branch.
+  const forgejo = new RegExp(`${actions.source}|${IDENTITY.source}`);
   // On GitLab apply-plan and plywood-fmt play the job that runs the change, and run none of it.
-  return { github: actions, forgejo: actions, gitlab: new RegExp(`^(${shared}|apply-plan|plywood-fmt|note-commands|(pulumi-up|plywood-dev)-(record-plans-write|approval-status))$`) };
+  return { github: actions, forgejo, gitlab: new RegExp(`^(${shared}|apply-plan|plywood-fmt|plywood-agent-prepare|note-commands|(pulumi-up|plywood-dev)-(record-plans-write|approval-status))$`) };
 })();
 /** The update before a merge: the approved commit with the up identity after `apply-gate`, or the machine's start, which runs none of it. */
 const runsTheChange = (forge: ForgeKind, setup: string, name: string): boolean => (name === "apply" ? setup === "an update before merge" : CHANGE[forge].test(name));
 const AFTER_GATE = "apply";
 /** GitLab's jobs that run a merge request's code in a pipeline of the default branch, which is given the protected variables. */
 const GITLAB_ON_DEFAULT = ["apply", "plywood-agent"];
-/** Forgejo's that do. Their token has the update's subject, and its audience is the asker's to choose, so the steps alone hold it back. */
-const FORGEJO_ON_DEFAULT = ["comment-preview", "apply-plan"];
 
 const MODEL_KEYS = ["REVIEW_KEY", "AGENT_KEY", "SUMMARY_KEY"];
 const OWN_KEY: Record<string, string | undefined> = { "plywood-agent": "AGENT_KEY" };
@@ -236,7 +239,8 @@ describe.each(FORGES)("on %s", (forge) => {
     it("names no up identity in a job that runs the change, but after its gate", () => {
       for (const { name, job } of change()) {
         const roles = rolesOf(job).filter((role) => ["up", "start", "review-up"].includes(role));
-        if (name === "env-up") expect(roles, name).toEqual(["review-up"]);
+        // On Forgejo the job before env-up trades for it, and env-up is handed the credentials.
+        if (name === "env-up") expect(roles, name).toEqual(forge === "forgejo" ? [] : ["review-up"]);
         else if (name === AFTER_GATE) {
           expect(roles).toEqual(["up"]);
           expect(needsOf(job)).toContain("apply-gate");
@@ -249,11 +253,56 @@ describe.each(FORGES)("on %s", (forge) => {
         const admits = r.trust.get(role);
         if (!admits) continue;
         for (const found of change().filter((j) => j.name !== AFTER_GATE)) {
-          const got = tokensOf(forge, r.jobs, found).filter(admits);
-          if (forge === "forgejo" && FORGEJO_ON_DEFAULT.includes(found.name)) expect(got.map((t) => t.aud), found.name).toEqual([`${AUD}/apply`]);
-          else expect(got, `${role} for ${found.name}`).toEqual([]);
+          expect(tokensOf(forge, r.jobs, found).filter(admits), `${role} for ${found.name}`).toEqual([]);
         }
       }
+    });
+
+    it.runIf(forge === "forgejo")("takes the identity of a job that runs the change on the default branch in a job that runs none of it", () => {
+      const own = r.jobs.filter((j) => IDENTITY.test(j.name));
+      expect(own.map((j) => j.name)).toEqual(expect.arrayContaining(["comment-preview-identity", "env-plan-identity", "env-up-identity", ...(setup.startsWith("an update before merge") ? ["apply-plan-identity"] : [])].filter((n) => r.jobs.some((j) => j.name === n.replace(/-identity$/, "")))));
+      expect(own.length).toBeGreaterThan(1);
+      for (const { name, job } of own) {
+        // One step, chant's own: no checkout, no action, no forge token and no model key.
+        expect(job.steps!.map((s) => s.uses ?? s.name), name).toEqual(["Trade the job's OIDC token for the cloud identity of the job that runs the change's code"]);
+        expect(/git (init|fetch|checkout)|CHANT_CHECKOUT_TOKEN|npx |\{\{ secrets\./.test(JSON.stringify(job)), name).toBe(false);
+        expect(FORGE_TOKEN.test(JSON.stringify(job)), name).toBe(false);
+        const after = r.jobs.find((j) => j.name === name.replace(/-identity$/, ""))!;
+        expect(needsOf(after.job), name).toContain(name);
+        expect(tokensOf(forge, r.jobs, after), after.name).toEqual([]);
+      }
+    });
+
+    it.runIf(forge === "gitlab")("scopes each secret to an environment, and stops a job that works on the change where one reaches it", () => {
+      const own = new Set([...(SETUPS[setup]!.yml.some((l) => l.startsWith("forge_environments")) ? ["live"] : []), "shop-plywood-agent-push", "shop-plywood-fmt-push"]);
+      for (const { name, job } of r.jobs) {
+        const script = job.script!;
+        const at = job.environment?.name;
+        const held = script.findIndex((l) => l.startsWith("chant_held="));
+        if (inMergeRequest(job)) {
+          // The review's model job checks nothing out; its key is the one variable of the two environments a merge request's pipeline reads.
+          if (name === "plywood-review-model") expect(at, name).toBe("plywood-model");
+          else expect([undefined, "pr-$CI_MERGE_REQUEST_IID"], name).toContain(at);
+          continue;
+        }
+        if (held < 0) {
+          expect(at === "plywood-forge" || at === "plywood-model" || own.has(at ?? ""), `${name}: ${at}`).toBe(true);
+          expect(runsTheChange(forge, setup, name), name).toBe(false);
+          continue;
+        }
+        expect(GITLAB_ON_DEFAULT, name).toContain(name);
+        expect(at, name).toBe(name === "plywood-agent" ? "plywood-model" : undefined);
+        const refused = [...script[held]!.matchAll(/\$\{(\w+):\+/g)].map((m) => m[1]!);
+        const keys = MODEL_KEYS.filter((k) => name === AFTER_GATE && k !== "REVIEW_KEY");
+        expect(refused, name).toEqual(expect.arrayContaining([...FORGE_TOKEN_VARS.filter((v) => v !== "CI_JOB_TOKEN"), ...keys, ...(name === AFTER_GATE ? ["MERGE_TOKEN"] : [])]));
+        const runs = script.findIndex((l) => /command -v pulumi|--no-install plywood|git checkout/.test(l));
+        expect(held, name).toBeLessThan(runs);
+      }
+      expect(r.said).toMatch(/CHANT_FORGE_TOKEN to plywood-forge/);
+      expect(r.said).toMatch(/AGENT_KEY to plywood-model/);
+      expect(r.said).toContain("REVIEW_KEY to plywood-model and left unprotected");
+      expect(r.said).toContain("PLYWOOD_COMMIT_TOKEN to *plywood-fmt-push");
+      if (r.jobs.some((j) => j.job.environment?.name === "live")) expect(r.said).toContain("CHANT_FORGE_TOKEN to plywood-forge and to live and to *-agent-push");
     });
 
     it("prints a trust that admits each job that takes the identity", () => {
@@ -272,22 +321,29 @@ describe.each(FORGES)("on %s", (forge) => {
 
     it("keeps a review stack's up identity to itself, and says where the pull request's file can take it", () => {
       const admits = r.trust.get("review-up")!;
-      const others = change().filter((j) => j.name !== "env-up");
+      // On Forgejo the update before a merge may ask for any audience, so after its gate it can take this identity beside its own.
+      const others = change().filter((j) => j.name !== "env-up" && !(forge === "forgejo" && j.name === AFTER_GATE));
       const line = `review_stacks on ${forge}`;
-      if (forge === "github") {
-        // The target branch's workflow runs these jobs, for a pull request of the same repository, and their environment is what the trust reads.
-        for (const found of others) expect(tokensOf(forge, r.jobs, found).filter(admits), found.name).toEqual([]);
-        const up = r.jobs.find((j) => j.name === "env-up")!.job;
+      for (const found of others) expect(tokensOf(forge, r.jobs, found).filter(admits), found.name).toEqual([]);
+      if (forge !== "gitlab") {
+        // The default branch's workflow runs these jobs, for a pull request of the same repository.
+        const takes = forge === "forgejo" && r.jobs.some((j) => j.name === "env-up-identity") ? "env-up-identity" : "env-up";
+        const up = r.jobs.find((j) => j.name === takes)!.job;
         expect(up.if).toContain("github.event_name == 'pull_request_target'");
         expect(up.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
-        expect(up.environment).toEqual({ name: "plywood-review" });
-        expect(admits({ aud: AUD, sub: `repo:${REPO}:environment:plywood-review`, ref: "refs/pull/1/merge" })).toBe(false);
+        if (setup !== "review stacks one job updates") expect(up.if).toContain("needs.env-check.outputs.CHANT_PR_ENV_APPROVED == 'true'");
         expect(r.said).not.toContain(line);
-        return;
-      }
-      // No rendered job on GitLab asks for it but the review stack's own.
-      if (forge === "gitlab") for (const found of others) expect(tokensOf(forge, r.jobs, found).filter(admits), found.name).toEqual([]);
-      expect(r.said).toContain(`${line}: the ${forge === "gitlab" ? "merge" : "pull"} request's own branch holds the file these jobs run from`);
+        // A workflow file on the pull request's branch gets a token of that branch or of the pull request, whatever audience it asks for.
+        for (const aud of [AUD, `${AUD}/apply`, `${AUD}/review`]) {
+          if (forge === "forgejo") {
+            for (const sub of ["pull_request", "ref:refs/heads/topic"]) expect(admits({ aud, sub: `repo:acme-<owner-id>/infra-<repo-id>:${sub}`, ref: "refs/heads/topic" }), sub).toBe(false);
+          } else expect(admits({ aud, sub: `repo:${REPO}:environment:plywood-review`, ref: "refs/pull/1/merge" })).toBe(false);
+        }
+        if (forge === "github") {
+          expect(up.environment).toEqual({ name: "plywood-review" });
+          return;
+        }
+      } else expect(r.said).toContain(`${line}: the merge request's own branch holds the file these jobs run from`);
       // The identity of every other stack refuses the review stacks' token.
       const main = forge === "gitlab" ? `project_path:${REPO}:ref_type:branch:ref:main` : "repo:acme-<owner-id>/infra-<repo-id>:ref:refs/heads/main";
       expect(r.trust.get("up")?.({ aud: `${AUD}/review`, sub: main, ref: "main" }) ?? false).toBe(false);
@@ -295,8 +351,8 @@ describe.each(FORGES)("on %s", (forge) => {
 
     it.skipIf(forge === "gitlab")("previews on a comment at the head the first job read, with a job of its own that decides", () => {
       const job = (name: string): Job => r.jobs.find((j) => j.name === name)!.job;
-      expect(needsOf(job("comment-preview"))).toEqual(["comment-preview-start"]);
-      expect(job("comment-preview").if).toBe("needs.comment-preview-start.outputs.go == '1'");
+      expect(needsOf(job("comment-preview"))).toEqual(["comment-preview-start", ...(forge === "forgejo" ? ["comment-preview-identity"] : [])]);
+      expect(job("comment-preview").if).toContain("needs.comment-preview-start.outputs.go == '1'");
       expect(job("comment-preview").steps!.find((s) => s.env?.CHANT_CHECKOUT_TOKEN)!.env!.CHANT_REPLAN_REF).toBe("${{ needs.comment-preview-start.outputs.head }}");
       expect(job("comment-preview-start").steps!.map((s) => s.run).join("\n")).toMatch(/fork/);
       expect(rolesOf(job("comment-preview-start"))).toEqual([]);

@@ -132,6 +132,19 @@ describe("the trust config identities prints", () => {
     expect(forgejo.placeholders).toEqual(["host", "owner-id", "repo-id"]);
   });
 
+  it("says which subject a repository with numbered subjects has, on github.com alone", async () => {
+    const said = async (forge: string): Promise<string> => {
+      const dir = mkdtempSync(join(tmpdir(), "plywood-subject-"));
+      writeFileSync(join(dir, "plywood.yml"), AWS);
+      const t = io(dir);
+      expect(await configIdentities(["--repo", "acme/infra", "--forge", forge], false, EXIT, t.stageIo)).toBe(0);
+      return t.err.join("\n");
+    };
+    expect(await said("github")).toContain("has repo:acme@<owner-id>/infra@<repo-id> in its tokens");
+    expect(await said("github")).toContain("gh api repos/acme/infra/actions/oidc/customization/sub --jq .sub_claim_prefix");
+    for (const forge of ["gitlab", "forgejo"]) expect(await said(forge), forge).not.toContain("<owner-id>");
+  });
+
   it("names the forge environment where the update and drift jobs run in one, and plywood-apply where they run in none", async () => {
     const live = `${AWS}forge_environments: { "shop/*": live }\ndrift: { schedule: "0 6 * * *" }\nrespond: { drift: up }\n`;
     const all = await trustOf(live, "--forge", "github");

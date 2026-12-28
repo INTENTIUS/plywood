@@ -74,7 +74,7 @@ import { isObject, type RawConfig } from "./config/types";
 import type { ExitTable } from "./exit-codes";
 import { forgeOfFiles, otherForgeRefused } from "./forge";
 import { sealedGateOf, sealedGateProblem } from "./sealed-gate";
-import { mergeRequestTokenLine } from "./merge-request-jobs";
+import { mergeRequestTokenLine, secretScopesLine } from "./merge-request-jobs";
 import { sayBeforeWriting, type MovedDefault } from "./moved-defaults";
 import { chantPipelineOptions } from "./images";
 import { GITLAB_READ_TOKEN, wavesReadAuthor, withWavePreview, withWaveToken } from "./chant-next";
@@ -564,7 +564,7 @@ export async function runInit(opts: InitOptions, table: ExitTable, io: InitIo): 
     // A comment starts the merge request's pipeline, and with `preview: true` a wave reads the merged request.
     const without = previewOf(doc) ? "without it the wave refuses" : "without it the merge request's approval does not count and each wave asks at its own gate";
     const wave = stacks.length > 0 && (previewOf(doc) || readsAuthor) ? `. A wave reads the merge request it applies with it; ${without}. It posts the ${PRODUCT}/up status too` : "";
-    todo.push(`Add ${GITLAB_READ_TOKEN}: ${mergeRequestTokenLine(doc)}${wave}`);
+    todo.push(`Add ${GITLAB_READ_TOKEN}: ${mergeRequestTokenLine(doc)}${wave}`, `Scope the CI/CD variables: ${secretScopesLine(doc)}`);
   }
   const failed = files.find((f) => f.status === "failed");
   return {

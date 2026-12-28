@@ -40,7 +40,7 @@ import { reviewExposure, reviewIdentityOf } from "./config/review-stacks";
 import { hasActions } from "./config/stacks";
 import type { ExitTable } from "./exit-codes";
 import { otherForgeRefused, pickForge } from "./forge";
-import { mergeRequestTokenLine } from "./merge-request-jobs";
+import { mergeRequestTokenLine, secretScopesLine } from "./merge-request-jobs";
 import { sayBeforeWriting } from "./moved-defaults";
 import { sealedGateProblem } from "./sealed-gate";
 import { checkoutReads } from "./sharing";
@@ -415,7 +415,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, given:
     }
     const { jobs } = plan;
     for (const note of plan.notes) io.err(`${PRODUCT}: ${note}`);
-    if (forge === "gitlab") io.err(`${PRODUCT} ci: ${mergeRequestTokenLine(config.doc)}`);
+    if (forge === "gitlab") for (const line of [mergeRequestTokenLine(config.doc), secretScopesLine(config.doc)]) io.err(`${PRODUCT} ci: ${line}`);
     // The control repo (plywood#18): the waves spec takes plywood.yml's control, and chant's generator adds the job
     // that tells the control repo how the waves ended (chant#4617).
     const { wavesWithControl } = await import("./control");

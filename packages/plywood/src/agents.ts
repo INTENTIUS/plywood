@@ -30,6 +30,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { McpToolContribution, ProductMcpContext, ProductMcpHook } from "@intentius/chant/product/api";
 import { actorOf } from "@intentius/chant/actor";
+import { gitlabForgeEnvironment, gitlabModelEnvironment } from "@intentius/chant/ci-gitlab-secrets";
 import type { CatalogFetch } from "@intentius/chant/lifecycle/release-catalog-read";
 import { ownOpsFile } from "./agent-jobs";
 import { appRows, requestApp, templateRows, templatesCatalog, templatesContext } from "./app-templates";
@@ -301,9 +302,9 @@ export async function writeReviewJobs(chant: ChantProduct, forge: ForgeKind, doc
   const r = reviewOf(doc)!;
   const [from, reach] =
     forge === "gitlab"
-      ? ["CI/CD variable", "GitLab gives a CI/CD variable to every job; the review job, the preview jobs and the other jobs that run the pull request's code unset it first"]
+      ? ["CI/CD variable", `Scope it to environment ${gitlabModelEnvironment(PRODUCT)} and leave it unprotected, since the job is in the merge request's own pipeline. Whoever can push a branch here can read it, so give the review a key of its own, with a spending limit`]
       : ["secret", "No job that runs the pull request's code holds it"];
   io.err(`${PRODUCT} ci: the ${REVIEW_OP}-model job reads the model's key from the ${from} ${r.keyEnv}; set it. ${reach}`);
-  if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab the note job runs on the default branch with CHANT_REVIEW_NOTES=1 from a pipeline schedule, and posts with a protected CHANT_FORGE_TOKEN`);
+  if (forge === "gitlab") io.err(`${PRODUCT} ci: on GitLab the note job runs on the default branch with CHANT_REVIEW_NOTES=1 from a pipeline schedule, and posts with a protected CHANT_FORGE_TOKEN scoped to environment ${gitlabForgeEnvironment(PRODUCT)}`);
   return table.done;
 }

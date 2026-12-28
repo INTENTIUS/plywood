@@ -87,10 +87,11 @@ describe("respond.commit", () => {
     expect(said).toContain(`the push job pushes with ${COMMIT_TOKEN}`);
   }, 120_000);
 
-  it("on gitlab has the note poll start the job, and the push job alone in an environment", async () => {
+  it("on gitlab has the note poll start the job, and the push job in an environment of its own", async () => {
     const { dir, read, said, again } = await repo("gitlab", "respond: { commit: true }\n");
     const jobs = parseYAML(read(FILE.gitlab)) as Record<string, Job>;
-    expect(jobs["shop-plywood-fmt"]!.environment).toBeUndefined();
+    expect(jobs["shop-plywood-fmt"]!.environment).toEqual({ name: "plywood-forge", action: "access" });
+    expect(jobs["shop-plywood-fmt-run"]!.environment).toBeUndefined();
     expect(jobs["shop-plywood-fmt-push"]!.environment).toEqual({ name: "shop-plywood-fmt-push", action: "access" });
     expect(read(FILE.gitlab)).not.toContain("id_tokens");
     expect(JSON.stringify(jobs["shop-plywood-fmt"])).not.toContain(COMMIT_TOKEN);

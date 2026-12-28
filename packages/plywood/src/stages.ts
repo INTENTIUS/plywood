@@ -43,6 +43,7 @@ import type { ExitTable } from "./exit-codes";
 import { otherForgeRefused, pickForge } from "./forge";
 import { sayMovedDefaults } from "./moved-defaults";
 import { sealedGateProblem } from "./sealed-gate";
+import { rememberFiles } from "./written-files";
 import { chantPipelineOptions, type ChantEngineOptions } from "./images";
 import { componentName } from "./init/render";
 import { committedWorkflow, repositoryPipeline, withWrittenWaves, WORKFLOW_FILE, writeWorkflow, type RepositoryPipeline, type WorkflowOptions } from "./init/workflow";
@@ -403,14 +404,15 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     const waveJobs = controlled.waves;
     // plywood#156: under promotion, .chant/pipeline.ts from plywood.yml, and chant's pipeline workflows in place of the waves workflow.
     const promoted = promotionOf(config.doc) !== undefined;
-    const pipelineJobs = async (check: boolean): Promise<number> => {
+    let pipelineJobs: ((check: boolean) => Promise<number>) | undefined;
+    if (promoted) {
       if (!waveJobs) {
         io.err(`${PRODUCT} ci: promotion is set and there is no .chant/op-waves/${OP_NAME}.spec.json to build the stages' waves from; run '${PRODUCT} init' first`);
         return table.failed;
       }
-      const { repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
+      const { pipelineSource, repositoryStacks, writePipelineJobs } = await import("./pipeline-jobs");
       const settings = toChantSettings(config);
-      return writePipelineJobs(chant, {
+      const input = {
         doc: config.doc,
         settings,
         forge,
@@ -420,16 +422,24 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
         ...recordJobOf(plan, forge),
         env,
         ...(controlled.control ? { control: controlled.control } : {}),
-        check,
+        check: true,
         stacks: await repositoryStacks(io.cwd, config.doc, settings),
-      }, table, io);
-    };
+      };
+      // Read before any file is written: the committed waves may be from before plywood.yml had this promotion.
+      const source = await pipelineSource(input);
+      if ("problems" in source) {
+        for (const p of source.problems) io.err(`${PRODUCT} ci: ${p}`);
+        io.err(`${PRODUCT} ci: nothing was written; the stages are built from .chant/op-waves/${OP_NAME}.spec.json, so where plywood.yml changed since, run '${PRODUCT} init' to write them again`);
+        return table.failed;
+      }
+      pipelineJobs = (check) => writePipelineJobs(chant, { ...input, check }, table, io);
+    }
     // plywood#192: the files written here may deliver otherwise than the committed ones, which is read before any is written.
     const change = deliveryChange(io.cwd, config.doc);
     const renamed = replanJobChange(committedWorkflow(io.cwd, forge, output), config.doc);
     for (const line of [...(change?.lines ?? []), ...(renamed?.lines ?? [])]) io.err(`${PRODUCT} ci: ${line}`);
     if (checkOnly) {
-      if (!promoted) {
+      if (!pipelineJobs) {
         io.err(`${PRODUCT} ci --check: plywood.yml sets no promotion, so there is no .chant/pipeline.ts to check`);
         return table.done;
       }
@@ -470,7 +480,7 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     if (dryRun) return table.done;
     /** The workflow files beside the pull request's. */
     const others = async (): Promise<number> => {
-      const wavesCode = promoted
+      const wavesCode = pipelineJobs
         ? await pipelineJobs(false)
         : waveJobs
           ? await writeWaveJobs(chant, forge, waveJobs, plan.words, table, io, { ...wavesEngine(pipeline), ...mergeJobsOf(plan), ...noteScheduleOf(plan), ...recordPlansLogin(waveIdentity, waveJobs.spec) })
@@ -506,9 +516,21 @@ export async function ci(args: string[], json: boolean, table: ExitTable, io: St
     };
     // GitLab's root file admits the pipelines of the files it includes, so it is written after them.
     const steps = forge === "gitlab" ? [others, pullRequest] : [pullRequest, others];
-    for (const step of steps) {
-      const code = await step();
-      if (code !== table.done) return code;
+    const restore = rememberFiles(io.cwd, [output]);
+    const undo = (): void => {
+      if (restore()) io.err(`${PRODUCT} ci: the run failed, so every file is as it was before it`);
+    };
+    try {
+      for (const step of steps) {
+        const code = await step();
+        if (code !== table.done) {
+          undo();
+          return code;
+        }
+      }
+    } catch (e) {
+      undo();
+      throw e;
     }
     return table.done;
   });

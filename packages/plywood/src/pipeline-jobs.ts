@@ -126,23 +126,28 @@ export async function repositoryStacks(cwd: string, doc: RawConfig, settings: Ch
   return initStacks(detect(cwd), doc, settings.members);
 }
 
+/** The stages' waves and `.chant/pipeline.ts` for plywood.yml and the committed waves spec, or why there are none. Writes nothing. */
+export async function pipelineSource(i: PipelineJobsInput): Promise<{ waves: Record<string, SpecWave[]>; file: Awaited<ReturnType<typeof pipelineFile>> } | { problems: string[] }> {
+  const { waves, problems } = await pipelineWaves(i);
+  if (problems.length) return { problems: problems.map((p) => `promotion: ${p}`) };
+  try {
+    return { waves, file: await pipelineFile({ doc: i.doc, waves, spec: i.spec, ...(i.control ? { control: i.control } : {}) }) };
+  } catch (e) {
+    return { problems: [`${PIPELINE_SOURCE.config}: ${(e as Error).message}`] };
+  }
+}
+
 /**
  * Write (or with `check`, compare) `.chant/pipeline.ts` and the pipeline's
  * workflows. Returns chant's exit code.
  */
 export async function writePipelineJobs(chant: ChantProduct, i: PipelineJobsInput, table: ExitTable, io: StageIo): Promise<number> {
-  const { waves, problems } = await pipelineWaves(i);
-  if (problems.length) {
-    for (const p of problems) io.err(`${PRODUCT} ci: promotion: ${p}`);
+  const source = await pipelineSource(i);
+  if ("problems" in source) {
+    for (const p of source.problems) io.err(`${PRODUCT} ci: ${p}`);
     return table.failed;
   }
-  let file: Awaited<ReturnType<typeof pipelineFile>>;
-  try {
-    file = await pipelineFile({ doc: i.doc, waves, spec: i.spec, ...(i.control ? { control: i.control } : {}) });
-  } catch (e) {
-    io.err(`${PRODUCT} ci: ${PIPELINE_SOURCE.config}: ${(e as Error).message}`);
-    return table.failed;
-  }
+  const { waves, file } = source;
   const helpers = await chantPipeline();
   if (i.check) {
     const r = helpers.checkPipelineFile(io.cwd, file.text, { command: PIPELINE_SOURCE.command });

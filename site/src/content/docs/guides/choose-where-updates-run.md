@@ -84,11 +84,15 @@ Approvals and locks work as they do on the forge's runner.
 
 ### The reach of the check
 
-Step 4 runs when the machine gets chant's own script. Through that script, a stolen start credential cannot get an unapproved preview applied. It can run an approved wave again while the preview still has the approved digest. It can also send the machine another script, which skips the check.
+The machine makes this check for an update after the merge and for one [before it](#an-update-before-the-merge). The target branch's chant runs it, before the machine has the up identity.
 
-The check trusts the ledger. Anyone who can push `chant/lifecycle` can forge the deciding job's record there. Under `approval: ledger` they can forge the approval too. Promotes and decision points rest on the deciding job's record alone. So does an approval taken from the pull request.
+It runs when the machine gets chant's own script. Through that script, a stolen start credential cannot get an unapproved preview applied. It can run an approved update again while the preview still has the approved digest. Before a merge, the pull request's head also has to be the approved one. A holder can still send another script. That one skips the check and can run any command as the machine.
 
-The deciding job therefore has to keep its run record. `plywood config check` refuses `CHANT_NO_RECORD` under `env` or `pass` with `apply.runtime`. `plywood up --decide --no-record` is refused for a wave that updates on a machine.
+The check trusts the ledger. Anyone who can push `chant/lifecycle` can forge the deciding job's record there. Under `approval: ledger` they can forge the approval too. Promotes and decision points rest on the deciding job's record alone. So does an approval taken from the pull request. For an update before the merge, the gate job's record also stands for the policy and `apply.requires`.
+
+The target branch needs the chant of this release or a later one. For a promote, the release's commit needs it. With an earlier chant the machine exits 125 and updates nothing.
+
+The deciding job, or `apply-gate` before a merge, has to be able to push `chant/lifecycle`. It also has to keep its run record. `plywood config check` refuses `CHANT_NO_RECORD` under `env` or `pass` with `apply.runtime`. `plywood up --decide --no-record` is refused for a wave that updates on a machine.
 
 ## Start-up time
 
@@ -107,9 +111,11 @@ With `apply.when: pull-request`, a `/plywood up` comment starts [five jobs](/ply
 
 1. `apply-check` asks the forge the conditions under `apply.requires`.
 2. `apply-plan` previews the pull request with the preview role.
-3. `apply-gate` settles the gate on that preview.
-4. `apply` runs the target branch's code. It starts one machine for every stack, and the machine updates when its own preview matches the decision.
-5. `apply-record` writes the run to the ledger and posts the result.
+3. `apply-gate` settles the gate on that preview, and records the decision on `chant/lifecycle`.
+4. `apply` runs the target branch's code. It starts one machine for every stack and sends it the decision.
+5. The machine looks up that decision and its approvals on the ledger, as [a wave's machine does](#one-wave). It also compares the pull request's head with the approved one, and a head that moved exits 4.
+6. With the check passed, it signs in as the up identity. The approved commit updates if its preview is still the approved one.
+7. `apply-record` writes the run to the ledger and posts the result.
 
 | Setting | With an update before the merge |
 |---|---|
@@ -118,11 +124,11 @@ With `apply.when: pull-request`, a `/plywood up` comment starts [five jobs](/ply
 | up role | one for all the stacks |
 | the project | at the root of its repository |
 | the machine's git token | one that reads, `CHANT_GIT_READ_TOKEN` |
-| `forge_environments` | the jobs run outside them. [The start access](#the-start-access) says where the start secret goes |
+| `forge_environments` | the jobs run outside them. `apply` is in `plywood-apply` on GitHub and GitLab, and [the start secret](#the-start-access) goes there |
 
 The machine runs a commit that is still open for review, so it gets a git token that reads. GitHub supplies it. For a private repository on GitLab or Forgejo, list `CHANT_GIT_READ_TOKEN` under `apply.runtime.secrets`. `plywood config check` refuses the name of a token that writes there.
 
-The machine takes the decision from the job that starts it, and does not look it up on the ledger. A holder of the start credential can send a decision of their own, so the guard on that credential is the control here.
+[The reach of the check](#the-reach-of-the-check) covers a stolen start credential and a forged record.
 
 A new attempt starts from the whole preview.
 
@@ -162,15 +168,19 @@ Keep the app or project for these updates alone, and do the same with the namesp
 | `apply.runtime.secrets` | the secrets that start a machine, by name. The default is `FLY_API_TOKEN` on `fly` |
 | `apply.runtime.role` | on `aws`, the role that starts a build, by its ARN |
 
-The pipeline gives them to the jobs that start a machine. Those run after the gate. A name under `secrets` stays out of `pass`, and `plywood config check` refuses one that is in both.
+In the generated pipeline, only the job that starts the machine refers to them. Its place is after the gate, on the target branch's code. GitHub and GitLab hold the secret in that job's environment. A name under `secrets` stays out of `pass`, and `plywood config check` refuses one that is in both.
 
-| Forge | Update after the merge | Update before the merge |
+| Forge | Environment of the starting job | Keep the secret |
 |---|---|---|
-| GitHub | a secret of the environment that `forge_environments` names, limited to the default branch. Without that key, a secret of the repository | a secret of the repository |
-| GitLab | a protected CI/CD variable, scoped to `plywood-forge` and to each environment that `forge_environments` names | a protected CI/CD variable, scoped to `plywood-forge` |
-| Forgejo | a secret of the repository | a secret of the repository |
+| GitHub | the wave's, from `forge_environments` or `environments.<name>.forge_environment`. Else `plywood-apply`, also for an update before the merge | as a secret of that environment. Limit its deployment branches to the default branch, and delete the repository's secret of the same name |
+| GitLab | the same. A promote's job names `<environment>-apply` when its stage has a forge environment, and `plywood-apply` when it has none | as a protected, masked CI/CD variable, scoped to that environment |
+| Forgejo | none, since Forgejo has no environment secrets | as a secret of the repository. Anyone who can push a branch with a workflow can read it, so limit push access to the people who may start an update |
 
-Whoever can push a branch on GitHub or Forgejo can add a workflow that reads a secret of the repository. A GitLab variable reaches every job in its environment. After a merge that includes the deciding job, which runs the merged program. Its script unsets the variable, and the program can still read it from `/proc` on Linux.
+`npx plywood ci` prints the scopes to set on GitLab.
+
+GitLab gives a variable to every job in its environment. A generated job that starts no machine stops with exit 9 when the secret reaches it, and names the environment to scope it to. The deciding job runs in `plywood-forge`, so scope the variables it previews with there. Scheduled drift jobs stay out of the starting job's environment. Give the stacks on a machine and the stacks on the runner different environments under `forge_environments`.
+
+A stolen start credential can run any command as the machine. Keep it in that one environment, and give it an expiry where the provider has one.
 
 With `apply.runtime.role`, builds on `aws` start without a stored secret. On GitHub the job that takes the role is in the environment `plywood-apply`, or the one `forge_environments` names. The trust `config identities` prints asks for that environment.
 

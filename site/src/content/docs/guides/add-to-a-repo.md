@@ -113,9 +113,10 @@ GitLab gives a CI/CD variable to every job its environment scope matches. Protec
 
 | Variable | Environment scope |
 |---|---|
-| `CHANT_FORGE_TOKEN` | `plywood-forge`. Also each environment under `forge_environments` for updates after the merge, and `*-agent-push` for an agent without `agent.token_env` |
+| `CHANT_FORGE_TOKEN` | `plywood-forge`. Also each environment under `forge_environments` for updates after the merge, the environment of a job that starts a machine after the merge, and `*-agent-push` for an agent without `agent.token_env` |
 | `CHANT_GITLAB_TOKEN`, the merge token, the control repository's tokens | `plywood-forge` |
-| the secrets that start a machine, `CHANT_GIT_TOKEN`, the relay key | `plywood-forge`, and each environment under `forge_environments` for updates after the merge |
+| the secrets that start a machine, `CHANT_GIT_TOKEN` | the environment of the job that starts it: the wave's under `forge_environments`, else `plywood-apply`. For a promote, `<environment>-apply` |
+| the relay key | `plywood-forge`, and each environment of a job that updates after the merge |
 | the variable `agent.token_env` names | `*-agent-push` |
 | `PLYWOOD_COMMIT_TOKEN` | `*plywood-fmt-push` |
 | the variable `evidence.runner_key_secret` names | `chant-evidence` |

@@ -55,7 +55,12 @@ Updates now present a token of their own, and the trust of each up identity chan
 
 These hold with [`apply.runtime`](/plywood/guides/choose-where-updates-run/#one-wave):
 
-- A wave can exit 3 or 4 before it previews. The machine checks the decision and its approval against the ledger first, and the log gives the reason.
+- An update can exit 3 or 4 before it previews. The machine checks the recorded decision and its approvals on the ledger first, and the log gives the reason. This holds before and after the merge. An update before the merge also checks the pull request's head.
+- The target branch needs the chant of this release, since its chant makes the check. For a promote, the release's commit needs it. With an earlier chant the machine exits 125 and updates nothing.
+- For an update before the merge, `apply-gate` records its decision on `chant/lifecycle`. Its token has to be able to push that branch.
+- On GitHub, move the secret that starts a machine to the wave's environment. A wave without one uses `plywood-apply`. An update before the merge uses `plywood-apply`. Limit the environment to the default branch and delete the repository's secret.
+- Scope that secret and `CHANT_GIT_TOKEN` to the same environments on GitLab. For a promote the scope is `<environment>-apply`. Give the starting job's environment `CHANT_FORGE_TOKEN` too. Any other generated job that the start secret reaches exits 9.
+- There too, the deciding job of a wave on a machine moves to `plywood-forge`. Scope the variables it previews with to that environment. Scheduled drift jobs of those stacks leave the wave's environment as well.
 - A wave whose commit is not on the target branch installs the npm packages twice, once for the check and once for the commit.
 - The install runs before the machine takes the up identity, and its scripts see fewer variables. Put a variable the install needs in the profile's `env`.
 - On `aws`, git access for the clone goes in the profile's `beforeClone`, such as the CodeCommit credential helper. `preamble` runs after the install.
@@ -91,6 +96,7 @@ A `gate` other than `always` gives a warning with `apply.when: pull-request`, wh
 
 - Commands run where `plywood.yml` is, so a run from a directory below writes the root's files.
 - `plywood ci` picks the forge from `plywood.yml`, then the committed files, then the remote. A run that fails puts every file back.
+- On GitHub, `config identities` prints the subject of a stage's `forge_environment` for a promote. It also prints the one of the job that decides a machine's update.
 - A wave whose stacks are in different forge environments runs a job for each, so the forge's protection applies.
 - [Earlier names](/plywood/reference/cli/#earlier-names) of commands and flags keep working and print the new one.
 

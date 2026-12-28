@@ -65,7 +65,7 @@ apply:
   runtime: { on: fly, profile: prod }
 ```
 
-`apply` then runs the target branch's code. It starts the machine with the gate's decision and waits for it. There the approved commit is previewed with the machine's own identity. The stacks update if the digest is still the approved one. The forge's jobs hold the preview identity alone.
+`apply` then runs the target branch's code. It starts the machine with the gate's decision and waits for it. The machine checks the recorded decision, the head and the approvals on the ledger, before it has the up identity. `apply-gate` has to be able to push `chant/lifecycle` for that. Then the approved commit is previewed with the machine's own identity. The stacks update if the digest is still the approved one. The forge's jobs hold the preview identity alone.
 
 All the stacks update on one machine with one up identity, so `profile` is one name. The project sits at the root of its repository. A new attempt starts from the whole preview.
 

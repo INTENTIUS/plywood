@@ -54,7 +54,7 @@ Set `apply.runtime.on: fly`, and the job that updates a wave starts a Fly Machin
    `issuer` ends in your organization's slug.
 
 5. Run `npx plywood init` and `npx plywood ci`, and commit the files they write.
-6. Save the token from step 1 as the secret `FLY_API_TOKEN`. [The start access](/plywood/guides/choose-where-updates-run/#the-start-access) says where it goes on each forge.
+6. Save the token from step 1 as `FLY_API_TOKEN` in the environment of the job that starts the machine. That is the wave's environment, or `plywood-apply`. [The start access](/plywood/guides/choose-where-updates-run/#the-start-access) has the place on each forge.
 7. Run `npx plywood config identities`. Set the trust it prints on the up role.
 
 ## The profile
@@ -90,11 +90,13 @@ For an update before the merge, chant names the machine as it starts it. `config
 
 A holder of `FLY_API_TOKEN` can start any image with any command in the app, and run commands in a machine that is up. They can also read each machine's configuration. That reaches every role the app's machines can take, so guard it as you guard those roles. [The reach of the check](/plywood/guides/choose-where-updates-run/#the-reach-of-the-check) covers an update started through chant's own script.
 
-GitLab holds both as protected CI/CD variables, scoped to the environments of the jobs that update. There `CHANT_GIT_TOKEN` is a project access token with the `write_repository` scope.
+On GitHub, `FLY_API_TOKEN` is a secret of the starting job's environment. GitLab holds both tokens as protected CI/CD variables, scoped to that environment. Forgejo keeps `FLY_API_TOKEN` as a secret of the repository, and anyone who can push a branch with a workflow can read it.
+
+For GitLab, `CHANT_GIT_TOKEN` is a project access token with the `write_repository` scope.
 
 The machine clones the repository and pushes the ledger branch, `chant/lifecycle`, with the git token. The job sends it once the machine is up, so the machine's configuration does not hold it. A machine that gets none within two minutes ends. The npm install runs without it in the environment, and the update can read it during the run.
 
-With `apply.when: pull-request` the machine clones with `CHANT_GIT_READ_TOKEN`, and a job on the forge pushes the ledger. [An update before the merge](/plywood/guides/choose-where-updates-run/#an-update-before-the-merge) covers both.
+With `apply.when: pull-request` the machine clones with `CHANT_GIT_READ_TOKEN`, and jobs on the forge push the ledger. The machine checks the approved decision there before it takes the up role. [An update before the merge](/plywood/guides/choose-where-updates-run/#an-update-before-the-merge) covers both.
 
 ## The output
 

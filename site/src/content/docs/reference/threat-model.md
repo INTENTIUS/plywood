@@ -62,17 +62,19 @@ GitLab also gives every job a `CI_JOB_TOKEN`, which the scripts unset before the
 
 With `apply.runtime` the up identity stays off the forge's runner. The job that starts the machine holds a credential that can run any command with the machine's identity, on every runtime. Guard that credential as you guard the up role.
 
-After a merge, chant's script on the machine looks up the approved decision on `chant/lifecycle`. The machine takes the up identity once that check passes. Through that script a stolen credential cannot get an unapproved preview applied. It can run an approved wave again while the preview still has the approved digest. A holder can also send another script, which skips the check. Before a merge the machine takes the decision from the job that starts it, with no look at the ledger.
+chant's script on the machine checks the recorded decision and its approvals against `chant/lifecycle`. It does so for updates before and after the merge. Before a merge it also checks that the pull request's head is the approved one. The target branch's chant makes the check, and the machine takes the up identity once it passes. Through that script a stolen credential cannot get an unapproved preview applied. It can run an approved update again while the preview still has the approved digest. A holder can also send another script. That one skips the check and can run any command as the machine.
 
-In both cases the machine previews again and updates when the preview matches the decision. That catches a preview that moved.
+The check trusts the ledger. Anyone who can push `chant/lifecycle` can forge the record it reads. [The reach of the check](/plywood/guides/choose-where-updates-run/#the-reach-of-the-check) has the details.
 
-The start credential goes to the job that updates, which runs after the gate:
+The machine then previews again and updates when the preview matches the decision. That catches a preview that moved.
+
+Only the job that starts the machine refers to the start credential. It runs after the gate, with the target branch's code:
 
 | Forge | `role` on `aws` | A stored secret, such as `FLY_API_TOKEN` |
 |---|---|---|
-| GitHub | in the environment `plywood-apply`, or the one in `forge_environments` | in the environment `forge_environments` names, for an update after the merge. Otherwise a secret of the repository |
-| GitLab | the trust asks for the default branch's subject and a separate audience | in every job of `plywood-forge` and of the environments `forge_environments` names, which includes the decide job |
-| Forgejo | as on GitLab | a secret of the repository |
+| GitHub | in the wave's environment, or `plywood-apply` | a secret of that same environment, limited to the default branch |
+| GitLab | the trust asks for the default branch's subject and a separate audience | a protected variable scoped to the wave's environment, or `plywood-apply`. A promote uses `<environment>-apply`. Any other generated job it reaches stops with exit 9 |
+| Forgejo | as on GitLab | a secret of the repository, which anyone who can push a branch with a workflow can read |
 
 After a merge, a machine on `fly` or `k8s` holds a git token that writes, to push the ledger. Before one it holds a token that reads. For an update before the merge on Fly, the trust accepts every machine in the app, so keep the app for those updates.
 
@@ -111,12 +113,12 @@ The job names are the ones on GitHub and Forgejo. GitLab puts the member's name 
 | `apply-plan`, after `apply-check`, or `apply-plan-run` on GitLab | the approved pull request's program | the preview identity; a forge token that reads, for the checkout, dropped before the program starts | the update identity, signing keys, a forge write token, a model key |
 | `apply-gate`, after `apply-plan` | the target branch's commit, on the plan as data | a forge write token; with `agent.apply-failed`, the relay key | a cloud identity from `identity`, a model key, signing keys |
 | `apply`, once `apply-gate` approves the plan | the approved pull request's program | the update identity; a forge token that reads, for the checkout, dropped before the program starts | the preview identity, signing keys, a forge write token, a model key |
-| `apply`, with `apply.runtime` | the target branch's commit, to start a machine that runs the approved pull request's program | a forge token that reads and the start secret, or on `aws` the role that starts a build; on GitLab the variables scoped to `plywood-forge`. The machine gets the token that reads, for its clone | the update identity, signing keys; on GitHub, a forge write token |
+| `apply`, with `apply.runtime` | the target branch's commit, to start a machine that runs the approved pull request's program | a forge token that reads and the start secret, or on `aws` the role that starts a build; on GitLab the variables scoped to `plywood-apply`. The machine gets the token that reads, for its clone | the update identity, signing keys; on GitHub, a forge write token |
 | `apply-record`, after `apply` | the target branch's commit, on the result as data | a forge write token; with `apply.merge: auto`, the merge token; with `runner_key_secret`, the runner key; with `agent.apply-failed`, the relay key | a cloud identity from `identity`, a model key |
 | `apply-model`, after `apply-gate` or `apply-record` refuses a plan, with `respond.wave-refused: summary` | the model command on the refused plan, installed with the pinned chant release, with nothing checked out | the summary's model key, in the step that runs the command (on GitLab, on that one line); with `max_runs` or `max_cost_usd`, a forge token that reads, while it reads the ledger | a cloud identity, signing keys, a forge write token |
 | `apply-summary`, after `apply-model` | the target branch's commit, on the refused plan and the summary as data | a forge write token, for the comment and the run record | a model key, a cloud identity from `identity`, signing keys |
 | `wave-<n>-<env>-evidence`, with `identity: oidc` | the default branch's commit, to sign the result of the up or decide job | a forge write token, `id-token: write` | a cloud identity |
-| `wave-<n>-<env>-decide`, with `apply.runtime` | the merged program, for the plan and the gate | the preview identity, a forge write token; with `runner_key_secret`, the runner key; on GitLab, a stored start secret | the update identity |
+| `wave-<n>-<env>-decide`, with `apply.runtime` | the merged program, for the plan and the gate | the preview identity, a forge write token; with `runner_key_secret`, the runner key | the update identity, the start secret |
 | `wave-<n>-<env>-share-<k>`, with `apply.runtime` | the start of a machine that runs the merged program | a forge write token and the start secret, or on `aws` the role that starts a build | the update identity, signing keys |
 | `promote-<env>`, with `promotion` | the release's program | the update identity, a forge write token; with a stack of the environment on `apply.runtime`, the preview identity in place of the update identity | signing keys |
 | `release-cut` and `reject`, with `promotion` | the default branch's commit | a forge write token | a cloud identity, signing keys |

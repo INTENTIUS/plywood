@@ -34,7 +34,9 @@ A build outside a release carries no digests, so a pipeline it writes runs in ch
 
 `packages/plywood/src/images.ts` renders four Dockerfiles with chant's `productImageDockerfile`: `images/plywood-pulumi` and `images/plywood-plunge` on Debian, and `images/plywood-pulumi-chainguard` and `images/plywood-plunge-chainguard`, which set `base: "chainguard"`. Edit the module and run `just generate`; `just generated-check` fails on a committed file that differs. The Chainguard Dockerfiles need a chant whose `@intentius/chant/ci-image` exports `CI_IMAGE_BASE_FLOOR`. Under an older chant, `dockerfile(engine, "chainguard")` and `imageRecipe(..., "chainguard")` throw and say so, and the Debian set renders as before.
 
-The Chainguard set is chant's public `cgr.dev/chainguard/node:latest-dev` and `wolfi-base`, pinned by digest in chant (`IMAGE_PINS`), so it needs no login. It runs Node 26, where the Debian set runs Node 22, and ends as user 65532. plywood records none of its base digests: they are chant's, so they move with the chant pin, and `just generate` writes them into the Dockerfiles.
+The Chainguard set is chant's public `cgr.dev/chainguard/node:latest-dev` and `wolfi-base`, pinned by digest in chant (`IMAGE_PINS`), so it needs no login. It runs Node 26, where the Debian set runs Node 22, and ends as user 65532. The `wolfi-base` digest is chant's, so it moves with the chant pin. The node digest is plywood's own for now (`CHAINGUARD_NODE` in `images.ts`), because the pinned chant's carries nodejs-26 26.13.1-r1, which the release scan refuses for CVE-2026-143945. `test/images.test.ts` fails when chant's digest moves, and says how to go back to it. `just generate` writes both into the Dockerfiles.
+
+The Debian set replaces the npm 10 of its Node 22 base with npm 11 (`IMAGE_NPM`), because npm 10 bundles cross-spawn 7.0.6, which the scan refuses for GHSA-ghv9-86vm-4v8m.
 
 Build the sets locally, with Docker and nothing pushed:
 

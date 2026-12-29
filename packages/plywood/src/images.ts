@@ -278,7 +278,8 @@ export function imageSpec(engine: EngineName, set: ImageSet = "debian"): Product
     product: "plywood",
     description: `${engineTitle}, the AWS CLI ${AWS_CLI_VERSION} and the plywood CLI${chainguard ? ", on Chainguard images" : ""}`,
     source: "https://github.com/INTENTIUS/plywood",
-    ...(chainguard ? { base: "chainguard" as const } : {}),
+    // Chainguard's public registry with plywood's node digest; the fetch stage's wolfi-base stays chant's.
+    ...(chainguard ? { base: { registry: "cgr.dev/chainguard", node: CHAINGUARD_NODE, wolfiBase: ciImage.ciImageBase("chainguard").fetch } } : {}),
     tools: [
       { tool: engine, version, checksumsArg: "CHECKSUMS_URL" },
       { tool: "aws-cli", version: AWS_CLI_VERSION },
@@ -287,6 +288,7 @@ export function imageSpec(engine: EngineName, set: ImageSet = "debian"): Product
     // The Chainguard set's job installs link into CHAINGUARD_BIN_DIR, ahead of the image's own /usr/local/bin.
     env: [`PULUMI_HOME=${IMAGE_PULUMI_HOME}`, "PULUMI_SKIP_UPDATE_CHECK=true", ...(chainguard ? [`PATH=${CHAINGUARD_BIN_DIR}:$PATH`] : [])],
     steps: [
+      ...(chainguard ? [] : [{ run: `npm install -g --no-audit --no-fund npm@${IMAGE_NPM} && npm cache clean --force && rm -rf /tmp/.npm` }]),
       { run: `mkdir -p ${IMAGE_PULUMI_HOME} && chmod 1777 ${IMAGE_PULUMI_HOME} && ${engine} version && aws --version` },
       { run: pluginSteps(engine, IMAGE_PLUGINS) },
     ],
@@ -296,6 +298,24 @@ export function imageSpec(engine: EngineName, set: ImageSet = "debian"): Product
     versionArg: RELEASE_LABEL_ARG,
   };
 }
+
+/**
+ * The npm the Debian images carry. The Node 22 base ships npm 10, every
+ * release of which bundles cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m, fixed in
+ * 7.1.0); npm 11 does not carry cross-spawn. The Chainguard set's npm is 12.
+ */
+export const IMAGE_NPM = "11.21.3";
+
+/**
+ * The Chainguard set's node base: `latest-dev` as of 2026-12-28, with
+ * nodejs-26 26.15.1-r0. The pinned chant's own digest
+ * ({@link CHANT_CHAINGUARD_NODE}) carries 26.13.1-r1, which has
+ * CVE-2026-143945. `chant release images --repin` on this file moves it.
+ */
+export const CHAINGUARD_NODE = "cgr.dev/chainguard/node:latest-dev@sha256:84f502242917f1a3615f39a11a276eac001d4086aa2ba67bcda867c8d0d9e860";
+
+/** The digest {@link CHAINGUARD_NODE} stands in for. When chant's pin leaves it, go back to `base: "chainguard"` (test/images.test.ts says so). */
+export const CHANT_CHAINGUARD_NODE = "sha256:8e8d45dd674724ccc71aed270223c3e2efc74edde6c841158d618d2baaaf5527";
 
 /** The comment lines on top of each rendered Dockerfile. */
 const DOCKERFILE_HEADER = [

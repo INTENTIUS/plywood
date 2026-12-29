@@ -20,6 +20,7 @@ RUN { ok=; for try in 1 2 3; do if apt-get update && apt-get install -y --no-ins
 RUN git config --system --add safe.directory '*'
 COPY --from=fetch /opt/plywood/ /opt/plywood/
 RUN ln -sf /opt/plywood/pulumi-3.277.0/pulumi /usr/local/bin/pulumi && ln -sf /opt/plywood/aws-cli-2.42.1/v2/current/bin/aws /usr/local/bin/aws
+RUN npm install -g --no-audit --no-fund npm@11.21.3 && npm cache clean --force && rm -rf /tmp/.npm
 RUN mkdir -p /opt/plywood/pulumi-home && chmod 1777 /opt/plywood/pulumi-home && pulumi version && aws --version
 RUN pulumi plugin install resource command 1.3.0 && chmod -R a+rX /opt/plywood/pulumi-home
 COPY images/pack/intentius-plywood-${CHANT_RELEASE_LABEL}.tgz /tmp/intentius-plywood-${CHANT_RELEASE_LABEL}.tgz

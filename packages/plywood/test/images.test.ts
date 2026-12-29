@@ -6,8 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { toChantSettings } from "../src/chant-config";
 import { checkConfig, parseConfig } from "../src/config/index";
 import { globMatches, pinFor } from "../src/config/images";
-import { ciToolSha256 } from "@intentius/chant/ci-image";
+import { ciImageBase, ciToolSha256 } from "@intentius/chant/ci-image";
 import {
+  CHAINGUARD_NODE,
+  CHANT_CHAINGUARD_NODE,
+  IMAGE_NPM,
   AWS_CLI_VERSION,
   CHAINGUARD_BIN_DIR,
   CHAINGUARD_IMAGES_SINCE,
@@ -241,6 +244,20 @@ describe("image sets (plywood#181)", () => {
       expect(deb).not.toMatch(/^USER /m);
       expect(deb).not.toContain("CHANT_IMAGE_USER");
     }
+  });
+
+  it("moves the Debian set's npm off the release that bundles cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m)", () => {
+    for (const engine of ["pulumi", "plunge"] as const) {
+      expect(dockerfile(engine)).toContain(`RUN npm install -g --no-audit --no-fund npm@${IMAGE_NPM} && `);
+      expect(dockerfile(engine, "chainguard")).not.toContain("npm@");
+    }
+  });
+
+  it("builds the Chainguard set on plywood's node digest while the pinned chant's carries CVE-2026-143945", () => {
+    for (const engine of ["pulumi", "plunge"] as const) expect(dockerfile(engine, "chainguard")).toContain(`\nFROM ${CHAINGUARD_NODE}\n`);
+    // When this fails, chant's pin has moved: if it carries nodejs-26 26.15.1-r0 or later, set base: "chainguard" in
+    // imageSpec again and delete CHAINGUARD_NODE and CHANT_CHAINGUARD_NODE.
+    expect(ciImageBase("chainguard").node).toBe(`cgr.dev/chainguard/node:latest-dev@${CHANT_CHAINGUARD_NODE}`);
   });
 
   it("writes the recipe's root steps between USER root and the image's own user, on either set", () => {
